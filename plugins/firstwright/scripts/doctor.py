@@ -1,0 +1,345 @@
+"""The /firstwright:doctor report: is firstwright installed and working?
+
+    doctor.py [--session ID] [--transcript PATH] [--claude-version TEXT] [--data-dir PATH]
+
+Reports the Claude Code version against the minimum, whether the `python3` that runs
+every hook exists and is 3.10 or newer, which hooks fired this session,
+the assembled policy size, guard command additions, skill slots and missing skills, the
+active options, and what cleanup would delete. It only reads; it always exits 0, also on a fresh machine.
+
+Skill commands do not get the plugin's option variables, so when none are set the
+options come from the newest hook heartbeat (hooks do get them).
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+import fwlib
+
+_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+OK, WARN = "ok", "check"
+
+
+def _manifest():
+    try:
+        path = fwlib.plugin_root() / ".claude-plugin" / "plugin.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _when(epoch):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(epoch)))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "unknown time"
+
+
+# --- sections ----------------------------------------------------------------
+
+
+def claude_version_text(given):
+    if given:
+        return given
+    exe = shutil.which("claude")
+    if not exe:
+        return None
+    try:
+        proc = subprocess.run(
+            [exe, "--version"],
+            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() or None
+
+
+def section_version(given):
+    engine = str(_manifest().get("engines", {}).get("claude-code", ""))
+    minimum = _VERSION.search(engine)
+    text = claude_version_text(given)
+    found = _VERSION.search(text or "")
+    floor = minimum.group(0) if minimum else "unknown"
+    if not found:
+        return [f"Claude Code: version unknown (could not run `claude --version`); minimum {floor}."]
+    have = tuple(int(n) for n in found.groups())
+    need = tuple(int(n) for n in minimum.groups()) if minimum else (0, 0, 0)
+    status = OK if have >= need else "too old, please update"
+    return [f"Claude Code: {found.group(0)}, minimum {floor}: {status}."]
+
+
+PYTHON_MIN = (3, 10)
+PYTHON_FIX = [
+    "  Fix: install Python 3.10 or newer so that the `python3` command runs it, then restart Claude Code.",
+    (
+        "  Windows: install Python from python.org (tick \"Add python.exe to PATH\"), turn off the"
+        " python.exe and python3.exe entries in Settings > Apps > Advanced app settings > App execution"
+        " aliases (they are Microsoft Store stubs), then in the Python install folder run"
+        " `mklink /H python3.exe python.exe` and check `python3 --version` in a new terminal."
+    ),
+    (
+        "  A `py -3` alias or a python3.cmd/.bat file does not help: hooks start `python3` directly,"
+        " without a shell."
+    ),
+]
+
+
+def _python_version(exe):
+    """The 'X.Y.Z' version `exe` reports, or None when it does not run."""
+    try:
+        proc = subprocess.run(
+            [exe, "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"],
+            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = _VERSION.search(proc.stdout or "")
+    return found.group(0) if proc.returncode == 0 and found else None
+
+
+def section_python(beats):
+    """Every hook runs as `python3 <script>`: check that command exists and is new enough."""
+    exe = shutil.which("python3")
+    if not exe:
+        problem = "`python3` is not on the PATH"
+    else:
+        have = _python_version(exe)
+        if have is None:
+            problem = (
+                f"`python3` at {exe} did not run (on Windows this is often the Microsoft Store stub)"
+            )
+        elif tuple(int(n) for n in have.split(".")[:2]) < PYTHON_MIN:
+            problem = f"`python3` at {exe} is Python {have}; firstwright hooks need 3.10 or newer"
+        else:
+            return [f"Python for hooks: `python3` is {have} at {exe}: {OK}."]
+    lines = [
+        (
+            f"Python for hooks: WARNING: {problem}, so no firstwright hook can run"
+            " (no policy, guard, agent setup or cleanup)."
+        ),
+        *PYTHON_FIX,
+    ]
+    if beats:
+        latest = max((b.get("time") or 0) for b in beats.values())
+        lines.append(
+            f"  Note: hooks did run (last at {_when(latest)}), so Claude Code may see a different"
+            " PATH than this shell."
+        )
+    return lines
+
+
+def _hooks():
+    """[(event, matcher, script)] from hooks.json, in order."""
+    try:
+        path = fwlib.plugin_root() / "hooks" / "hooks.json"
+        config = json.loads(path.read_text(encoding="utf-8")).get("hooks", {})
+    except (OSError, ValueError, AttributeError):
+        return []
+    found = []
+    for event, entries in config.items():
+        for entry in entries if isinstance(entries, list) else []:
+            for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
+                args = (hook.get("args") or []) if isinstance(hook, dict) else []
+                script = next((a for a in args if str(a).endswith(".py")), None)
+                if script:
+                    name = re.split(r"[\\/]", str(script))[-1][:-3]
+                    found.append((event, entry.get("matcher"), name))
+    return found
+
+
+def section_hooks(session, beats):
+    lines = ["Hooks:"]
+    if fwlib.data_dir() is None:
+        lines.append("  unknown: the plugin data folder is not set, so hook activity cannot be read.")
+        return lines
+    if not session:
+        lines.append("  (no session id given; showing when each hook last ran)")
+    for event, matcher, name in _hooks():
+        label = f"{event} {matcher}" if matcher else event
+        beat = beats.get(name)
+        if beat and session and beat.get("session_id") == session:
+            state = f"{OK}, fired this session"
+        elif beat:
+            state = f"last ran {_when(beat.get('time'))}" + (", not yet this session" if session else "")
+        else:
+            state = "never ran"
+        lines.append(f"  {name} ({label}): {state}")
+    lines.append(
+        "  SessionStart hooks fire at every start; the others fire only when their event happens"
+        " (an agent starts, a matching tool is used)."
+    )
+    return lines
+
+
+def section_policy():
+    import addenda
+    import policy
+
+    lines = []
+    try:
+        size = len(policy.assemble())
+        status = OK if size <= policy.HOOK_LIMIT else "too long, it will not be injected"
+        lines.append(f"Policy: {size:,} characters, hook limit {policy.HOOK_LIMIT:,}: {status}.")
+    except Exception as exc:  # noqa: BLE001 - report, do not crash
+        lines.append(f"Policy: could not be assembled ({exc}).")
+    sizes = []
+    for scope, folder in (("user", fwlib.user_config_dir()), ("project", fwlib.project_folder())):
+        text = addenda._read(folder / addenda.FILENAME)
+        if text:
+            sizes.append((scope, len(text)))
+    if sizes:
+        total = sum(n for _, n in sizes)
+        parts = ", ".join(f"{scope} {n:,}" for scope, n in sizes)
+        status = OK if total <= addenda.ADDENDA_CAP else "over the cap, one is skipped"
+        lines.append(f"Addenda: {parts} characters, cap {addenda.ADDENDA_CAP:,}: {status}.")
+    else:
+        lines.append("Addenda: none.")
+    return lines
+
+
+def section_guard():
+    import guard
+
+    parts, ignored = [], ""
+    for scope, _, additions, problem in guard.config_additions():
+        if problem:
+            ignored += f" Ignored {problem}."
+        elif any(additions.values()):
+            modes = "; ".join(f"{mode}: {', '.join(sorted(additions[mode]))}"
+                              for mode in guard.BASH_MODES if additions.get(mode))
+            parts.append(f"{scope} ({modes})")
+    return [f"Guard command additions: {', '.join(parts) or 'none'}.{ignored}"]
+
+
+def section_slots(session, transcript):
+    import skills_cmd
+    import slotlib
+
+    args = argparse.Namespace(session=session, transcript=transcript)
+    installed = slotlib.Installed(skills_cmd.find_transcript(args))
+    lines = ["Skill slots:"]
+    any_slot = False
+    for role in fwlib.load_roles()["roles"]:
+        if not slotlib.role_enabled(role):
+            continue
+        for slot in slotlib.resolve(role, installed):
+            any_slot = True
+            lines.append(f"  {role} {slot['slot']}: {slot['skill']} ({skills_cmd.describe_source(slot)})")
+            for warning in slot["warnings"]:
+                lines.append(f"    warning: {warning}")
+    if not any_slot:
+        lines.append("  none")
+    if installed.source != "transcript":
+        lines.append("  (installed skills read from skill folders; pass the session id for the exact list)")
+    return lines
+
+
+def load_options(beats, session):
+    """Copy option values from a heartbeat into the environment when none are set.
+
+    Returns a note on where the values came from.
+    """
+    if any(k.startswith(fwlib.OPTION_ENV_PREFIX) for k in os.environ):
+        return "from this process's environment"
+    if not beats:
+        return "no hook has run yet, so saved values are not visible; showing defaults"
+    ranked = sorted(
+        beats.values(),
+        key=lambda b: (b.get("session_id") == session, b.get("time") or 0),
+        reverse=True,
+    )
+    beat = ranked[0]
+    options = beat.get("options") if isinstance(beat.get("options"), dict) else {}
+    for key, value in options.items():
+        if isinstance(key, str) and isinstance(value, str):
+            os.environ[f"{fwlib.OPTION_ENV_PREFIX}{key.upper()}"] = value
+    return f"as hooks saw them at {_when(beat.get('time'))}"
+
+
+def section_options(note):
+    lines = [f"Options ({note}; change them in /plugin, firstwright settings):"]
+    for key, spec in fwlib.load_roles()["options"].items():
+        value = fwlib.option(key)
+        raw = os.environ.get(f"{fwlib.OPTION_ENV_PREFIX}{key.upper()}")
+        mark = ""
+        if raw is None:
+            mark = " (default)"
+        else:
+            try:
+                fwlib._parse_option(raw, spec)
+            except ValueError:
+                mark = f" (default; the saved value '{raw}' is not valid)"
+        shown = str(value).lower() if isinstance(value, bool) else value
+        lines.append(f"  {key}: {shown}{mark}")
+    return lines
+
+
+def section_cleanup():
+    import cleanup
+
+    days = fwlib.option("cleanup_days")
+    state = "on" if fwlib.option("cleanup") else "off"
+    try:
+        targets = cleanup.find_targets(days)
+    except Exception as exc:  # noqa: BLE001
+        return [f"Cleanup: {state}; could not scan transcripts ({exc})."]
+    files = sum(len(group) for _, group in targets)
+    verb = "would delete at its next daily run" if state == "on" else "would delete if turned on"
+    lines = [
+        (
+            f"Cleanup: {state}; {verb}: {len(targets)} finished firstwright agent transcripts"
+            f" ({files} files) older than {days} days."
+        )
+    ]
+    for _, group in targets[:5]:
+        lines.append(f"  {group[0].parent}{os.sep}{group[0].name.split('.')[0]}.*")
+    if len(targets) > 5:
+        lines.append(f"  ... and {len(targets) - 5} more")
+    return lines
+
+
+# --- main --------------------------------------------------------------------
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="doctor.py", description="Check the firstwright install.")
+    parser.add_argument("--session", help="This session's id, to tell which hooks fired in it.")
+    parser.add_argument("--transcript", help="This session's transcript, for the installed skills.")
+    parser.add_argument("--claude-version", help="Output of `claude --version` (run it when omitted).")
+    parser.add_argument("--data-dir", help="The plugin data folder (CLAUDE_PLUGIN_DATA).")
+    args = parser.parse_args(argv)
+    session = args.session if args.session and "$" not in args.session else None
+    if args.data_dir and "$" not in args.data_dir:
+        os.environ["CLAUDE_PLUGIN_DATA"] = args.data_dir
+
+    beats = fwlib.read_heartbeats()
+    note = load_options(beats, session)
+    version = _manifest().get("version", "unknown")
+    sections = [
+        [f"firstwright doctor (plugin {version})"],
+        section_version(args.claude_version),
+        section_python(beats),
+        section_hooks(session, beats),
+        section_policy() + section_guard(),
+        section_slots(session, args.transcript),
+        section_options(note),
+        section_cleanup(),
+    ]
+    print("\n\n".join("\n".join(lines) for lines in sections))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 - doctor must exit cleanly
+        print(f"firstwright doctor hit an error: {exc}")
+        sys.exit(0)

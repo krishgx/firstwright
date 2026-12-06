@@ -1,0 +1,21 @@
+---
+name: handoff
+description: Write or update the project's handoff note so a fresh session can pick up the work.
+argument-hint: "What will the next session be used for?"
+---
+
+Write a handoff note that sums up the current session so a fresh agent can continue the work.
+
+Save it in the project's private notes folder: the project's `notes/` folder when it exists, as `notes/<topic>-handoff.md`.
+When the project has no such folder, ask the user once where private notes go and suggest a git-ignored folder.
+When a handoff note for the same topic exists, update it instead of making a new one.
+Keep it out of temporary folders and out of any public folder (such as a public `docs/`).
+
+Use these sections: State, Decisions, Open findings, Next step, Suggested skills.
+Suggested skills names the skills the next agent should call the Skill tool for, by their full scoped names (such as `firstwright:make-tickets`).
+
+Reference other artifacts (specs, plans, decision notes, tickets, commits, diffs) by path or URL instead of copying them.
+Redact secrets and personal data, such as API keys, passwords and personal details.
+If the user passed an argument, treat it as what the next session will focus on and tailor the note to it.
+
+Adapted from Matt Pocock's handoff skill (MIT, see LICENSE).

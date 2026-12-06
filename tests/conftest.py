@@ -92,6 +92,7 @@ def run_script(sandbox):
             env=full_env,
             cwd=cwd or sandbox.project,
             timeout=30,
+            check=False,
         )
         return ScriptResult(proc.returncode, proc.stdout, proc.stderr)
 

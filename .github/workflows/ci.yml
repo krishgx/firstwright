@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate plugin and marketplace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      # Validation is offline and needs no login. Keep this pin at or above the
+      # plugin's engines minimum (>=2.1.334).
+      - name: Install Claude Code CLI
+        run: npm install --global @anthropic-ai/claude-code@2.1.337
+      - name: Validate the core plugin
+        run: claude plugin validate --strict plugins/firstwright
+      - name: Validate the marketplace
+        run: claude plugin validate --strict .
+
+  test:
+    name: pytest (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install pytest
+        run: python -m pip install pytest
+      # The full suite includes the policy-size test and the repo-wide content scan.
+      # The real-Claude smoke script (scripts/smoke.py) is on demand only, never in CI.
+      - name: Run tests
+        run: python -m pytest -q

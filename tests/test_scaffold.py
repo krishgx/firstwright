@@ -95,10 +95,10 @@ def test_role_table_covers_all_five_agents_with_scoped_names():
 def test_role_table_guard_modes():
     modes = {name: role["guard"] for name, role in ROLES["roles"].items()}
     assert modes["fullstack-developer"]["Bash"] == "dev"
-    assert modes["test-automator"] == dict(Bash="exec", **{t: "testfiles" for t in EDIT_TOOLS})
-    assert modes["ui-designer"] == dict(Bash="readonly", **{t: "designdocs" for t in EDIT_TOOLS})
+    assert modes["test-automator"] == dict(Bash="exec", **dict.fromkeys(EDIT_TOOLS, "testfiles"))
+    assert modes["ui-designer"] == dict(Bash="readonly", **dict.fromkeys(EDIT_TOOLS, "designdocs"))
     for reviewer in ("surgeon-reviewer", "security-reviewer"):
-        assert modes[reviewer] == dict(Bash="readonly", **{t: "deny" for t in EDIT_TOOLS})
+        assert modes[reviewer] == dict(Bash="readonly", **dict.fromkeys(EDIT_TOOLS, "deny"))
 
 
 def test_role_table_optional_roles_point_at_manifest_options():
@@ -225,9 +225,10 @@ def test_scratch_detection(probe, sandbox):
         f"paths = {paths!r}\n"
         "print(json.dumps({k: fwlib.is_scratch_path(v, p) for k, v in paths.items()}))\n"
     )
+    # A scratchpad look-alike outside the temp folder is not scratch (hardening, 2026-12-06).
     assert probe(body, {"session_id": session}).json == {
         "temp": True,
-        "scratchpad": True,
+        "scratchpad": False,
         "other_session": False,
         "project": False,
     }

@@ -1,0 +1,35 @@
+---
+name: doctor
+description: Check that firstwright is installed and working, covering the Claude Code version, which hooks ran this session, the policy size, skill slots and missing skills, the active options, and what transcript cleanup would delete. Use when the user runs /firstwright:doctor, after setup, or when firstwright seems not to apply its policy, guard or agents.
+---
+
+# firstwright doctor
+
+The doctor only reads; it changes nothing.
+
+## Run it
+
+Run this and show the user the output as it is:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.py" --session "${CLAUDE_SESSION_ID}" --data-dir "${CLAUDE_PLUGIN_DATA}"
+```
+
+On Windows, use `python` or `py` to run the doctor if `python3` is not on the path.
+Hooks still need a real `python3` on the PATH, and the report's "Python for hooks" line says whether they have one.
+If the report says the Claude Code version is unknown, run `claude --version` and run the doctor again with `--claude-version "<that output>"` added.
+
+## Explain the result
+
+Then add a short plain summary with only what needs action:
+- Claude Code older than the minimum: the user should update Claude Code.
+- A "Python for hooks" warning: lead with it, because no hook runs until it is fixed.
+  Pass on the fix from the report; on Windows that means a python.org install plus a `python3.exe` link next to `python.exe`, since a `py -3` alias or a `.cmd` file is not enough.
+- A SessionStart hook that did not fire this session: the plugin may be disabled or was enabled mid-session, so suggest restarting Claude Code.
+  The other hooks fire only when their event happens, so "not yet this session" is normal for them.
+- Policy over the hook limit or addenda over their cap: the policy or an addendum is not injected; suggest shortening the user's or the project's `policy.md`.
+- A slot warning: the chosen skill is not installed; suggest installing it or changing the slot with `/firstwright:skills`.
+- An option marked as not valid: suggest fixing it in `/plugin`, firstwright, options.
+- Cleanup: say how many transcripts it would delete; it only runs when the `cleanup` option is on.
+
+If everything is fine, say so in one line.

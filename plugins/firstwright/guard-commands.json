@@ -1,0 +1,55 @@
+{
+  "description": "Commands each Bash guard mode may run, by basename. Modes build on each other: exec also gets every readonly command, dev every exec command. Add more under the same keys in .firstwright/guard.json or ~/.config/firstwright/guard.json as {\"allow\": {\"readonly\": [], \"exec\": [], \"dev\": []}}; additions never remove a built-in check. Built-in commands have option tables (unknown options are denied, write options are checked, options that run programs are denied outside dev); commands you add have no option table, so the guard does not check their options and they run at your own risk. The guard stops honest out-of-role actions and common mistakes; it is not a sandbox against an agent hunting for bypasses.",
+  "allow": {
+    "readonly": [
+      "[", "[[", "((", ":", ".", "-", "alias", "basename", "break", "builtin", "cd", "chdir",
+      "command", "continue", "declare", "dirs", "echo", "exec", "exit", "export", "false", "for",
+      "getopts", "hash", "let", "local", "mapfile", "nocorrect", "noglob", "popd", "printf",
+      "pushd", "read", "readarray", "readonly", "return", "select", "set", "setopt", "shift",
+      "shopt", "source", "test", "trap", "true", "type", "typeset", "ulimit", "umask", "unalias",
+      "unset", "unsetopt", "wait",
+
+      "env", "nice", "nohup", "stdbuf", "time", "timeout", "watch", "xargs",
+      "bash", "dash", "ksh", "sh", "zsh",
+
+      "awk", "b2sum", "base64", "bat", "cat", "cksum", "cmp", "colordiff", "column",
+      "comm", "cut", "date", "df", "diff", "diff3", "dirname", "du", "egrep", "expand", "expr",
+      "fd", "fgrep", "file", "find", "fmt", "fold", "gawk", "getconf", "grep", "gsed", "head",
+      "hexdump", "iconv", "id", "join", "jq", "locale", "ls", "lsof", "mawk", "md5",
+      "md5sum", "mktemp", "nawk", "nl", "nproc", "od", "paste", "pgrep", "printenv", "ps", "pwd",
+      "readlink", "realpath", "rev", "rg", "sdiff", "sed", "seq", "sha1sum", "sha224sum",
+      "sha256sum", "sha384sum", "sha512sum", "shasum", "shuf", "sleep", "sort", "stat",
+      "strings", "sum", "sw_vers", "tac", "tail", "tee", "tput", "tr", "tree", "tsort", "tty",
+      "uname", "unexpand", "uniq", "uptime", "wc", "whereis", "which", "whoami", "xxd", "yes",
+      "yq",
+
+      "bunzip2", "bzcat", "bzip2", "gunzip", "gzip", "lzma", "tar", "unxz", "unzip", "unzstd",
+      "xz", "xzcat", "zcat", "zipinfo", "zstd", "zstdcat",
+
+      "git",
+
+      "bun", "bunx", "cargo", "deno", "go", "jest", "mocha", "node", "npm", "npx",
+      "playwright", "pnpm", "pnpx", "pytest", "python", "python3", "swift", "uv", "uvx",
+      "vitest", "yarn", "tsc", "ruff", "mypy", "pyright", "eslint", "brew", "vercel", "netlify", "wrangler",
+
+      "cp", "curl", "ln", "mkdir", "mv", "rm", "rmdir", "touch", "wget"
+    ],
+    "exec": [
+      "chmod", "kill", "pkill", "split", "csplit", "truncate", "caffeinate", "setsid",
+
+      "ava", "biome", "black", "c8", "cc", "clang", "clang++", "cmake", "coverage", "ctest",
+      "dotnet", "flake8", "g++", "gcc", "gradle", "isort", "java", "javac", "kotlin",
+      "kotlinc", "make", "meson", "mix", "mvn", "next", "ninja", "nox", "nx", "nyc", "perl",
+      "php", "phpunit", "pipenv", "poetry", "prettier", "pylint", "rake", "rspec",
+      "ruby", "rustc", "rustfmt", "swiftc", "tox", "tsx", "ts-node", "turbo",
+      "vite", "vue-tsc", "webpack", "xcodebuild", "xcrun", "bundle", "clippy-driver", "gofmt",
+      "golangci-lint", "jasmine", "karma", "cypress", "tap", "svelte-check", "astro", "esbuild",
+      "rollup", "parcel", "storybook", "stylelint", "markdownlint", "shellcheck", "shfmt"
+    ],
+    "dev": [
+      "chflags", "chgrp", "chown", "ditto", "install", "link", "mkfifo", "patch", "shred",
+      "unlink", "gem", "pip", "pip3", "pipx", "lerna", "changeset", "prisma", "drizzle-kit",
+      "alembic", "django-admin", "rails", "openapi-generator", "protoc", "buf"
+    ]
+  }
+}

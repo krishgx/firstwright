@@ -1,5 +1,40 @@
-# Test configuration only. The plugin itself is stdlib-only Python;
-# pytest is a dev-only dependency.
+# Test and lint configuration only. The plugin itself is stdlib-only Python;
+# pytest and ruff are dev-only dependencies.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+# Tests import conftest and the plugin scripts as top-level modules; listing
+# their folders lets import sorting treat them as first-party.
+src = [".", "tests", "plugins/firstwright/scripts"]
+
+[tool.ruff.lint]
+# An explicit selection, so a ruff upgrade that changes its default rule set
+# does not change what this repo is checked against.
+select = [
+    "E4", "E7", "E9", "F", "W",  # pyflakes and pycodestyle errors
+    "I",                         # import order
+    "B",                         # bugbear
+    "C4",                        # comprehensions
+    "UP",                        # pyupgrade (for the py310 target)
+    "SIM",                       # simplifications
+    "RET501", "RET504",          # needless return None / assign-then-return
+    "RUF",                       # ruff-specific, including unused noqa
+    "PIE", "FURB", "FLY",        # small idiom fixes
+    "PLE", "PLW",                # pylint errors and warnings
+    "PLC0206", "PLR1711",        # dict loops without .items(), useless return
+    "BLE", "S110",               # broad excepts must say why
+    "DTZ",                       # naive datetimes
+    "EXE",                       # shebangs match file modes
+    "ISC",                       # implicit string concatenation
+    "YTT", "LOG", "G", "PGH", "T10",
+]
+ignore = [
+    # try/except/pass with a narrow exception reads clearer than
+    # contextlib.suppress in hook code.
+    "SIM105",
+    # `a + [b]` is as clear as `[*a, b]`; the rewrite buys nothing here.
+    "RUF005",
+]

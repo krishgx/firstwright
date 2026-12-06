@@ -6,9 +6,11 @@ Scripts live next to this file, so `import fwlib` works without path setup
 
 import json
 import os
+import re
 import sys
 import tempfile
-from functools import lru_cache
+import time
+from functools import cache
 from pathlib import Path
 
 PLUGIN_PREFIX = "firstwright:"
@@ -53,7 +55,7 @@ def project_folder():
 # --- role table and options --------------------------------------------------
 
 
-@lru_cache(maxsize=None)
+@cache
 def load_roles():
     """The role table (roles.json), the single source of truth for roles and option defaults."""
     return json.loads((plugin_root() / "roles.json").read_text(encoding="utf-8"))
@@ -152,40 +154,137 @@ def _within(path, root):
         return False
 
 
+@cache
 def scratch_roots():
-    """System temp folders, as given and with links resolved."""
-    temp = tempfile.gettempdir()
-    return sorted({os.path.abspath(temp), os.path.realpath(temp)})
+    """System temp folders, as given and with links resolved.
 
-
-def is_session_scratchpad(path, session_id):
-    """True when the path is inside this session's scratchpad.
-
-    Claude Code puts it at `<temp>/claude-<uid>/<project>/<session_id>/scratchpad`
-    (or `<temp>/claude/...`), whatever the temp root is on this OS.
+    These are the folders Python's tempfile searches: TMPDIR/TEMP/TMP, then the OS's
+    standard temp folders. So the shared POSIX temp folder counts even when TMPDIR
+    points elsewhere (macOS), and so do the Windows temp folders. The current folder,
+    which tempfile tries last, never counts; neither do filesystem roots (a TEMP of `/`)
+    or folders that do not exist.
     """
-    if not session_id:
-        return False
-    parts = Path(path).parts
+    temp = tempfile.gettempdir()
+    found = [temp]
+    candidates = getattr(tempfile, "_candidate_tempdir_list", None)
+    if candidates is not None:
+        try:
+            found += candidates()
+        except (OSError, TypeError):
+            pass
+    try:
+        cwd = os.path.realpath(os.getcwd())
+    except OSError:
+        cwd = None
+    roots = set()
+    for folder in found:
+        if not folder or not os.path.isabs(folder) or not os.path.isdir(folder):
+            continue
+        real = os.path.realpath(folder)
+        if os.path.dirname(real) == real or (folder != temp and real == cwd):
+            continue
+        roots.update({os.path.abspath(folder), os.path.realpath(folder)})
+    return sorted(roots)
+
+
+_SEPARATORS = re.compile(r"[\\/]+")
+_SCRATCHPAD_ID = re.compile(r"[0-9]{12}")
+
+
+def _is_claude_dir(name):
+    return name == "claude" or name.startswith("claude-")
+
+
+def _parts(path):
+    parts = [p for p in _SEPARATORS.split(str(path)) if p]
+    return [p.lower() for p in parts] if os.name == "nt" else parts
+
+
+def is_session_scratchpad(path, session_id, roots=None):
+    """True when the path is inside a Claude Code session scratchpad.
+
+    Two layouts exist, whatever the temp root is on this OS:
+    - `claude-<uid>/<project>/<session_id>/scratchpad` (or `claude/...`): only this session's;
+    - `claude/s/<12 digits>/scratchpad` (or `claude-<uid>/...`): carries no session id,
+      so any such scratchpad counts.
+    The `claude` folder must sit directly in a scratch root (`roots`, default
+    `scratch_roots()`), so a look-alike folder elsewhere never counts.
+    Both `/` and `\\` separate parts, so Windows-style paths match on every OS.
+    """
+    parts = _parts(path)
+    anchors = [_parts(root) for root in (scratch_roots() if roots is None else roots)]
     for i in range(2, len(parts) - 1):
-        top = parts[i - 2]
-        if (
-            parts[i] == session_id
-            and parts[i + 1] == "scratchpad"
-            and (top == "claude" or top.startswith("claude-"))
-        ):
+        if parts[i + 1] != "scratchpad" or not _is_claude_dir(parts[i - 2]):
+            continue
+        if parts[: i - 2] not in anchors:
+            continue
+        if session_id and parts[i] == session_id:
+            return True
+        if parts[i - 1] == "s" and _SCRATCHPAD_ID.fullmatch(parts[i]):
             return True
     return False
 
 
 def is_scratch_path(path, payload=None):
-    """True when the path is under the system temp folder or this session's scratchpad."""
+    """True when the path is under the system temp folder or this session's scratchpad.
+
+    Both the given path and its link-resolved path must be scratch, so a link inside
+    scratch that points elsewhere never counts.
+    """
     expanded = os.path.expanduser(str(path))
     candidates = {os.path.abspath(expanded), os.path.realpath(expanded)}
     session_id = payload.get("session_id") if isinstance(payload, dict) else None
-    return any(
+    return all(
         is_session_scratchpad(p, session_id) or any(_within(p, r) for r in scratch_roots())
         for p in candidates
+    )
+
+
+# Git Bash's first path part for a drive letter (`/c`) or its temp folder.
+_GIT_BASH_TOP = re.compile(r"/(?:([A-Za-z])|tmp)(?=/|$)")
+
+
+def native_path(path):
+    """A path written in a shell command, in this OS's own form.
+
+    On Windows the Bash tool runs Git Bash, which writes `C:\\x` as `/c/x` and maps
+    `/tmp` to the user's temp folder; those become native paths. Any other path, and
+    every path on other systems, is returned unchanged.
+    """
+    if os.path.sep != "\\" or not path.startswith("/") or path.startswith("//"):
+        return path
+    m = _GIT_BASH_TOP.match(path)
+    if m is None:
+        return path
+    rest = path[m.end():].replace("/", "\\")
+    if m.group(1):
+        return m.group(1).upper() + ":\\" + rest.lstrip("\\")
+    return tempfile.gettempdir() + rest
+
+
+def git_root(path):
+    """The nearest folder above the path (links resolved) that holds `.git`, or None."""
+    folder = os.path.dirname(os.path.realpath(os.path.expanduser(str(path))))
+    while True:
+        if os.path.exists(os.path.join(folder, ".git")):
+            return folder
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+
+
+def is_loose_scratch(path, payload=None):
+    """True for an absolute scratch path that is not inside a git work tree.
+
+    A git repo inside a temp folder or scratchpad is a real work tree, so it does not
+    count. Relative paths never count: a hook cannot know the shell's current folder.
+    """
+    expanded = os.path.expanduser(str(path))
+    return (
+        os.path.isabs(expanded)
+        and is_scratch_path(expanded, payload)
+        and git_root(expanded) is None
     )
 
 
@@ -193,12 +292,145 @@ def is_scratch_path(path, payload=None):
 
 
 def read_input(stream=None):
-    """The hook input as a dict, or None when stdin is empty, malformed or not an object."""
+    """The hook input as a dict, or None when stdin is empty, malformed or not an object.
+
+    A hook input also records this script's heartbeat (see `heartbeat`). Stdin is read
+    as UTF-8 bytes, whatever the console encoding (Windows uses a code page).
+    """
     try:
-        data = json.loads((stream or sys.stdin).read())
-    except (OSError, ValueError):
+        if stream is not None:
+            text = stream.read()
+        else:
+            text = sys.stdin.buffer.read().decode("utf-8", "replace")
+        data = json.loads(text)
+    except (OSError, ValueError, AttributeError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    heartbeat(data)
+    record_session_model(data)
+    return data
+
+
+# --- session model -----------------------------------------------------------
+
+SESSIONS_DIR = "sessions"
+SESSION_TTL = 30 * 24 * 3600
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def _session_file(session_id):
+    folder = data_dir()
+    if folder is None or not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
+        return None
+    return folder / SESSIONS_DIR / f"{session_id}.json"
+
+
+def record_session_model(payload):
+    """At SessionStart, save the input's `model` as `<data dir>/sessions/<session id>.json`.
+
+    Hooks that need the session model before the transcript names one (the first Agent
+    call of a session) read it back with `session_model`. An input without a model
+    (e.g. some resumes) keeps the earlier record. Records older than SESSION_TTL are
+    pruned on write. Silent when there is no data dir; never raises.
+    """
+    try:
+        if not isinstance(payload, dict) or payload.get("hook_event_name") != "SessionStart":
+            return
+        model = payload.get("model")
+        path = _session_file(payload.get("session_id"))
+        if not isinstance(model, str) or not model or path is None:
+            return
+        write_atomic(path, json.dumps({"model": model, "time": time.time()}))
+        cutoff = time.time() - SESSION_TTL
+        for entry in os.scandir(path.parent):
+            try:
+                if entry.name.endswith(".json") and entry.stat().st_mtime < cutoff:
+                    os.unlink(entry.path)
+            except OSError:
+                pass
+    except Exception:  # noqa: BLE001, S110 - recording must never break a hook
+        pass
+
+
+def session_model(session_id):
+    """The model recorded at this session's SessionStart, or None."""
+    path = _session_file(session_id)
+    record = _read_json(path) if path is not None else None
+    model = record.get("model") if isinstance(record, dict) else None
+    return model if isinstance(model, str) and model else None
+
+
+# --- heartbeat ---------------------------------------------------------------
+
+HEARTBEAT_DIR = "heartbeat"
+OPTION_ENV_PREFIX = "CLAUDE_PLUGIN_OPTION_"
+_SCRIPT_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def heartbeat(payload, script=None):
+    """Record that this hook script ran: `<data dir>/heartbeat/<script>.json`.
+
+    One small file per script, replaced atomically, so hooks never contend. It holds
+    the session id, the event, the time and the option values Claude Code exported
+    (doctor reads them, since skill commands do not get them). Only hook inputs (with
+    `hook_event_name`) count. Silent when there is no data dir; never raises.
+    """
+    try:
+        folder = data_dir()
+        if folder is None or not isinstance(payload, dict) or "hook_event_name" not in payload:
+            return
+        name = script or Path(sys.argv[0]).stem
+        if not _SCRIPT_NAME.fullmatch(name or ""):
+            return
+        record = {
+            "script": name,
+            "event": payload.get("hook_event_name"),
+            "session_id": payload.get("session_id"),
+            "time": time.time(),
+            "options": {
+                key[len(OPTION_ENV_PREFIX):].lower(): value
+                for key, value in os.environ.items()
+                if key.startswith(OPTION_ENV_PREFIX)
+            },
+        }
+        write_atomic(folder / HEARTBEAT_DIR / f"{name}.json", json.dumps(record))
+    except Exception:  # noqa: BLE001, S110 - a heartbeat must never break a hook
+        pass
+
+
+def write_atomic(path, text):
+    """Write text to path through a temp file in the same folder and an atomic replace."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_heartbeats():
+    """{script: record} from the heartbeat folder; empty when unset or unreadable."""
+    folder = data_dir()
+    found = {}
+    if folder is None:
+        return found
+    try:
+        paths = sorted((folder / HEARTBEAT_DIR).glob("*.json"))
+    except OSError:
+        return found
+    for path in paths:
+        record = _read_json(path)
+        if record:
+            found[path.stem] = record
+    return found
 
 
 def emit(obj):

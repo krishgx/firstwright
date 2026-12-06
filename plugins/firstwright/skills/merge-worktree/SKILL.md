@@ -1,0 +1,64 @@
+---
+name: merge-worktree
+description: Merge a finished agent worktree into the main checkout, prove every change landed, then remove the worktree and its branch. Use after an agent that ran in its own git worktree reports done, before reporting the milestone done.
+---
+
+# Merge an agent worktree
+
+Use this after an agent that worked in its own git worktree has finished and its work has been checked.
+It carries the agent's committed edits, uncommitted edits, deletions and new files into the main checkout, then removes the worktree and its branch.
+No agent worktree should be left over when a milestone is reported done.
+
+## Run it
+
+First do a dry run, which checks everything and changes nothing:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" --dry-run <worktree-path>
+```
+
+If it reports a clean merge, run it for real:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" <worktree-path>
+```
+
+On Windows, use `python` or `py` if `python3` is not on the path.
+
+The script works in a fixed order.
+1. It checks everything before touching the main checkout.
+2. It applies the edits and copies the new files.
+3. It proves the worktree did not change meanwhile and every edit and every new file landed.
+   If step 2 or 3 fails, it rolls back its edits and copies.
+4. It removes the worktree and its branch.
+
+## What the exit code means
+
+- `0`: merged and removed, or a clean dry run.
+- `1`: refused; nothing was applied and the worktree is kept.
+- `2`: usage error, or the path is the main checkout or not a git worktree.
+- `3`: applying or verifying failed part way; the worktree is kept and the message says whether the rollback left the main checkout as before.
+  If it says the rollback is incomplete, inspect the main checkout with `git status` and `git diff`.
+  If it says the worktree changed during the merge, its agent may still be running; wait for it to finish, then rerun.
+
+## When it refuses
+
+It refuses, applies nothing, and keeps the worktree when any of these is true:
+- the worktree is locked (unlock it with `git worktree unlock` only when nothing still uses it);
+- its branch is not at the worktree's HEAD, so deleting the branch could lose commits;
+- an edit does not apply cleanly to the main checkout (a conflict);
+- a new file already exists in the main checkout with different content;
+- the worktree holds a git-ignored path, such as private notes, that the diff cannot carry and that is not expected build output (`node_modules`, `dist`, `build`, `__pycache__`, `*.log` and similar).
+
+Symlinked new files are never copied; they are reported as `skip symlink` and the merge goes on.
+
+To resolve a refusal by hand:
+1. Read each reported item and bring that change into the main checkout yourself, or delete it from the worktree if it is not needed.
+2. Rerun the script; if it now merges cleanly, you are done.
+3. If you instead finish the merge by hand, confirm nothing in the worktree is missing from the main checkout (compare `git -C <worktree-path> status`, `git -C <worktree-path> diff <base>` and any ignored files against the main checkout).
+4. Only then remove the worktree and its branch from the main checkout:
+
+```bash
+git worktree remove --force <worktree-path>
+git branch -D <branch>
+```
