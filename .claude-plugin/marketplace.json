@@ -1,0 +1,14 @@
+{
+  "name": "firstwright",
+  "owner": {"name": "Krishna"},
+  "metadata": {
+    "description": "firstwright: an orchestrated multi-agent workflow for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "firstwright",
+      "source": "./plugins/firstwright",
+      "description": "Orchestrated multi-agent workflow: developer, reviewers, tester and designer with a shared policy and a tool guard."
+    }
+  ]
+}

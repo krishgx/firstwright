@@ -1,0 +1,11 @@
+# Private notes and research (kept out until the user decides what is public)
+notes/
+research_notes/
+reports/
+CLAUDE.local.md
+.nodeterm/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -1,0 +1,54 @@
+{
+  "name": "firstwright",
+  "version": "0.1.0",
+  "description": "Orchestrated multi-agent workflow for Claude Code: a developer, reviewers, a tester and a designer with a shared policy and a tool guard.",
+  "author": {"name": "Krishna"},
+  "license": "MIT",
+  "keywords": ["agents", "orchestration", "workflow", "guard", "review", "testing"],
+  "engines": {"claude-code": ">=2.1.334"},
+  "network": {"hosts": []},
+  "userConfig": {
+    "tracker": {
+      "type": "string",
+      "title": "Ticket tracker",
+      "description": "Where work is tracked: none (a Markdown file).",
+      "default": "none"
+    },
+    "designer": {
+      "type": "boolean",
+      "title": "UI designer agent",
+      "description": "Include the ui-designer agent in the workflow.",
+      "default": true
+    },
+    "security_reviewer": {
+      "type": "boolean",
+      "title": "Security reviewer agent",
+      "description": "Include the security-reviewer agent in the workflow.",
+      "default": true
+    },
+    "model": {
+      "type": "string",
+      "title": "Agent models",
+      "description": "defaults: each agent uses its own model. session: every agent uses the main session's model.",
+      "default": "defaults"
+    },
+    "guard": {
+      "type": "string",
+      "title": "Guard mode",
+      "description": "enforce: block disallowed agent actions. warn: report them without blocking.",
+      "default": "enforce"
+    },
+    "cleanup": {
+      "type": "boolean",
+      "title": "Transcript cleanup",
+      "description": "Delete finished firstwright agent transcripts older than cleanup_days.",
+      "default": false
+    },
+    "cleanup_days": {
+      "type": "number",
+      "title": "Cleanup age (days)",
+      "description": "Age in days after which finished agent transcripts are deleted when cleanup is on.",
+      "default": 7
+    }
+  }
+}

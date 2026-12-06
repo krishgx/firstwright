@@ -1,0 +1,5 @@
+# Test configuration only. The plugin itself is stdlib-only Python;
+# pytest is a dev-only dependency.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

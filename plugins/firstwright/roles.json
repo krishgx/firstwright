@@ -1,0 +1,93 @@
+{
+  "options": {
+    "tracker": {"type": "string", "default": "none", "choices": ["none"]},
+    "designer": {"type": "boolean", "default": true},
+    "security_reviewer": {"type": "boolean", "default": true},
+    "model": {"type": "string", "default": "defaults", "choices": ["defaults", "session"]},
+    "guard": {"type": "string", "default": "enforce", "choices": ["enforce", "warn"]},
+    "cleanup": {"type": "boolean", "default": false},
+    "cleanup_days": {"type": "number", "default": 7, "min": 1}
+  },
+  "roles": {
+    "fullstack-developer": {
+      "agent": "firstwright:fullstack-developer",
+      "model": "opus",
+      "optional": null,
+      "guard": {
+        "Bash": "dev",
+        "Edit": "allow",
+        "Write": "allow",
+        "MultiEdit": "allow",
+        "NotebookEdit": "allow"
+      },
+      "design_docs": {"folders": [], "files": []},
+      "slots": [
+        {"name": "test-first", "default": "firstwright:test-first", "extras": []},
+        {"name": "motion", "default": "builtin", "extras": []}
+      ]
+    },
+    "surgeon-reviewer": {
+      "agent": "firstwright:surgeon-reviewer",
+      "model": "opus",
+      "optional": null,
+      "guard": {
+        "Bash": "readonly",
+        "Edit": "deny",
+        "Write": "deny",
+        "MultiEdit": "deny",
+        "NotebookEdit": "deny"
+      },
+      "design_docs": {"folders": [], "files": []},
+      "slots": []
+    },
+    "test-automator": {
+      "agent": "firstwright:test-automator",
+      "model": "sonnet",
+      "optional": null,
+      "guard": {
+        "Bash": "exec",
+        "Edit": "testfiles",
+        "Write": "testfiles",
+        "MultiEdit": "testfiles",
+        "NotebookEdit": "testfiles"
+      },
+      "design_docs": {"folders": [], "files": []},
+      "slots": [
+        {"name": "browser-testing", "default": "builtin", "extras": []}
+      ]
+    },
+    "ui-designer": {
+      "agent": "firstwright:ui-designer",
+      "model": "opus",
+      "optional": "designer",
+      "guard": {
+        "Bash": "readonly",
+        "Edit": "designdocs",
+        "Write": "designdocs",
+        "MultiEdit": "designdocs",
+        "NotebookEdit": "designdocs"
+      },
+      "design_docs": {
+        "folders": [".impeccable", "docs/design", "notes/design"],
+        "files": ["PRODUCT.md", "DESIGN.md", "design-spec*"]
+      },
+      "slots": [
+        {"name": "design", "default": "impeccable:impeccable", "fallback": "builtin", "extras": []}
+      ]
+    },
+    "security-reviewer": {
+      "agent": "firstwright:security-reviewer",
+      "model": "sonnet",
+      "optional": "security_reviewer",
+      "guard": {
+        "Bash": "readonly",
+        "Edit": "deny",
+        "Write": "deny",
+        "MultiEdit": "deny",
+        "NotebookEdit": "deny"
+      },
+      "design_docs": {"folders": [], "files": []},
+      "slots": []
+    }
+  }
+}
