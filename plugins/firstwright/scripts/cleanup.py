@@ -8,7 +8,9 @@
 
 Only subagent transcripts are touched: `<config>/projects/<project>/<session>/subagents/
 agent-<id>.*`, where `agent-<id>.meta.json` names a firstwright agent (`agentType`
-starting with `firstwright:`) and says `"finished": true`, and every file of that agent
+starting with `firstwright:`, or an agent the user role map puts under a firstwright
+role, or one the project role map does when the transcript belongs to the current
+project) and says `"finished": true`, and every file of that agent
 is older than `cleanup_days`. Main sessions live outside `subagents/` and are never
 matched. Symlinked folders and files are skipped, never followed or deleted.
 """
@@ -54,7 +56,18 @@ def _regular_files(folder):
         return []
 
 
-def _is_firstwright_finished(meta_path):
+def _project_folder_names():
+    """Names Claude Code may give the current project's folder under `projects/`.
+
+    Claude Code names it after the project path with every character other than a
+    letter or digit turned into `-`.
+    """
+    here = fwlib.project_dir()
+    paths = {str(here), os.path.realpath(here)}
+    return {re.sub(r"[^A-Za-z0-9]", "-", path) for path in paths}
+
+
+def _is_firstwright_finished(meta_path, project_map):
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -62,7 +75,10 @@ def _is_firstwright_finished(meta_path):
     return (
         isinstance(meta, dict)
         and isinstance(meta.get("agentType"), str)
-        and meta["agentType"].startswith(fwlib.PLUGIN_PREFIX)
+        and (
+            meta["agentType"].startswith(fwlib.PLUGIN_PREFIX)  # includes retired roles
+            or fwlib.agent_role(meta["agentType"], project_map=project_map) is not None
+        )
         and meta.get("finished") is True
     )
 
@@ -82,7 +98,11 @@ def find_targets(days, now=None):
     real_root = os.path.realpath(root)
     cutoff = (time.time() if now is None else now) - float(days) * DAY
     targets = []
+    here = _project_folder_names()
     for project in _real_dirs(root):
+        # A project role map may be committed by anyone, so it only reaches that
+        # project's own transcripts.
+        project_map = project.name in here
         for session in _real_dirs(project):
             subagents = session / "subagents"
             if subagents.is_symlink() or not subagents.is_dir():
@@ -90,7 +110,7 @@ def find_targets(days, now=None):
             files = _regular_files(subagents)
             for meta in sorted(files):
                 match = _META.fullmatch(meta.name)
-                if not match or not _is_firstwright_finished(meta):
+                if not match or not _is_firstwright_finished(meta, project_map):
                     continue
                 prefix = match.group(1) + "."
                 group = sorted(f for f in files if f.name.startswith(prefix))

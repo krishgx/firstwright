@@ -1,4 +1,5 @@
-"""SessionStart: a one-time notice after install or upgrade, plus missing-skill warnings.
+"""SessionStart: a one-time notice after install or upgrade, plus invalid-option and
+missing-skill warnings.
 
 The notice shows once per plugin version: the version last seen is kept in the plugin
 data folder (`version.stamp`) and compared with plugin.json. Skill-slot warnings come
@@ -61,6 +62,10 @@ def main():
         if line:
             lines.append(line)
     except Exception:  # noqa: BLE001, S110 - a notice must never break session start
+        pass
+    try:
+        lines.extend(fwlib.option_warnings())
+    except Exception:  # noqa: BLE001, S110 - option warnings must never break session start
         pass
     try:
         lines.extend(slotlib.warnings(slotlib.Installed(payload.get("transcript_path"))))

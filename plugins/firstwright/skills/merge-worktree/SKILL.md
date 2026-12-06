@@ -25,6 +25,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" <worktree-path>
 
 On Windows, use `python` or `py` if `python3` is not on the path.
 
+To merge into a checkout other than the main one (for example an integration worktree of the same repository), add `--into <checkout>`.
+The diff is then taken from the merge base with that checkout, and every check and rollback below applies to it instead of the main checkout.
+It refuses with exit code `2` when `<checkout>` is not a checkout of the same repository or is the worktree itself.
+
+A worktree Claude Code left locked is merged as usual and unlocked just before removal; a dry run leaves the lock in place.
+If its agent is still writing, the check in step 3 catches the change and rolls back.
+
 The script works in a fixed order.
 1. It checks everything before touching the main checkout.
 2. It applies the edits and copies the new files.
@@ -44,11 +51,10 @@ The script works in a fixed order.
 ## When it refuses
 
 It refuses, applies nothing, and keeps the worktree when any of these is true:
-- the worktree is locked (unlock it with `git worktree unlock` only when nothing still uses it);
 - its branch is not at the worktree's HEAD, so deleting the branch could lose commits;
 - an edit does not apply cleanly to the main checkout (a conflict);
 - a new file already exists in the main checkout with different content;
-- the worktree holds a git-ignored path, such as private notes, that the diff cannot carry and that is not expected build output (`node_modules`, `dist`, `build`, `__pycache__`, `*.log` and similar).
+- the worktree holds a git-ignored path, such as private notes, that the diff cannot carry and that is not expected build output (`node_modules`, `.next`, `.wxt`, `dist`, `build`, `__pycache__`, `.ruff_cache`, `next-env.d.ts`, `*.log` and similar, at any depth).
 
 Symlinked new files are never copied; they are reported as `skip symlink` and the merge goes on.
 

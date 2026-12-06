@@ -12,6 +12,13 @@ from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR
 HOOKS = json.loads((PLUGIN_ROOT / "hooks" / "hooks.json").read_text())["hooks"]
 ROLES = json.loads((PLUGIN_ROOT / "roles.json").read_text())
 MANIFEST = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())
+MARKETPLACE = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text())
+REPOSITORY = "https://github.com/dev-krish-xyz/firstwright"
+ADDONS = ("firstwright-mintask", "firstwright-panel")
+
+
+def plugin_manifest(name):
+    return json.loads((REPO_ROOT / "plugins" / name / ".claude-plugin" / "plugin.json").read_text())
 
 AGENTS = {
     "fullstack-developer",
@@ -48,6 +55,43 @@ def registered_hooks():
 
 def hook_script(hook):
     return hook["args"][0].replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN_ROOT))
+
+
+# --- marketplace and manifests -----------------------------------------------
+
+
+def test_marketplace_lists_core_and_both_addons_from_local_folders():
+    sources = {p["name"]: p["source"] for p in MARKETPLACE["plugins"]}
+    assert sources == {
+        "firstwright": "./plugins/firstwright",
+        "firstwright-mintask": "./plugins/firstwright-mintask",
+        "firstwright-panel": "./plugins/firstwright-panel",
+    }
+
+
+def test_manifest_versions():
+    assert plugin_manifest("firstwright")["version"] == "0.2.0"
+    for addon in ADDONS:
+        assert plugin_manifest(addon)["version"] == "0.1.0"
+
+
+@pytest.mark.parametrize("name", ("firstwright", *ADDONS))
+def test_every_manifest_names_itself_and_carries_repository(name):
+    manifest = plugin_manifest(name)
+    assert manifest["name"] == name
+    assert manifest["repository"] == REPOSITORY
+    assert manifest["license"] == "MIT"
+    assert manifest["author"] == MANIFEST["author"]
+
+
+@pytest.mark.parametrize("addon", ADDONS)
+def test_addons_depend_on_core_by_bare_name(addon):
+    assert plugin_manifest(addon)["dependencies"] == ["firstwright"]
+
+
+def test_core_has_no_dependencies_and_tracker_mentions_mintask():
+    assert "dependencies" not in MANIFEST
+    assert "mintask" in MANIFEST["userConfig"]["tracker"]["description"]
 
 
 # --- hook registration -------------------------------------------------------

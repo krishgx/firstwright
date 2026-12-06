@@ -9,6 +9,16 @@
       "name": "firstwright",
       "source": "./plugins/firstwright",
       "description": "Orchestrated multi-agent workflow: developer, reviewers, tester and designer with a shared policy and a tool guard."
+    },
+    {
+      "name": "firstwright-mintask",
+      "source": "./plugins/firstwright-mintask",
+      "description": "firstwright add-on: track tickets on a mintask board."
+    },
+    {
+      "name": "firstwright-panel",
+      "source": "./plugins/firstwright-panel",
+      "description": "firstwright add-on: a /firstwright pane for options, skill slots, doctor and eject."
     }
   ]
 }

@@ -46,3 +46,24 @@ def test_missing_skill_warning_every_session(run_script, sandbox):
     lines = result.json["systemMessage"].splitlines()
     assert len(lines) == 1
     assert "firstwright:no-such-skill" in lines[0] and "not installed" in lines[0]
+
+
+def test_invalid_option_values_warn_one_line_each_and_fall_back(run_script, probe):
+    options = {"tracker": "jira", "cleanup_days": "0", "cleanup": "maybe"}
+    run(run_script, options=options)  # consumes the one-time notice
+    lines = run(run_script, options=options).json["systemMessage"].splitlines()
+    assert len(lines) == 3
+    tracker = next(line for line in lines if "tracker" in line)
+    assert "'jira'" in tracker and "'none'" in tracker and "mintask" in tracker
+    assert any("cleanup_days" in line and "'0'" in line for line in lines)
+    assert any("'cleanup'" in line and "'maybe'" in line for line in lines)
+    used = probe("print(json.dumps([fwlib.option('tracker'), fwlib.option('cleanup_days')]))", options=options)
+    assert json.loads(used.stdout) == ["none", 7]
+
+
+def test_tracker_accepts_none_and_mintask_without_a_warning(run_script, probe):
+    run(run_script)  # consumes the one-time notice
+    for value in ("none", "mintask"):
+        assert run(run_script, options={"tracker": value}).stdout == ""
+        used = probe("print(json.dumps(fwlib.option('tracker')))", options={"tracker": value})
+        assert json.loads(used.stdout) == value

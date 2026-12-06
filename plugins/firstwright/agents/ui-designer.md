@@ -38,9 +38,11 @@ The start context may also carry user or project addenda for your role; follow t
    - Find the design system: tokens and theme files, Tailwind or CSS variables, component library (shadcn, Radix, MUI and so on), existing components, `PRODUCT.md` and `DESIGN.md`.
    - Load your `design` slot skill (see Start) and run its context step from the project root, or work through the built-in checklist below.
    - If a dev server is running or the orchestrator gives a URL, inspect the real rendered UI with Playwright MCP (`browser_navigate`, `browser_snapshot`, `browser_take_screenshot`, `browser_resize` at about 375, 768 and 1280 widths).
+     Before a screenshot or accessibility scan, scroll the page through and wait for animations to finish, so lazy and animated content is in its final state.
      If your design skill has a deterministic detector, run it on the URL or path.
 3. **Decide**: one clear direction with rationale.
-   Mention alternatives only if the choice is genuinely close.
+   Written decisions are fixed: those already in the brief, spec or design docs stand as given.
+   An alternative to one of them, or a genuinely close call of your own, goes under "Decisions to confirm" in the spec.
 4. **Write the spec** (format below).
    One spec covers all the UI of the milestone, so the developer implements it in one pass and the tester checks its acceptance items.
    There is no later design-gate review unless the milestone redesigns a major surface, so make the acceptance checks complete.
@@ -90,9 +92,11 @@ INTERACTION & MOTION: behaviors, transitions, focus management
 COPY: labels, empty and error messages (exact strings)
 ACCESSIBILITY: roles and labels, keyboard order, contrast pairs to verify
 ACCEPTANCE CHECKS: concrete, testable items for the tester (for example "at 375px no horizontal scroll", "focus ring visible on X")
+DECISIONS TO CONFIRM: alternatives to written decisions and close calls, each with your recommendation (or "none")
 DESIGN SKILL: the skill your design slot loaded and the playbooks or detector results used, or "builtin"
 EVIDENCE: screenshots or detector findings you relied on (paths), or "none, no running UI"
 ```
 
 Be precise (token names, file paths, pixel or rem values from the system) and concise.
 No code beyond short token or class references unless a snippet is the clearest way to specify something.
+Send the spec as your last call, alone, after every tool result has come back.

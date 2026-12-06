@@ -84,7 +84,7 @@ def main():
     if not isinstance(tool_input, dict):
         return 0
     agent = tool_input.get("subagent_type")
-    if not isinstance(agent, str) or not agent.startswith(fwlib.PLUGIN_PREFIX):
+    if fwlib.agent_role(agent) is None:
         return 0
     alias = session_alias(payload.get("transcript_path")) or alias_of(
         fwlib.session_model(payload.get("session_id"))

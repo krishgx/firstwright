@@ -1,17 +1,22 @@
 """Merge an agent worktree's work into the main checkout, prove it landed, then remove it.
 
-Usage: merge_worktree.py [--dry-run] <worktree-path>
+Usage: merge_worktree.py [--dry-run] [--into <checkout>] <worktree-path>
+
+--into merges into another checkout (worktree) of the same repository instead of the
+main one; the diff is taken from the merge base with that checkout, and every check
+and rollback below applies to it. "main" below means the target checkout.
 
 Order, exactly:
-  1. Check everything before touching the main checkout: the worktree is not locked
-     and its branch is at its HEAD, the edits apply cleanly, no new file collides with
+  1. Check everything before touching the main checkout: the worktree's branch is at
+     its HEAD, the edits apply cleanly, no new file collides with
      a different file in main, and no git-ignored path (outside expected build output)
      would vanish with the worktree.
   2. Apply the edits (committed and uncommitted, deletions and binary included)
      and copy the new files. Symlinked new files are skipped and reported.
   3. Prove the worktree did not change meanwhile and every edit and new file landed.
      On any failure in steps 2 and 3 the edits and copies are rolled back.
-  4. Remove the worktree and its branch.
+  4. Remove the worktree and its branch, unlocking the worktree first if it is locked
+     (Claude Code leaves agent worktrees locked).
 
 Exit codes:
   0  merged and removed (or a clean --dry-run)
@@ -35,11 +40,10 @@ OK, REFUSED, USAGE, FAILED = 0, 1, 2, 3
 ALLOWED_IGNORED_DIRS = {
     "node_modules", ".next", ".turbo", ".cache", "dist", "build", "out", "coverage",
     "target", "__pycache__", ".pytest_cache", "test-results", "playwright-report",
-    "blob-report",
+    "blob-report", ".wxt", ".impeccable", ".ruff_cache", ".mypy_cache",
 }
 ALLOWED_IGNORED_SUFFIXES = (".tsbuildinfo", ".log")
-ALLOWED_IGNORED_NAMES = {".DS_Store"}
-ALLOWED_IGNORED_TOP = {"next-env.d.ts"}
+ALLOWED_IGNORED_NAMES = {".DS_Store", "next-env.d.ts"}
 
 
 class Stop(Exception):
@@ -121,9 +125,7 @@ def ignored_allowed(path):
     parts = path.split("/")
     if any(p in ALLOWED_IGNORED_DIRS for p in parts):
         return True
-    if path.endswith(ALLOWED_IGNORED_SUFFIXES) or parts[-1] in ALLOWED_IGNORED_NAMES:
-        return True
-    return path in ALLOWED_IGNORED_TOP
+    return path.endswith(ALLOWED_IGNORED_SUFFIXES) or parts[-1] in ALLOWED_IGNORED_NAMES
 
 
 def ignored_at_risk(wt, path):
@@ -149,14 +151,18 @@ def ignored_at_risk(wt, path):
     return False
 
 
-def merge(target, dry_run):
-    target = Path(target)
-    if not target.is_dir():
-        raise Stop(USAGE, f"no such directory: {target}")
-    top = git(target, "rev-parse", "--show-toplevel", check=False)
+def toplevel(path):
+    path = Path(path)
+    if not path.is_dir():
+        raise Stop(USAGE, f"no such directory: {path}")
+    top = git(path, "rev-parse", "--show-toplevel", check=False)
     if top.returncode != 0:
-        raise Stop(USAGE, f"{target} is not inside a git worktree")
-    wt = Path(os.fsdecode(top.stdout).strip())
+        raise Stop(USAGE, f"{path} is not inside a git worktree")
+    return Path(os.fsdecode(top.stdout).strip())
+
+
+def merge(target, dry_run, into=None):
+    wt = toplevel(target)
     trees = worktrees(wt)
     if not trees:
         raise Stop(USAGE, f"no worktrees listed for {wt}")
@@ -166,13 +172,20 @@ def merge(target, dry_run):
     entry = next((t for t in trees if same_path(t["path"], wt)), None)
     if entry is None:
         raise Stop(USAGE, f"{wt} is not listed by `git worktree list`")
-    if entry["locked"] is not None:
+    if into is not None:
+        # The target checkout takes the place of main for every check, the apply and the rollback.
+        dest = toplevel(into)
+        if same_path(dest, wt):
+            raise Stop(USAGE, f"--into {into} is the worktree itself")
+        if not any(same_path(t["path"], dest) for t in trees):
+            raise Stop(USAGE, f"--into {into} is not a checkout of the same repository as {wt}")
+        main = dest
+    locked = entry["locked"] is not None
+    if locked:
+        # Claude Code leaves agent worktrees locked; the state check in step 3 still
+        # catches an agent that is really still writing.
         reason = f" ({entry['locked']})" if entry["locked"] else ""
-        raise Stop(
-            REFUSED,
-            f"{wt} is locked{reason}; nothing applied. Unlock it with `git worktree unlock` "
-            "only if nothing is still using it.",
-        )
+        print(f"worktree is locked{reason}; it is unlocked only after the merge is proven")
     branch = entry["branch"]
 
     wt_head = os.fsdecode(git(wt, "rev-parse", "HEAD").stdout).strip()
@@ -188,7 +201,7 @@ def merge(target, dry_run):
     with tempfile.TemporaryDirectory() as tmp:
         patch_file = Path(tmp) / "changes.patch"
         patch_file.write_bytes(state["patch"])
-        return _merge(wt, main, base, branch, state, patch_file, ignored, dry_run)
+        return _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked)
 
 
 def _rollback(main, patch_file, applied, copied, made_dirs):
@@ -211,7 +224,7 @@ def _rollback(main, patch_file, applied, copied, made_dirs):
     return problems
 
 
-def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run):
+def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked):
     patch, edited, untracked = state["patch"], state["edited"], state["untracked"]
     # 1. Check everything before touching the main checkout.
     bad = False
@@ -294,6 +307,8 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run):
         raise Stop(FAILED, f"{stop}; {undone}; worktree kept at {wt}") from stop
 
     # 4. Remove the worktree and its branch.
+    if locked:
+        git(main, "worktree", "unlock", str(wt))
     git(main, "worktree", "remove", "--force", str(wt))
     if branch:
         git(main, "branch", "-D", branch)
@@ -308,10 +323,14 @@ def main(argv=None):
         description="Merge an agent worktree into the main checkout, then remove it.",
     )
     parser.add_argument("--dry-run", action="store_true", help="check only; change nothing")
+    parser.add_argument(
+        "--into", metavar="CHECKOUT",
+        help="merge into this checkout of the same repository instead of the main one",
+    )
     parser.add_argument("worktree", help="path inside the agent worktree")
     args = parser.parse_args(argv)
     try:
-        return merge(args.worktree, args.dry_run)
+        return merge(args.worktree, args.dry_run, args.into)
     except Stop as stop:
         print(f"merge-worktree: {stop}", file=sys.stderr)
         return stop.code

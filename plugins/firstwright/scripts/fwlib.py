@@ -86,7 +86,8 @@ def option(key):
     """A userConfig option from CLAUDE_PLUGIN_OPTION_<KEY>, else the role-table default.
 
     Claude Code exports an option only when a value is saved, so the default always
-    comes from roles.json. Invalid values fall back to the default.
+    comes from roles.json. Invalid values fall back to the default (and are reported
+    by `option_warnings`).
     """
     spec = load_roles()["options"][key]
     raw = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
@@ -98,9 +99,89 @@ def option(key):
         return spec["default"]
 
 
+def _expected(spec):
+    kind = spec.get("type", "string")
+    if kind == "boolean":
+        return "true or false"
+    if kind == "number":
+        return f"a number of at least {spec['min']}" if "min" in spec else "a number"
+    return "one of " + ", ".join(spec["choices"]) if "choices" in spec else "text"
+
+
+def _shown(value):
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def option_warnings():
+    """One line per saved option value that is invalid and so falls back to its default."""
+    lines = []
+    for key, spec in load_roles()["options"].items():
+        raw = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
+        if raw is None:
+            continue
+        try:
+            _parse_option(raw, spec)
+        except ValueError:
+            lines.append(
+                f"firstwright: option '{key}' has the invalid value '{' '.join(raw.split())}' (expected"
+                f" {_expected(spec)}), so '{_shown(spec['default'])}' is used."
+                " Run /firstwright:setup to fix it."
+            )
+    return lines
+
+
 def is_main_session(payload):
     """True when the hook input comes from the main session (no `agent_type` key)."""
     return isinstance(payload, dict) and "agent_type" not in payload
+
+
+ROLE_MAP_FILE = "roles.json"
+
+
+def _role_map_entries(path):
+    """{agent: role} from one role map file, keeping only entries that name a known role.
+
+    `firstwright:` agents are skipped: their role comes from the role table alone, so a
+    map can only put an agent under a role's restrictions, never move one away from them.
+    """
+    roles = load_roles()["roles"]
+    return {
+        agent: role
+        for agent, role in _read_json(path).items()
+        if isinstance(role, str) and role in roles and not agent.startswith(PLUGIN_PREFIX)
+    }
+
+
+@cache
+def user_role_map():
+    """{agent name: role} from the user role map alone."""
+    return _role_map_entries(user_config_dir() / ROLE_MAP_FILE)
+
+
+@cache
+def role_map():
+    """{agent name: role} from the user and project role maps (project wins).
+
+    Missing, malformed or invalid files and entries are ignored.
+    """
+    merged = dict(user_role_map())
+    merged.update(_role_map_entries(project_folder() / ROLE_MAP_FILE))
+    return merged
+
+
+def agent_role(agent_type, *, project_map=True):
+    """The firstwright role name for an agent name (`agent_type`), or None.
+
+    `firstwright:<role>` agents take their role from the role table; any other agent
+    name takes the role its role map entry names. With `project_map=False` only the
+    user role map counts, for work that reaches beyond the current project. Never raises.
+    """
+    if not isinstance(agent_type, str):
+        return None
+    if agent_type.startswith(PLUGIN_PREFIX):
+        name = agent_type[len(PLUGIN_PREFIX):]
+        return name if name in load_roles()["roles"] else None
+    return (role_map() if project_map else user_role_map()).get(agent_type)
 
 
 def role_for(payload):
@@ -110,12 +191,8 @@ def role_for(payload):
     """
     if not isinstance(payload, dict):
         return None
-    agent_type = payload.get("agent_type")
-    if not isinstance(agent_type, str) or not agent_type.startswith(PLUGIN_PREFIX):
-        return None
-    name = agent_type[len(PLUGIN_PREFIX):]
-    role = load_roles()["roles"].get(name)
-    return dict(role, name=name) if role else None
+    name = agent_role(payload.get("agent_type"))
+    return dict(load_roles()["roles"][name], name=name) if name else None
 
 
 # --- config ------------------------------------------------------------------

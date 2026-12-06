@@ -121,3 +121,55 @@ def test_tester_prefers_playwright_test_and_reports_missing_tooling():
     assert "only a fallback" in body
     assert "one MCP tester at a time" in body
     assert "missing tooling" in body and "npm init playwright@latest" in body
+
+
+PERSONAL = re.compile(r"/Users/|krish|\beza\b|`mt\b|\bmt (?:ready|show|move|note|import)\b", re.IGNORECASE)
+
+# Retro rules (M2): one key phrase per rule, per agent file.
+FINAL_REPORT = ("last call, alone", "after every tool result")
+CALL_BUDGET = ("`status: partial`", "hard cap is counted in turns")
+SCREENSHOTS = ("scroll the page", "wait for animations to finish")
+WEAK_TESTS = ("degenerate results", "realistic seed data")
+RETRO_RULES = {
+    "fullstack-developer": FINAL_REPORT + CALL_BUDGET + SCREENSHOTS + ("about 30 tool calls",),
+    "test-automator": FINAL_REPORT + CALL_BUDGET + SCREENSHOTS + WEAK_TESTS + (
+        "about 30 tool calls",
+        "outside the milestone's files",
+        "in the foreground with the exit code printed",
+        "background only for servers",
+        "dev server the brief names",
+        "sign in once",
+    ),
+    "surgeon-reviewer": FINAL_REPORT + CALL_BUDGET + WEAK_TESTS + (
+        "about 18 tool calls",
+        "hardcoded host, port or container name",
+        "stays on opus",
+        "tool budget",
+    ),
+    "security-reviewer": FINAL_REPORT + CALL_BUDGET + (
+        "about 18 tool calls",
+        "threat model",
+        "outside threat model",
+        "without changing the verdict",
+        "keep probes in memory",
+        "create no files",
+    ),
+    "ui-designer": FINAL_REPORT + SCREENSHOTS + (
+        "written decisions are fixed",
+        "decisions to confirm",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", AGENT_NAMES)
+def test_retro_rules(name):
+    _, _, body = load(name)
+    flat = " ".join(body.lower().split())
+    missing = [p for p in RETRO_RULES[name] if p not in flat]
+    assert missing == [], f"{name}: missing retro rules {missing}"
+
+
+@pytest.mark.parametrize("name", AGENT_NAMES)
+def test_no_personal_content(name):
+    text, _, _ = load(name)
+    assert not PERSONAL.search(text), f"{name}: personal content {PERSONAL.search(text).group(0)!r}"

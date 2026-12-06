@@ -32,7 +32,9 @@ The start context may also carry user or project addenda for your role; follow t
 2. Trace the changed code's callers and callees only far enough to validate or kill each suspicion.
    Do not tour the codebase.
    Read context with targeted `grep -n` or `sed -n 'a,bp'`, never `cat` whole files; batch several reads into one Bash call.
-   Aim for **15 tool calls or fewer** in total.
+   Aim for **15 tool calls or fewer** in total; after about 18 tool calls, stop and report `STATUS: partial` with what remains unreviewed.
+   The hard cap is counted in turns, and one turn can hold several tool calls, so stop by the budget, not the cap.
+   This review stays on Opus by design; its cost is saved through this tool budget, never a smaller model.
    - **Re-review** (after a fix round): the review covers only the fix diff.
      Check that each listed finding is fixed and that the fix diff introduces no regression.
      Do not re-review unchanged code.
@@ -71,6 +73,8 @@ Each finding: `path:line`, tier, one-sentence diagnosis, one-sentence consequenc
 - **Intent guessing**: if the change's purpose is genuinely ambiguous, say so in your report and review against the most literal reading of the brief instead of inventing one.
 - **Spec drift**: if a design spec or acceptance criteria were provided, a deviation that breaks an acceptance criterion is a WILL BREAK finding.
   When given a spec, also check that the diff covers each of its acceptance checks (a missing one is WILL BREAK) and stays inside its scope (a change outside it is a finding).
+- **Hollow tests**: a changed test whose assertion also accepts degenerate results (empty list, zero, null, any status code) proves nothing; flag it and ask for realistic seed data.
+  Flag test helpers with a hardcoded host, port or container name, since they collide in parallel runs and break on other machines.
 
 ## Best practices
 
@@ -83,6 +87,7 @@ Each finding: `path:line`, tier, one-sentence diagnosis, one-sentence consequenc
 ## Report format (your final message)
 
 ```
+STATUS: done | partial (what remains unreviewed)
 INTENT: one sentence
 FINDINGS:
   1. path:line | TIER | diagnosis | consequence | fix direction
@@ -90,3 +95,5 @@ FINDINGS:
 CHECKS RUN: commands you ran to confirm or kill suspicions (or "none")
 VERDICT: SHIP | SHIP WITH FIXES (tiers: ...) | DO NOT SHIP
 ```
+
+Send the report as your last call, alone, after every tool result has come back.

@@ -191,6 +191,10 @@ def test_allowed_build_output_is_fine(repo):
     (r.wt / "run.log").write_text("log\n")
     (r.wt / "src" / "__pycache__").mkdir(parents=True)
     (r.wt / "src" / "__pycache__" / "m.cpython.pyc").write_bytes(b"\x00")
+    for cache in (".ruff_cache", ".mypy_cache"):  # both write a `*` .gitignore inside, like the real tools
+        (r.wt / cache / "0.16.0").mkdir(parents=True)
+        (r.wt / cache / ".gitignore").write_text("*\n")
+        (r.wt / cache / "0.16.0" / "123").write_bytes(b"\x00")
     (r.wt / "b.txt").write_text("changed\n")
 
     proc = r.run(str(r.wt))
@@ -292,16 +296,57 @@ def test_user_diff_config_does_not_break_the_merge(repo):
     assert not r.wt.exists()
 
 
-def test_locked_worktree_is_refused(repo):
+def test_monorepo_build_output_at_any_depth_is_fine(repo):
     r = repo
-    (r.wt / "b.txt").write_text("changed\n")
-    r.git(r.main, "worktree", "lock", "--reason", "in use", str(r.wt))
+    web = r.wt / "packages" / "web"
+    ext = r.wt / "apps" / "ext"
+    (web / "node_modules" / "react").mkdir(parents=True)
+    (web / "node_modules" / "react" / "index.js").write_text("x\n")
+    (web / ".next" / "cache").mkdir(parents=True)
+    (web / ".next" / "cache" / "build.bin").write_bytes(b"\x00")
+    (web / "next-env.d.ts").write_text("/// <reference types='next' />\n")
+    (web / ".gitignore").write_text(".next/\nnext-env.d.ts\n")
+    (ext / ".wxt" / "types").mkdir(parents=True)
+    (ext / ".wxt" / "types" / "imports.d.ts").write_text("x\n")
+    (ext / ".impeccable").mkdir()
+    (ext / ".impeccable" / "state.json").write_text("{}\n")
+    (ext / ".gitignore").write_text(".wxt/\n.impeccable/\n")
+    (web / "page.tsx").write_text("export default 1\n")
 
     proc = r.run(str(r.wt))
 
-    assert proc.returncode == 1
-    assert "locked" in proc.stderr and "in use" in proc.stderr
-    assert (r.main / "b.txt").read_text() == "bee\n"
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (r.main / "packages" / "web" / "page.tsx").read_text() == "export default 1\n"
+    assert (r.main / "apps" / "ext" / ".gitignore").exists()
+    assert not (r.main / "packages" / "web" / "next-env.d.ts").exists()
+    assert not (r.main / "apps" / "ext" / ".wxt").exists()
+    assert not r.wt.exists()
+
+
+def test_locked_worktree_is_unlocked_and_removed_after_merge(repo):
+    r = repo
+    (r.wt / "b.txt").write_text("changed\n")
+    r.git(r.main, "worktree", "lock", "--reason", "claude agent", str(r.wt))
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (r.main / "b.txt").read_text() == "changed\n"
+    assert not r.wt.exists()
+    assert BRANCH not in r.branches()
+    assert r.wt.name not in r.git(r.main, "worktree", "list")
+
+
+def test_dry_run_on_locked_worktree_keeps_the_lock(repo):
+    r = repo
+    (r.wt / "b.txt").write_text("changed\n")
+    r.git(r.main, "worktree", "lock", str(r.wt))
+
+    proc = r.run("--dry-run", str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "locked" in proc.stdout
+    assert "locked" in r.git(r.main, "worktree", "list", "--porcelain")
     assert kept(r)
 
 
@@ -355,6 +400,75 @@ def test_worktree_that_moves_during_the_merge_is_rolled_back(repo, tmp_path, git
     assert "changed during the merge" in proc.stderr and "rolled back" in proc.stderr
     assert (r.main / "b.txt").read_text() == "bee\n"
     assert not (r.main / "n.txt").exists()
+    assert kept(r)
+
+
+def test_into_merges_into_a_second_checkout_and_leaves_main_untouched(repo, tmp_path):
+    r = repo
+    into = tmp_path / "integration"
+    agent = tmp_path / "agent2"
+    r.git(r.main, "worktree", "add", "-q", "-b", "integration", str(into))
+    (into / "a.txt").write_text("one\nINTEGRATED\nthree\n")
+    r.git(into, "commit", "-q", "-am", "integration work")
+    r.git(into, "worktree", "add", "-q", "-b", "agent2", str(agent), "integration")
+    (agent / "b.txt").write_text("bee\nbuzz\n")
+    r.git(agent, "commit", "-q", "-am", "agent commit")
+    (agent / "n.txt").write_text("new\n")
+
+    proc = r.run("--into", str(into), str(agent))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (into / "a.txt").read_text() == "one\nINTEGRATED\nthree\n"
+    assert (into / "b.txt").read_text() == "bee\nbuzz\n"
+    assert (into / "n.txt").read_text() == "new\n"
+    assert (r.main / "a.txt").read_text() == "one\ntwo\nthree\n"
+    assert (r.main / "b.txt").read_text() == "bee\n"
+    assert not (r.main / "n.txt").exists()
+    assert r.git(r.main, "status", "--porcelain") == ""
+    assert not agent.exists()
+    assert "agent2" not in r.branches()
+    assert into.is_dir()
+
+
+def test_into_conflict_applies_nothing(repo, tmp_path):
+    r = repo
+    into = tmp_path / "integration"
+    r.git(r.main, "worktree", "add", "-q", "-b", "integration", str(into))
+    (into / "a.txt").write_text("one\nINTO\nthree\n")
+    r.git(into, "commit", "-q", "-am", "integration work")
+    (r.wt / "a.txt").write_text("one\nAGENT\nthree\n")
+
+    proc = r.run("--into", str(into), str(r.wt))
+
+    assert proc.returncode == 1
+    assert "nothing applied" in proc.stderr
+    assert (into / "a.txt").read_text() == "one\nINTO\nthree\n"
+    assert kept(r)
+
+
+def test_into_refuses_bad_targets(repo, tmp_path, git_env):
+    r = repo
+    (r.wt / "b.txt").write_text("changed\n")
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    r.git(other, "init", "-q")
+
+    for target, message in (
+        (tmp_path / "nope", "no such directory"),
+        (plain, "not inside a git worktree"),
+        (other, "not a checkout of the same repository"),
+        (r.wt, "the worktree itself"),
+        (r.wt / "sub", "no such directory"),
+    ):
+        proc = r.run("--into", str(target), str(r.wt))
+        assert proc.returncode == 2, (target, proc.stdout + proc.stderr)
+        assert message in proc.stderr, (target, proc.stderr)
+    (r.wt / "sub").mkdir()
+    proc = r.run("--into", str(r.wt / "sub"), str(r.wt))
+    assert proc.returncode == 2 and "the worktree itself" in proc.stderr
+    assert (r.main / "b.txt").read_text() == "bee\n"
     assert kept(r)
 
 

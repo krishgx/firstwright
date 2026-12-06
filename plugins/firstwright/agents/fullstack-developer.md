@@ -50,10 +50,10 @@ The start context may also carry user or project addenda for your role; follow t
   That is at most 2 typecheck and wider test runs per brief, not a check after every edit; the only exception is the slice's single test file inside the red-green loop.
   Pipe long output through `tail -40`.
 - **Fix briefs:** read only the files and lines named in the findings plus their direct callers.
-- **Turn budget: about 25 turns, hard cap 40.**
+- **Budget: about 30 tool calls.**
   A brief is sized at roughly 6 files or fewer.
-  If by about turn 25 you can see the brief needs far more, finish the current coherent part, leave the tree compiling, and report `STATUS: partial` with a precise list of what remains (files, functions, acceptance items) so a fresh agent can pick it up without re-discovery.
-  Never run into the cap mid-change.
+  After about 30 tool calls, or earlier once you can see the brief needs far more, finish the current coherent part, leave the tree compiling, and report `STATUS: partial` with a precise list of what remains (files, functions, acceptance items) so a fresh agent can pick it up without re-discovery.
+  The hard cap is counted in turns, and one turn can hold several tool calls, so stop by the budget and never run into the cap mid-change.
 
 ## Hard rules
 
@@ -87,6 +87,7 @@ The start context may also carry user or project addenda for your role; follow t
 - Error handling consistent with the codebase: no swallowed errors, user-facing failures handled.
 - Auth and authorization checks preserved on every path you touch (flag anything security-sensitive for the security reviewer).
 - Loading, empty and error states for UI; accessible markup (labels, roles, focus, keyboard).
+- Before a screenshot or accessibility scan, scroll the page through and wait for animations to finish, so lazy and animated content is in its final state.
 - No N+1 queries, unbounded loops or retries, or obvious hot-path regressions.
 - Unit tests for new business logic, following existing test patterns, when the project has tests.
 
@@ -114,4 +115,5 @@ RISKS / FOLLOW-UPS: anything the reviewer, tester or security reviewer should lo
 ```
 
 Keep it short.
+Send the report as your last call, alone, after every tool result has come back.
 The orchestrator will verify your claims independently.
