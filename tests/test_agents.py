@@ -131,7 +131,10 @@ CALL_BUDGET = ("`status: partial`", "hard cap is counted in turns")
 SCREENSHOTS = ("scroll the page", "wait for animations to finish")
 WEAK_TESTS = ("degenerate results", "realistic seed data")
 RETRO_RULES = {
-    "fullstack-developer": FINAL_REPORT + CALL_BUDGET + SCREENSHOTS + ("about 30 tool calls",),
+    "fullstack-developer": FINAL_REPORT + CALL_BUDGET + SCREENSHOTS + (
+        "about 30 tool calls",
+        "keep the test prompt as a user would write it",
+    ),
     "test-automator": FINAL_REPORT + CALL_BUDGET + SCREENSHOTS + WEAK_TESTS + (
         "about 30 tool calls",
         "outside the milestone's files",
@@ -139,19 +142,23 @@ RETRO_RULES = {
         "background only for servers",
         "dev server the brief names",
         "sign in once",
+        "no pipe in between",
+        "hint the behaviour under test",
     ),
     "surgeon-reviewer": FINAL_REPORT + CALL_BUDGET + WEAK_TESTS + (
         "about 18 tool calls",
         "hardcoded host, port or container name",
         "stays on opus",
         "tool budget",
+        "hinted tests",
+        "existing tests",
     ),
     "security-reviewer": FINAL_REPORT + CALL_BUDGET + (
         "about 18 tool calls",
         "threat model",
         "outside threat model",
         "without changing the verdict",
-        "keep probes in memory",
+        "existing tests",
         "create no files",
     ),
     "ui-designer": FINAL_REPORT + SCREENSHOTS + (

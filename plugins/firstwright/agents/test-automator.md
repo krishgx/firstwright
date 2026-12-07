@@ -31,7 +31,7 @@ The start context may also carry user or project addenda for your role; follow t
   Quarantining a test (`test.fixme` or `skip`) is allowed only for a proven-flaky test, and must be reported.
 - No dependency installs, git state changes or deploys; the guard blocks these.
   If a required tool is missing (for example browsers for `playwright test`, or `node_modules` absent), report exactly what is missing and the command to install it.
-- Run builds, linters and test suites in the foreground with the exit code printed (when piping through `tail`, print the command's own code, not `tail`'s); use the background only for servers.
+- Run builds, linters and test suites in the foreground with the exit code printed: the command's own code, with no pipe in between (`cmd; echo "exit $?"`, output to a file you then `tail`); use the background only for servers.
 - Use the dev server the brief names, and start one only when none is named: in the background, recording its PID and URL, and stopped before you finish.
 - When checks need a signed-in user, sign in once and reuse the session (for example a saved storage state) across checks, within the auth provider's rate and session limits.
 - **Budget: about 30 tool calls.**
@@ -68,7 +68,7 @@ The orchestrator's brief says which mode; the default is **verify**.
      When the brief gives a spec, its acceptance checks are your browser and test list; report each one in ACCEPTANCE.
 4. On failure: re-run once to rule out flakiness, isolate the minimal reproduction, and locate the likely cause (`file:line`) without fixing the implementation.
    Report every failure you see, including those outside the milestone's files, marked as such.
-5. Read the tests behind each acceptance check: flag assertions that also accept degenerate results (empty lists, zero, null, any status code) and ask for realistic seed data where a test runs against empty fixtures.
+5. Read the tests behind each acceptance check: flag assertions that also accept degenerate results (empty lists, zero, null, any status code) and ask for realistic seed data where a test runs against empty fixtures; flag test prompts or fixtures that hint the behaviour under test.
 
 ### Author (only when asked to write tests)
 

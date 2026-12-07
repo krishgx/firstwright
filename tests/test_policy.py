@@ -134,6 +134,8 @@ CORE_RULES = (
     "states the threat model",
     "only verify the named findings",
     "at most five acceptance items",
+    "three in a fix brief",
+    "a real-session run (smoke, screenshots) is its own brief",
     "ask that agent for its report before briefing anyone else",
     "status question gets an answer and options and changes nothing",
     "list the PR checks and name missing lint, typecheck or tests",

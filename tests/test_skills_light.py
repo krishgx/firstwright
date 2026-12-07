@@ -106,6 +106,12 @@ def test_handoff_records_checks_as_exact_rerunnable_commands():
     assert "no extra flags" in body
 
 
+def test_handoff_names_approvals_to_ask_again():
+    body = handoff_body()
+    assert "Approvals do not carry into a new session" in body
+    assert "starts with that question" in body
+
+
 def test_handoff_writes_suggested_skills_condition_first():
     body = handoff_body()
     assert "Suggested skills" in body

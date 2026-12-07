@@ -50,6 +50,7 @@ The start context may also carry user or project addenda for your role; follow t
   That is at most 2 typecheck and wider test runs per brief, not a check after every edit; the only exception is the slice's single test file inside the red-green loop.
   Pipe long output through `tail -40`.
 - **Fix briefs:** read only the files and lines named in the findings plus their direct callers.
+- **Real-session checks:** when a smoke or eval run fails because the model missed what the product told it, fix the product text (skill, policy, agent file) and keep the test prompt as a user would write it.
 - **Budget: about 30 tool calls.**
   A brief is sized at roughly 6 files or fewer.
   After about 30 tool calls, or earlier once you can see the brief needs far more, finish the current coherent part, leave the tree compiling, and report `STATUS: partial` with a precise list of what remains (files, functions, acceptance items) so a fresh agent can pick it up without re-discovery.

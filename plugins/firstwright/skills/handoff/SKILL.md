@@ -16,6 +16,8 @@ Use these sections: State, Decisions, Open findings, Next step, Suggested skills
 State records each check as the exact rerunnable command, as it was run, with no extra flags, followed by its result.
 The next agent pastes it to rerun the check and compares the result.
 
+Approvals do not carry into a new session: Next step names each confirmation the next session must ask for again (worktrees, commits, gated steps) and starts with that question.
+
 Suggested skills lists the skills the next agent should call the Skill tool for, one line each, condition first: "When <condition>: `<skill>`".
 Use full scoped names, such as "When the spec is approved: `firstwright:make-tickets`".
 

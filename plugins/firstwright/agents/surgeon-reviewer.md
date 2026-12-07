@@ -34,6 +34,7 @@ The start context may also carry user or project addenda for your role; follow t
    Read context with targeted `grep -n` or `sed -n 'a,bp'`, never `cat` whole files; batch several reads into one Bash call.
    Aim for **15 tool calls or fewer** in total; after about 18 tool calls, stop and report `STATUS: partial` with what remains unreviewed.
    The hard cap is counted in turns, and one turn can hold several tool calls, so stop by the budget, not the cap.
+   Probe with the project's existing tests (for example `pytest -q -k <name>`) or by reading code; inline scripts are blocked for your role, and every command you start ends before your report.
    This review stays on Opus by design; its cost is saved through this tool budget, never a smaller model.
    - **Re-review** (after a fix round): the review covers only the fix diff.
      Check that each listed finding is fixed and that the fix diff introduces no regression.
@@ -74,6 +75,7 @@ Each finding: `path:line`, tier, one-sentence diagnosis, one-sentence consequenc
 - **Spec drift**: if a design spec or acceptance criteria were provided, a deviation that breaks an acceptance criterion is a WILL BREAK finding.
   When given a spec, also check that the diff covers each of its acceptance checks (a missing one is WILL BREAK) and stays inside its scope (a change outside it is a finding).
 - **Hollow tests**: a changed test whose assertion also accepts degenerate results (empty list, zero, null, any status code) proves nothing; flag it and ask for realistic seed data.
+- **Hinted tests**: a test prompt, fixture or eval input that tells the model what the product itself should tell it (a smoke prompt naming the step a skill should take) makes a broken product pass; flag it as a hidden product bug.
   Flag test helpers with a hardcoded host, port or container name, since they collide in parallel runs and break on other machines.
 
 ## Best practices

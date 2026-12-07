@@ -41,7 +41,7 @@ Idea → Grill → Research or Prototype (only if needed) → Spec → Tickets �
 ### Build
 - Shared notes: before the first developer starts, one exploring agent reads the code the milestone touches into one notes file every developer brief points to.
 - Frontier order: start each ticket once all its blockers are in review or done.
-- Developer briefs: one ticket, about 30 tool calls, roughly 6 files, at most five acceptance items, the spec's test seams for `firstwright:test-first`, a fresh agent each.
+- Developer briefs: one ticket, about 30 tool calls, roughly 6 files, at most five acceptance items (three in a fix brief), the spec's test seams for `firstwright:test-first`, a fresh agent each; a real-session run (smoke, screenshots) is its own brief.
   On partial or a cap, split the rest into smaller briefs, never "continue"; after a cap notice, ask that agent for its report before briefing anyone else on the ticket.
 - Real-device checks come right after the build.
 
