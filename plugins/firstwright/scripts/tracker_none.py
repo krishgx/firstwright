@@ -14,6 +14,7 @@ Usage:
 """
 
 import argparse
+import codecs
 import datetime
 import json
 import os
@@ -456,7 +457,16 @@ def parser():
     return p
 
 
+def utf8_stdio():
+    """Read and write UTF-8 whatever the console code page (Windows); a no-op where it already is."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        encoding = getattr(stream, "encoding", None) or "ascii"
+        if codecs.lookup(encoding).name != "utf-8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+
 def main(argv=None):
+    utf8_stdio()
     args = parser().parse_args(argv)
     try:
         result, text = args.func(args)

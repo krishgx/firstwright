@@ -32,7 +32,7 @@ def firstwright_names():
         names |= {p.name for p in SKILLS_DIR.iterdir() if p.is_dir()}
     if AGENTS_DIR.is_dir():
         names |= {p.stem for p in AGENTS_DIR.glob("*.md")}
-    roles = json.loads((PLUGIN_ROOT / "roles.json").read_text())["roles"]
+    roles = json.loads((PLUGIN_ROOT / "roles.json").read_text(encoding="utf-8"))["roles"]
     names |= set(roles)
     names |= {r["agent"].split(":", 1)[1] for r in roles.values()}
     return names
@@ -72,7 +72,7 @@ def skill_files(skill):
 
 @pytest.mark.parametrize("skill", LIGHT_SKILLS)
 def test_skill_has_name_and_description(skill):
-    fields, _ = frontmatter((SKILLS_DIR / skill / "SKILL.md").read_text())
+    fields, _ = frontmatter((SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8"))
     assert fields.get("name") == skill
     assert fields.get("description")
 
@@ -80,23 +80,23 @@ def test_skill_has_name_and_description(skill):
 @pytest.mark.parametrize("skill", LIGHT_SKILLS)
 def test_skill_keeps_license_and_reference_files(skill):
     folder = SKILLS_DIR / skill
-    assert "Matt Pocock" in (folder / "LICENSE").read_text()
+    assert "Matt Pocock" in (folder / "LICENSE").read_text(encoding="utf-8")
     for ref in REFERENCE_FILES.get(skill, ()):
         assert (folder / ref).is_file()
-        assert f"]({ref})" in (folder / "SKILL.md").read_text()
+        assert f"]({ref})" in (folder / "SKILL.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("skill", LIGHT_SKILLS)
 def test_skill_has_no_personal_content(skill):
     for path in skill_files(skill):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         for needle in FORBIDDEN:
             assert needle not in text, f"{path.name} contains {needle!r}"
         assert not PERSONAL_COMMAND.search(text), f"{path.name} names the personal tracker CLI"
 
 
 def handoff_body():
-    text = (SKILLS_DIR / "handoff" / "SKILL.md").read_text()
+    text = (SKILLS_DIR / "handoff" / "SKILL.md").read_text(encoding="utf-8")
     return text[frontmatter(text)[1]:]
 
 
@@ -125,7 +125,7 @@ def test_handoff_writes_suggested_skills_condition_first():
 def test_skill_scopes_every_firstwright_reference(skill):
     names = firstwright_names()
     for path in skill_files(skill):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         if path.name == "SKILL.md":
             # The skill's own name may appear in its frontmatter (name and trigger text).
             _, body_start = frontmatter(text)

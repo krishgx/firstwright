@@ -1,6 +1,6 @@
 {
   "name": "firstwright-mintask",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "firstwright add-on: track tickets on a mintask board through the mt CLI.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",

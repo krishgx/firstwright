@@ -306,7 +306,9 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked):
         )
         raise Stop(FAILED, f"{stop}; {undone}; worktree kept at {wt}") from stop
 
-    # 4. Remove the worktree and its branch.
+    # 4. Remove the worktree and its branch. Leave it first: Windows refuses to delete
+    # a folder that is this process's working folder.
+    os.chdir(main)
     if locked:
         git(main, "worktree", "unlock", str(wt))
     git(main, "worktree", "remove", "--force", str(wt))

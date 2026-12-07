@@ -10,7 +10,7 @@ import json
 import pytest
 
 import test_guard
-from test_guard import MODE_ROLE, OUTSIDE, R, outcome, payload, reason
+from test_guard import MODE_ROLE, OUTSIDE, R, fill, outcome, payload, reason
 
 # The same temp repo and guard runner as test_guard.py.
 root = test_guard.root
@@ -24,7 +24,7 @@ DEV = ("dev",)
 
 def decide(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    return guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
+    return guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
 
 
 DENIED = [

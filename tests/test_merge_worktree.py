@@ -262,6 +262,34 @@ def test_works_from_relative_path_inside_worktree(repo):
     assert (r.main / "sub" / "n.txt").read_text() == "new\n"
 
 
+def test_process_leaves_the_worktree_before_removing_it(repo, tmp_path, git_env):
+    # Windows refuses to delete a folder that is a process's working folder, so the
+    # merge must move the process out of the worktree before removing it.
+    r = repo
+    (r.wt / "sub").mkdir()
+    (r.wt / "sub" / "n.txt").write_text("new\n", encoding="utf-8")
+    launcher = tmp_path / "launch_merge.py"
+    launcher.write_text(
+        "import os, sys\n"
+        f"sys.path.insert(0, {str(SCRIPT.parent)!r})\n"
+        "import merge_worktree\n"
+        "code = merge_worktree.main(['.'])\n"
+        "print('CWD=' + os.getcwd())\n"
+        "sys.exit(code)\n",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [sys.executable, str(launcher)], cwd=r.wt / "sub", env=git_env,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not r.wt.exists()
+    cwd = proc.stdout.strip().splitlines()[-1].removeprefix("CWD=")
+    assert Path(cwd).resolve() == r.main.resolve()
+
+
 def test_refuses_main_checkout(repo):
     proc = repo.run(str(repo.main))
 

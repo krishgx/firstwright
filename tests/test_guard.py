@@ -103,6 +103,33 @@ MODE_ROLE = {
 
 R = "@R@"  # replaced by the per-module temp root, like $R in test_guard.sh
 
+
+def shell_path(path):
+    """`path` as a Git Bash user types it in a command; unchanged off Windows.
+
+    Bash reads `\\` as an escape, so `C:\\x\\y` is written `/c/x/y`, the form Git Bash
+    itself uses and the guard maps back with fwlib.native_path.
+    """
+    path = str(path)
+    if os.sep != "\\":
+        return path
+    drive, rest = os.path.splitdrive(path)
+    rest = rest.replace("\\", "/")
+    if len(drive) == 2 and drive[1] == ":":
+        return f"/{drive[0].lower()}{rest}"
+    return drive.replace("\\", "/") + rest
+
+
+def fill(text, root, home=None, tool="Bash"):
+    """`text` with @R@ (the temp root) and @H@ (the config home) filled in: in shell form
+    for a Bash command, as native paths for an edit tool's file_path."""
+    form = shell_path if tool == "Bash" else str
+    text = text.replace(R, form(root))
+    if home is not None:
+        text = text.replace("@H@", form(home))
+    return text
+
+
 ESCAPES = [
     f"cd {R}/scratch && echo x > ../repo/src/a.js",
     f"cd {R}/scratch; cd {R}/repo; echo x > src/a.js",
@@ -327,7 +354,7 @@ def test_all_108_cases_are_ported():
 def test_ported_case(run_script, root, expected, mode, value):
     role, tool = MODE_ROLE[mode]
     repo = f"{root}/repo"
-    result = run_script(GUARD, payload(role, tool, value.replace(R, root), repo), cwd=repo)
+    result = run_script(GUARD, payload(role, tool, fill(value, root, tool=tool), repo), cwd=repo)
     assert outcome(result) == expected, result.stderr or result.stdout
 
 
@@ -339,6 +366,8 @@ EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 SID = "11111111-2222-3333-4444-555555555555"
 # An absolute folder that is not a temp folder, on any OS.
 OUTSIDE = Path(Path(tempfile.gettempdir()).anchor) / "fw-not-a-temp-folder"
+# A home outside the temp folder, whichever variable `~` is read from (USERPROFILE on Windows).
+OUTSIDE_HOME = {"HOME": str(OUTSIDE), "USERPROFILE": str(OUTSIDE)}
 
 
 def silent(result):
@@ -390,7 +419,7 @@ def test_unowned_and_unknown_agents_pass_silently(guard, root, agent_type):
     "tool,value", [("Bash", "git push"), ("Bash", "echo x > src/a.js"), ("Write", "@R@/repo/src/a.js")]
 )
 def test_main_session_passes_silently(guard, root, tool, value):
-    p = payload("surgeon-reviewer", tool, value.replace(R, root), f"{root}/repo")
+    p = payload("surgeon-reviewer", tool, fill(value, root, tool=tool), f"{root}/repo")
     del p["agent_type"], p["agent_id"]
     assert silent(guard(p))
 
@@ -498,7 +527,7 @@ def test_unreadable_input_fails_closed_for_a_firstwright_role(guard, stdin):
 )
 def test_bad_tool_input_fails_closed_for_a_firstwright_role(guard, root, tool, tool_input):
     if isinstance(tool_input, dict):
-        tool_input = {k: v.replace(R, root) if isinstance(v, str) else v for k, v in tool_input.items()}
+        tool_input = {k: fill(v, root, tool=tool) if isinstance(v, str) else v for k, v in tool_input.items()}
     p = payload("test-automator", tool, "", f"{root}/repo")
     p["tool_input"] = tool_input
     result = guard(p)
@@ -616,7 +645,7 @@ def test_relative_targets_never_count_as_scratch(run_script, root):
     scratch = f"{root}/scratch"
     p = payload("surgeon-reviewer", "Bash", "rm -rf junk", scratch)
     assert outcome(run_script(GUARD, p, cwd=scratch)) == "block"
-    p = payload("surgeon-reviewer", "Bash", f"rm -rf {scratch}/junk", scratch)
+    p = payload("surgeon-reviewer", "Bash", f"rm -rf {shell_path(scratch)}/junk", scratch)
     assert outcome(run_script(GUARD, p, cwd=scratch)) == "allow"
 
 
@@ -848,7 +877,7 @@ READONLY_WRITES_BLOCKED = [
 
 @pytest.mark.parametrize("command", READONLY_WRITES_BLOCKED)
 def test_readonly_cannot_write_outside_scratch(guard, root, command):
-    p = payload("surgeon-reviewer", "Bash", command.replace(R, root), f"{root}/repo")
+    p = payload("surgeon-reviewer", "Bash", fill(command, root), f"{root}/repo")
     assert outcome(guard(p)) == "block"
 
 
@@ -882,7 +911,7 @@ READONLY_ALLOWED = [
 
 @pytest.mark.parametrize("command", READONLY_ALLOWED)
 def test_readonly_keeps_its_read_and_scratch_abilities(guard, root, command):
-    p = payload("surgeon-reviewer", "Bash", command.replace(R, root), f"{root}/repo")
+    p = payload("surgeon-reviewer", "Bash", fill(command, root), f"{root}/repo")
     assert outcome(guard(p)) == "allow", reason(guard(p))
 
 
@@ -923,9 +952,9 @@ WORKSPACE_ESCAPES = [
 @pytest.mark.parametrize("command", WORKSPACE_ESCAPES)
 def test_exec_and_dev_cannot_change_files_outside_the_project(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    p = payload(role, "Bash", command.replace(R, root), f"{root}/repo")
+    p = payload(role, "Bash", fill(command, root), f"{root}/repo")
     # The sandbox home sits in the temp folder; a real home does not.
-    assert outcome(guard(p, env={"HOME": str(OUTSIDE)})) == "block"
+    assert outcome(guard(p, env=OUTSIDE_HOME)) == "block"
 
 
 WORKSPACE_ALLOWED = [
@@ -953,7 +982,7 @@ EXEC_PROJECT_BLOCKED = [
 @pytest.mark.parametrize("command", WORKSPACE_ALLOWED + EXEC_PROJECT_BLOCKED)
 def test_exec_and_dev_keep_their_project_abilities(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    result = guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
     expected = "block" if mode == "exec" and command in EXEC_PROJECT_BLOCKED else "allow"
     assert outcome(result) == expected, result.stdout
 
@@ -1003,7 +1032,7 @@ def test_edit_tools_judge_links_by_their_real_path(guard, links):
     ],
 )
 def test_limited_edit_modes_stay_inside_the_project_and_out_of_git(guard, root, role, path):
-    path = str(path).replace(R, root)
+    path = fill(str(path), root, tool="Write")
     assert outcome(guard(payload(role, "Write", path, f"{root}/repo"))) == "block"
 
 
@@ -1108,7 +1137,7 @@ A1_DENIED = [
 @pytest.mark.parametrize("command", A1_DENIED)
 def test_a1_bypasses_are_blocked(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    result = guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
     assert outcome(result) == "block"
 
 
@@ -1147,7 +1176,7 @@ A1_ALLOWED = [
 @pytest.mark.parametrize("command", A1_ALLOWED)
 def test_a1_everyday_commands_stay_allowed(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    result = guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
     assert outcome(result) == "allow", result.stdout
 
 
@@ -1313,8 +1342,8 @@ A2_DENIED = [
 )
 def test_a2_bypasses_are_blocked(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    p = payload(role, "Bash", command.replace(R, root), f"{root}/repo")
-    assert outcome(guard(p, env={"HOME": str(OUTSIDE)})) == "block"
+    p = payload(role, "Bash", fill(command, root), f"{root}/repo")
+    assert outcome(guard(p, env=OUTSIDE_HOME)) == "block"
 
 
 A2_ALLOWED = [
@@ -1363,7 +1392,7 @@ A2_ALLOWED = [
 )
 def test_a2_everyday_commands_stay_allowed(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    result = guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
     assert outcome(result) == "allow", result.stdout
 
 
@@ -1430,7 +1459,7 @@ R3_DENIED = [
 @pytest.mark.parametrize("mode,command", [(m, c) for modes, c in R3_DENIED for m in modes])
 def test_r3_bypasses_are_blocked(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    p = payload(role, "Bash", command.replace(R, root), f"{root}/repo")
+    p = payload(role, "Bash", fill(command, root), f"{root}/repo")
     assert outcome(guard(p)) == "block"
 
 
@@ -1463,7 +1492,7 @@ R3_ALLOWED = [
 @pytest.mark.parametrize("mode,command", [(m, c) for modes, c in R3_ALLOWED for m in modes])
 def test_r3_everyday_commands_stay_allowed(guard, root, mode, command):
     role, _ = MODE_ROLE[mode]
-    result = guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
     assert outcome(result) == "allow", result.stdout
 
 
@@ -1554,7 +1583,7 @@ SELF_WRITES = [
 @pytest.mark.parametrize("command", SELF_WRITES)
 def test_no_role_may_write_firstwright_config_from_the_shell(guard, root, config, mode, command):
     role, _ = MODE_ROLE[mode]
-    cmd = command.replace(R, root).replace("@H@", str(config.home))
+    cmd = fill(command, root, config.home)
     assert outcome(guard(payload(role, "Bash", cmd, f"{root}/repo"))) == "block"
 
 
@@ -1562,7 +1591,7 @@ def test_no_role_may_write_firstwright_config_from_the_shell(guard, root, config
 @pytest.mark.parametrize("path", [".firstwright/guard.json", ".firstwright/roles/x.md",
                                   "@R@/scratch/fwlink/skills.json", "@H@/.config/firstwright/policy.md"])
 def test_no_role_may_edit_firstwright_config(guard, root, config, tool, path):
-    target = path.replace(R, root).replace("@H@", str(config.home))
+    target = fill(path, root, config.home, tool=tool)
     for role in ("fullstack-developer", "test-automator", "ui-designer"):
         result = guard(edit_payload(role, tool, target, f"{root}/repo"))
         assert outcome(result) == "block", (role, target)
@@ -1591,7 +1620,7 @@ CASED_SELF_WRITES = [
 @pytest.mark.parametrize("command", CASED_SELF_WRITES)
 def test_config_protection_ignores_letter_case_in_the_shell(guard, root, config, mode, command):
     role, _ = MODE_ROLE[mode]
-    cmd = command.replace(R, root).replace("@H@", str(config.home))
+    cmd = fill(command, root, config.home)
     assert outcome(guard(payload(role, "Bash", cmd, f"{root}/repo"))) == "block"
 
 
@@ -1599,7 +1628,7 @@ def test_config_protection_ignores_letter_case_in_the_shell(guard, root, config,
 @pytest.mark.parametrize("path", [".FIRSTWRIGHT/guard.json", "@H@/.CONFIG/firstwright/guard.json",
                                   "@H@/.config/FIRSTWRIGHT/guard.json", ".FirstWright/roles/x.md"])
 def test_config_protection_ignores_letter_case_in_edit_tools(guard, root, config, tool, path):
-    target = path.replace("@H@", str(config.home))
+    target = fill(path, root, config.home, tool=tool)
     for role in ("fullstack-developer", "test-automator", "ui-designer"):
         result = guard(edit_payload(role, tool, target, f"{root}/repo"))
         assert outcome(result) == "block", (role, target)
@@ -1678,7 +1707,7 @@ R4A_DENIED = [
 @pytest.mark.parametrize("mode,command", [(m, c) for modes, c in R4A_DENIED for m in modes])
 def test_r4a_bypasses_are_blocked(guard, root, packages, mode, command):
     role, _ = MODE_ROLE[mode]
-    p = payload(role, "Bash", command.replace(R, root), f"{root}/repo")
+    p = payload(role, "Bash", fill(command, root), f"{root}/repo")
     assert outcome(guard(p)) == "block"
 
 
@@ -1713,7 +1742,7 @@ R4A_ALLOWED = [
 @pytest.mark.parametrize("mode,command", [(m, c) for modes, c in R4A_ALLOWED for m in modes])
 def test_r4a_everyday_commands_stay_allowed(guard, root, packages, mode, command):
     role, _ = MODE_ROLE[mode]
-    result = guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
     assert outcome(result) == "allow", result.stdout
 
 

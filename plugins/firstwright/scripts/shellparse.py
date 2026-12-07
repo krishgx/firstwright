@@ -25,6 +25,17 @@ _GLOB = re.compile(r"[*?]|\[[^\]]+\]")
 _STOP = set(" \t\n;&|()<>")
 _REDIRECTS = ("&>>", "&>", ">>", ">|", ">&", "<<<", "<<-", "<<", "<&", "<>", ">", "<")
 
+
+def expand_tilde(path):
+    """`path` with a leading `~` replaced by HOME when set, as bash (and Git Bash) does.
+
+    Without HOME, and for `~user`, the platform default applies (USERPROFILE on Windows).
+    """
+    home = os.environ.get("HOME")
+    if home and path[:1] == "~" and (len(path) == 1 or path[1] in "/" + os.sep):
+        return (home.rstrip("/" + os.sep) + path[1:]) or home
+    return os.path.expanduser(path)
+
 OPENERS = {"if", "while", "until", "{"}
 CLOSERS = {"fi", "done", "}"}
 PASSING = {"then", "else", "elif", "do", "!"}
@@ -337,7 +348,7 @@ class _Parser:
                     word.segs.append(("dyn", None))
                     self.i += len(m.group(0))
                 elif re.fullmatch(r"[A-Za-z0-9_.-]*", prefix):
-                    word.add(os.path.expanduser(m.group(0)))
+                    word.add(expand_tilde(m.group(0)))
                     self.i += len(m.group(0))
                 else:
                     word.add("~")

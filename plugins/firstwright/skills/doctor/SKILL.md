@@ -16,7 +16,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.py" --session "${CLAUDE_SESSION_ID
 ```
 
 On Windows, use `python` or `py` to run the doctor if `python3` is not on the path.
-Hooks still need a real `python3` on the PATH, and the report's "Python for hooks" line says whether they have one.
+Hooks start through a launcher that tries `python3`, `python` and `py -3`; the report's "Python for hooks" line says which one it picks.
 If the report says the Claude Code version is unknown, run `claude --version` and run the doctor again with `--claude-version "<that output>"` added.
 Add `--json` for machine-readable output (every check with its `id`, `status` of ok, warn or info, and `lines`); tools use it, people read the plain report.
 
@@ -25,7 +25,7 @@ Add `--json` for machine-readable output (every check with its `id`, `status` of
 Then add a short plain summary with only what needs action:
 - Claude Code older than the minimum: the user should update Claude Code.
 - A "Python for hooks" warning: lead with it, because no hook runs until it is fixed.
-  Pass on the fix from the report; on Windows that means a python.org install plus a `python3.exe` link next to `python.exe`, since a `py -3` alias or a `.cmd` file is not enough.
+  Pass on the fix from the report: install Python 3.10 or newer, and on Windows also Git for Windows, since hooks run in Git Bash there.
 - A SessionStart hook that did not fire this session: the plugin may be disabled or was enabled mid-session, so suggest restarting Claude Code.
   The other hooks fire only when their event happens, so "not yet this session" is normal for them.
 - Policy over the hook limit or addenda over their cap: the policy or an addendum is not injected; suggest shortening the user's or the project's `policy.md`.

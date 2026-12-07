@@ -15,7 +15,10 @@ ADDON_ROOT = REPO_ROOT / "plugins" / "firstwright-mintask"
 SCRIPT = ADDON_ROOT / "scripts" / "tracker_mintask.py"
 SKILL = ADDON_ROOT / "skills" / "tracker" / "SKILL.md"
 FAKE_MT = REPO_ROOT / "tests" / "fake_mt.py"
-_PASSTHROUGH = ("SYSTEMROOT", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL")
+# PATHEXT lets shutil.which find mt.cmd on Windows; COMSPEC names the cmd.exe that runs it.
+_PASSTHROUGH = (
+    "SYSTEMROOT", "PATHEXT", "COMSPEC", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL",
+)
 
 WRITES = ("import", "move", "note", "link")
 
@@ -28,9 +31,20 @@ class Mt:
         self.bin.mkdir()
         self.state = root / "mt-state.json"
         self.log = root / "mt-calls.jsonl"
-        wrapper = self.bin / "mt"
-        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n')
-        wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+        if os.name == "nt":
+            # Windows cannot run a shebang script and shutil.which needs a PATHEXT
+            # extension, so plant a batch file; %* passes the arguments on as given.
+            wrapper = self.bin / "mt.cmd"
+            wrapper.write_text(
+                f'@"{sys.executable}" "{FAKE_MT}" %*\r\n@exit /b %ERRORLEVEL%\r\n',
+                encoding="utf-8",
+            )
+        else:
+            wrapper = self.bin / "mt"
+            wrapper.write_text(
+                f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n', encoding="utf-8"
+            )
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
 
     def calls(self):
         if not self.log.exists():

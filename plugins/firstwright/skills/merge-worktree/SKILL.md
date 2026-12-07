@@ -24,6 +24,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" <worktree-path>
 ```
 
 On Windows, use `python` or `py` if `python3` is not on the path.
+Run it from outside the worktree too, since Windows cannot remove a folder a shell is still sitting in.
 
 To merge into a checkout other than the main one (for example an integration worktree of the same repository), add `--into <checkout>`.
 The diff is then taken from the merge base with that checkout, and every check and rollback below applies to it instead of the main checkout.

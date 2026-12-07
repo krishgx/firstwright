@@ -53,8 +53,12 @@ def registered_hooks():
                 yield event, group.get("matcher"), hook
 
 
+LAUNCHER = 'sh "${CLAUDE_PLUGIN_ROOT}/scripts/launch.sh" '
+
+
 def hook_script(hook):
-    return hook["args"][0].replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN_ROOT))
+    """The Python script a hook runs: the launcher's first argument, under scripts/."""
+    return str(PLUGIN_ROOT / "scripts" / hook["command"][len(LAUNCHER):].split()[0])
 
 
 # --- marketplace and manifests -----------------------------------------------
@@ -70,9 +74,9 @@ def test_marketplace_lists_core_and_both_addons_from_local_folders():
 
 
 def test_manifest_versions():
-    assert plugin_manifest("firstwright")["version"] == "0.2.0"
-    for addon in ADDONS:
-        assert plugin_manifest(addon)["version"] == "0.1.0"
+    assert plugin_manifest("firstwright")["version"] == "0.3.0"
+    assert plugin_manifest("firstwright-mintask")["version"] == "0.1.1"
+    assert plugin_manifest("firstwright-panel")["version"] == "0.1.0"
 
 
 @pytest.mark.parametrize("name", ("firstwright", *ADDONS))
@@ -112,10 +116,10 @@ def test_hooks_json_registers_every_planned_script():
 
 
 @pytest.mark.parametrize("event,matcher,hook", list(registered_hooks()))
-def test_every_hook_uses_exec_form_without_user_config(event, matcher, hook):
+def test_every_hook_starts_through_the_launcher_without_user_config(event, matcher, hook):
     assert hook["type"] == "command"
-    assert hook["command"] == "python3"
-    assert hook["args"][0].startswith("${CLAUDE_PLUGIN_ROOT}/scripts/")
+    assert hook["command"].startswith(LAUNCHER)
+    assert "args" not in hook
     assert "user_config" not in json.dumps(hook)
 
 

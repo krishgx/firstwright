@@ -179,7 +179,7 @@ Registers `/firstwright` and opens a pane beside the chat with the active option
 The pane holds no logic of its own: every value comes from the core's scripts.
 
 ```text
-firstwright 0.2.0
+firstwright 0.3.0
 Options  also in /config
   tracker: mintask
   designer: true (default)
@@ -192,7 +192,7 @@ Skill slots  Enter on a slot to change it at user or project level
     design           impeccable:impeccable
 Doctor
   ✔ Claude Code: 2.1.337, minimum 2.1.334: ok.
-  ✔ Python for hooks: `python3` is 3.12.6: ok.
+  ✔ Python for hooks: the launcher picks `python3`, Python 3.12.6: ok.
 ```
 
 See [its README](plugins/firstwright-panel/README.md).
@@ -200,7 +200,8 @@ See [its README](plugins/firstwright-panel/README.md).
 ## Requirements
 
 - Claude Code 2.1.334 or newer.
-- `python3` on your PATH; the hooks use only the standard library.
+- Python 3.10 or newer, as `python3`, `python` or the `py` launcher; the hooks use only the standard library.
+- On Windows, Git for Windows (hooks and the Bash tool run in Git Bash).
 - git, for worktrees and diff review.
 - For the mintask add-on: the mintask CLI, installed and logged in.
 

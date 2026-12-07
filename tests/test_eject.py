@@ -15,7 +15,7 @@ VERSION = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(
 def run_eject(tmp_path, run_script):
     """Run eject.py as its own process with command-line arguments, in the sandbox."""
 
-    def run(*args):
+    def run(*args, env=None):
         launcher = tmp_path / "launch_eject.py"
         launcher.write_text(
             "import runpy, sys\n"
@@ -23,7 +23,7 @@ def run_eject(tmp_path, run_script):
             f"sys.argv = ['eject.py', *{list(args)!r}]\n"
             f"runpy.run_path({str(SCRIPTS_DIR / 'eject.py')!r}, run_name='__main__')\n"
         )
-        return run_script(launcher, stdin="")
+        return run_script(launcher, stdin="", env=env)
 
     return run
 
@@ -52,6 +52,27 @@ def test_eject_to_project_copies_and_registers_the_agent(run_eject, sandbox):
 
     policy = (sandbox.project_config / "policy.md").read_text()
     assert "`my-dev`" in policy and "`firstwright:fullstack-developer`" in policy
+
+
+@pytest.mark.parametrize("eol", [b"\r\n", b"\r"], ids=["crlf", "lone-cr"])
+def test_eject_accepts_an_agent_file_with_crlf_line_endings_and_writes_lf(run_eject, sandbox, tmp_path, eol):
+    # A plugin copy whose agent file has Windows (or old Mac) line endings.
+    plugin = tmp_path / "plugin-copy"
+    for rel in (".claude-plugin/plugin.json", "roles.json"):
+        dst = plugin / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes((PLUGIN_ROOT / rel).read_bytes())
+    lf = SOURCE.read_bytes().replace(b"\r\n", b"\n")
+    (plugin / "agents").mkdir()
+    (plugin / "agents" / "fullstack-developer.md").write_bytes(lf.replace(b"\n", eol))
+
+    result = run_eject("fullstack-developer", "my-dev", env={"CLAUDE_PLUGIN_ROOT": str(plugin)})
+    assert result.code == 0, result.stderr
+
+    out = (sandbox.project / ".claude" / "agents" / "my-dev.md").read_bytes()
+    assert b"\r" not in out
+    assert out.startswith(b"---\nname: my-dev\n")
+    assert out.replace(b"name: my-dev\n", b"name: fullstack-developer\n", 1) == lf
 
 
 def snapshot(*roots):

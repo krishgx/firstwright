@@ -2,8 +2,8 @@
 
     doctor.py [--session ID] [--transcript PATH] [--claude-version TEXT] [--data-dir PATH]
 
-Reports the Claude Code version against the minimum, whether the `python3` that runs
-every hook exists and is 3.10 or newer, which hooks fired this session,
+Reports the Claude Code version against the minimum, which Python 3.10+ the hook
+launcher (scripts/launch.sh) picks and what it skipped, which hooks fired this session,
 the assembled policy size, guard command additions, skill slots and missing skills, the
 active options, and what cleanup would delete. It only reads; it always exits 0, also on a fresh machine.
 
@@ -120,54 +120,73 @@ def section_version(given):
 
 
 PYTHON_MIN = (3, 10)
+# What scripts/launch.sh tries, in order; keep the two in step.
+PYTHON_CANDIDATES = (("python3",), ("python",), ("py", "-3"))
+_PY_VERSION = re.compile(r"Python (\d+)\.(\d+)(?:\.(\d+))?")
 PYTHON_FIX = [
-    "  Fix: install Python 3.10 or newer so that the `python3` command runs it, then restart Claude Code.",
     (
-        "  Windows: install Python from python.org (tick \"Add python.exe to PATH\"), turn off the"
-        " python.exe and python3.exe entries in Settings > Apps > Advanced app settings > App execution"
-        " aliases (they are Microsoft Store stubs), then in the Python install folder run"
-        " `mklink /H python3.exe python.exe` and check `python3 --version` in a new terminal."
+        "  Fix: install Python 3.10 or newer (python.org, or your package manager on macOS and Linux)"
+        " so that `python3`, `python` or `py -3` runs it, then restart Claude Code."
     ),
     (
-        "  A `py -3` alias or a python3.cmd/.bat file does not help: hooks start `python3` directly,"
-        " without a shell."
+        "  Windows: hooks run in Git Bash, so install Git for Windows too; turn off the python.exe and"
+        " python3.exe entries in Settings > Apps > Advanced app settings > App execution aliases if"
+        " only the Microsoft Store stub answers."
     ),
 ]
 
 
-def _python_version(exe):
-    """The 'X.Y.Z' version `exe` reports, or None when it does not run."""
+def _python_version(command):
+    """The version `command --version` reports, as the launcher reads it, or None when it does not run."""
     try:
         proc = subprocess.run(
-            [exe, "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"],
+            [*command, "--version"],
             capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    found = _VERSION.search(proc.stdout or "")
-    return found.group(0) if proc.returncode == 0 and found else None
+    found = _PY_VERSION.search((proc.stdout or "") + (proc.stderr or ""))
+    return found if proc.returncode == 0 and found else None
+
+
+def python_choice():
+    """What scripts/launch.sh does: (chosen (label, version, path) or None, [skipped (label, why)])."""
+    skipped = []
+    for command in PYTHON_CANDIDATES:
+        label = f"`{' '.join(command)}`"
+        exe = shutil.which(command[0])
+        if not exe:
+            skipped.append((label, "not on the PATH"))
+            continue
+        if "windowsapps" in exe.lower():
+            skipped.append((label, f"the Microsoft Store stub at {exe}"))
+            continue
+        found = _python_version([exe, *command[1:]])
+        if found is None:
+            skipped.append((label, f"did not run at {exe}"))
+            continue
+        have = ".".join(n for n in found.groups() if n is not None)
+        if (int(found.group(1)), int(found.group(2))) < PYTHON_MIN:
+            skipped.append((label, f"Python {have} at {exe}; needs 3.10 or newer"))
+            continue
+        return (label, have, exe), skipped
+    return None, skipped
 
 
 def section_python(beats):
-    """Every hook runs as `python3 <script>`: check that command exists and is new enough."""
-    exe = shutil.which("python3")
-    if not exe:
-        problem = "`python3` is not on the PATH"
-    else:
-        have = _python_version(exe)
-        if have is None:
-            problem = (
-                f"`python3` at {exe} did not run (on Windows this is often the Microsoft Store stub)"
-            )
-        elif tuple(int(n) for n in have.split(".")[:2]) < PYTHON_MIN:
-            problem = f"`python3` at {exe} is Python {have}; firstwright hooks need 3.10 or newer"
-        else:
-            return [f"Python for hooks: `python3` is {have} at {exe}: {OK}."]
+    """Every hook starts through scripts/launch.sh: report the Python it picks and what it skipped."""
+    chosen, skipped = python_choice()
+    tried = ", ".join(f"{label} ({why})" for label, why in skipped)
+    if chosen:
+        label, have, exe = chosen
+        lines = [f"Python for hooks: the launcher picks {label}, Python {have} at {exe}: {OK}."]
+        return lines + ([f"  Skipped: {tried}."] if skipped else [])
     lines = [
         (
-            f"Python for hooks: WARNING: {problem}, so no firstwright hook can run"
-            " (no policy, guard, agent setup or cleanup)."
+            "Python for hooks: WARNING: no Python 3.10 or newer found, so no firstwright hook can run"
+            " (firstwright agents are blocked; no policy, agent setup or cleanup)."
         ),
+        f"  Tried: {tried}.",
         *PYTHON_FIX,
     ]
     if beats:
@@ -190,8 +209,11 @@ def _hooks():
     for event, entries in config.items():
         for entry in entries if isinstance(entries, list) else []:
             for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
-                args = (hook.get("args") or []) if isinstance(hook, dict) else []
-                script = next((a for a in args if str(a).endswith(".py")), None)
+                if not isinstance(hook, dict):
+                    continue
+                # Shell form `sh ".../launch.sh" <script>.py`; exec form puts it in args.
+                words = str(hook.get("command") or "").split() + [str(a) for a in hook.get("args") or []]
+                script = next((w.strip("\"'") for w in words if w.strip("\"'").endswith(".py")), None)
                 if script:
                     name = re.split(r"[\\/]", str(script))[-1][:-3]
                     found.append((event, entry.get("matcher"), name))

@@ -12,8 +12,16 @@ DAY = 86_400
 
 
 def _age(path, days):
+    """Backdate a regular file (callers never pass a symlink).
+
+    Windows has no lutime, so follow_symlinks=False is passed only where supported.
+    """
+    assert not os.path.islink(path)
     t = time.time() - days * DAY
-    os.utime(path, (t, t), follow_symlinks=False)
+    if os.utime in os.supports_follow_symlinks:
+        os.utime(path, (t, t), follow_symlinks=False)
+    else:
+        os.utime(path, (t, t))
 
 
 def make_agent(root, agent_id, *, agent_type="firstwright:fullstack-developer", finished=True,

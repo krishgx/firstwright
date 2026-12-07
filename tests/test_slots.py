@@ -240,8 +240,16 @@ def test_listing_cache_rereads_a_rewritten_transcript(probe, transcript):
 
 
 def age(path, seconds):
+    """Backdate a path; a symlink itself where the OS can (not Windows).
+
+    Without lutime, aging a symlink ages its target instead; the test ages that
+    target to the same stamp, so a prune that followed the link would still delete it.
+    """
     stamp = time.time() - seconds
-    os.utime(path, (stamp, stamp), follow_symlinks=False)
+    if os.utime in os.supports_follow_symlinks:
+        os.utime(path, (stamp, stamp), follow_symlinks=False)
+    else:
+        os.utime(path, (stamp, stamp))
 
 
 def test_listing_cache_prunes_old_entries_at_most_once_a_day(probe, sandbox, transcript, tmp_path):

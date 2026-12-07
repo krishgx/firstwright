@@ -54,6 +54,11 @@ def _load_map(path):
     return data
 
 
+def _to_lf(text):
+    """The text with CRLF and lone CR line endings turned into LF."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _rename(text, new_name, source):
     """The agent file text with its frontmatter `name` set to new_name."""
     if not text.startswith("---\n"):
@@ -125,7 +130,7 @@ def plan(agent, new_name, user):
         f"it is an ejected copy with the same role ({agent}).\n"
     )
     writes = [
-        (target, "create", _rename(raw.decode("utf-8"), new_name, source)),
+        (target, "create", _rename(_to_lf(raw.decode("utf-8")), new_name, source)),
         (role_path, "update" if role_path.exists() else "create", _dump(role_map)),
         (ejected_path, "update" if ejected_path.exists() else "create", _dump(ejected)),
     ]
@@ -146,7 +151,7 @@ def apply(writes):
         fwlib.write_atomic(path, content)
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with open(target, "x", encoding="utf-8") as handle:
+        with open(target, "x", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
     except FileExistsError as exc:
         raise EjectError(f"{target} already exists; choose another name or remove it first") from exc

@@ -128,7 +128,7 @@ def _cwd(payload):
 
 def absolute(path, payload):
     """The path made absolute against the hook input's cwd."""
-    path = os.path.expanduser(path)
+    path = shellparse.expand_tilde(path)
     return path if os.path.isabs(path) else os.path.join(_cwd(payload), path)
 
 
@@ -2751,14 +2751,15 @@ class Checker:
             hits = set()
             try:
                 out = subprocess.run(git + ["check-ignore", "-z", "--stdin"], input="\0".join(todo) + "\0",
-                                     capture_output=True, text=True, timeout=10, env=env, check=False)
+                                     capture_output=True, encoding="utf-8", errors="replace", timeout=10,
+                                     env=env, check=False)
                 if out.returncode in (0, 1):
                     hits = set(out.stdout.split("\0")) & set(todo)
                 if hits:
                     specs = sorted(hits) if len(hits) <= 50 else sorted({posixpath.dirname(r) or "." for r in hits})
                     tracked = subprocess.run(git + ["ls-files", "-z", "--"] + [":(literal)" + s for s in specs],
-                                             capture_output=True, text=True, timeout=10, env=env,
-                                             check=False)
+                                             capture_output=True, encoding="utf-8", errors="replace",
+                                             timeout=10, env=env, check=False)
                     if tracked.returncode != 0:
                         hits = set()
                     for name in tracked.stdout.split("\0") if hits else ():

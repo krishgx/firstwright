@@ -9,16 +9,16 @@ import pytest
 
 from conftest import PLUGIN_ROOT, SCRIPTS_DIR
 
-HOOKS = json.loads((PLUGIN_ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+HOOKS = json.loads((PLUGIN_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
 
 
 def hook_scripts():
-    """[(event, matcher, script file name)] from hooks.json."""
+    """[(event, matcher, script file name)] from hooks.json (`sh .../launch.sh <script>`)."""
     found = []
     for event, entries in HOOKS.items():
         for entry in entries:
             for hook in entry["hooks"]:
-                found.append((event, entry.get("matcher"), hook["args"][0].rsplit("/", 1)[-1]))
+                found.append((event, entry.get("matcher"), hook["command"].rsplit(" ", 1)[-1]))
     return found
 
 
@@ -175,33 +175,52 @@ def test_reports_guard_command_additions(run_script, sandbox, tmp_path):
     assert "guard.json is not valid JSON." in out
 
 
-def test_missing_python3_is_a_loud_warning_with_the_fix(run_script, tmp_path):
+def test_missing_python_is_a_loud_warning_with_the_fix(run_script, tmp_path):
     empty_path = tmp_path / "empty-bin"
     empty_path.mkdir()
     out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(empty_path)})
-    assert "Python for hooks: WARNING: `python3` is not on the PATH" in out
-    assert "no firstwright hook can run" in out
-    assert "python.org" in out and "mklink /H python3.exe python.exe" in out
+    assert "Python for hooks: WARNING: no Python 3.10 or newer found" in out
+    assert "  Tried: `python3` (not on the PATH), `python` (not on the PATH), `py -3` (not on the PATH)." in out
+    assert "no firstwright hook can run" in out and "firstwright agents are blocked" in out
+    assert "python.org" in out and "Git for Windows" in out
+    assert "mklink" not in out and "python3.cmd" not in out  # no hand-made python3.exe any more
+
+
+def _fake_python(path, body=None):
+    """A stand-in that runs the real interpreter (dropping `py`'s -3), or runs `body`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "#!/bin/sh\n" + (body or f'[ "$1" = "-3" ] && shift\nexec "{sys.executable}" "$@"\n'),
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+    return path
 
 
 @pytest.mark.skipif(os.name == "nt", reason="uses POSIX shell stand-ins for python3")
-def test_python3_version_is_reported_and_checked(run_script, tmp_path):
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    fake = bindir / "python3"
-    fake.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
-    fake.chmod(0o755)
+def test_python_the_launcher_picks_is_reported_with_what_it_skipped(run_script, tmp_path):
     have = ".".join(str(n) for n in sys.version_info[:3])
-    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(bindir)})
-    assert f"Python for hooks: `python3` is {have} at {fake}: ok." in out
+    store = _fake_python(tmp_path / "Microsoft" / "WindowsApps" / "python3")
+    old = _fake_python(tmp_path / "old" / "python", "echo 'Python 3.9.18'\n")
+    py = _fake_python(tmp_path / "good" / "py")
+    path = os.pathsep.join(str(p.parent) for p in (store, old, py))
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": path})
+    assert f"Python for hooks: the launcher picks `py -3`, Python {have} at {py}: ok." in out
+    assert (
+        f"  Skipped: `python3` (the Microsoft Store stub at {store}), "
+        f"`python` (Python 3.9.18 at {old}; needs 3.10 or newer)."
+    ) in out
 
-    fake.write_text("#!/bin/sh\necho 3.8.10\n")
-    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(bindir)})
-    assert f"WARNING: `python3` at {fake} is Python 3.8.10" in out and "3.10 or newer" in out
+    python3 = _fake_python(tmp_path / "first" / "python3")
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337",
+                 env={"PATH": os.pathsep.join([str(python3.parent), path])})
+    assert f"Python for hooks: the launcher picks `python3`, Python {have} at {python3}: ok." in out
+    assert "Skipped" not in out
 
-    fake.write_text("#!/bin/sh\nexit 9009\n")  # what the Windows Store stub does
-    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(bindir)})
-    assert f"WARNING: `python3` at {fake} did not run" in out and "Microsoft Store" in out
+    stub = _fake_python(tmp_path / "stub" / "python3", "exit 9009\n")  # what the Store stub does
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(stub.parent)})
+    assert "Python for hooks: WARNING: no Python 3.10 or newer found" in out
+    assert f"`python3` (did not run at {stub})" in out
 
 
 # --- acceptance 15 -----------------------------------------------------------
