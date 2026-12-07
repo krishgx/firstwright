@@ -50,6 +50,8 @@ The orchestrator's brief says which mode; the default is **verify**.
    Run them; do not infer results.
    Pipe long output through `tail -40`.
    On a **re-verify** after a fix round, run only the checks that failed before plus anything the fix touched.
+   When the project has a CI workflow, also report the CI run for the exact commit you tested (`gh run list --commit <sha>`); with no run for that commit, report CI as NOT RUN, since a local pass covers only this machine's OS.
+   For a failed CI job, read `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job id>/logs` with ANSI codes stripped, and grep FAILED, ERROR and SKIPPED lines; `gh run view --log-failed` stays empty until the whole run completes.
 3. **Browser checks: Playwright Test specs first.**
    - If the project has Playwright Test (or another browser runner such as Cypress), cover the acceptance checks in spec files in its e2e folder and run them in one command through the project's runner (for example `npm run test:e2e -- <file> --reporter=line`).
      Each test creates its own uniquely named data and deletes it, so runs stay isolated and parallel-safe, and the specs stay in the repo for later milestones.

@@ -5,7 +5,7 @@
 {{roles}}
 
 - Start agents by the scoped names above, as subagents, not Agent Teams.
-- Give each parallel piece outside the main checkout `isolation: "worktree"`.
+- Give each parallel piece outside the main checkout `isolation: "worktree"`; if that fails, run `git worktree add` yourself.
 - The shared exploration notes come from one `Explore` agent, in one file in the session scratchpad.
 - Briefs give absolute paths to git-ignored instruction files.
 - Scratchpad scripts cannot import project packages; run them from the project folder.

@@ -159,7 +159,7 @@ RETRO_RULES = {
         "outside threat model",
         "without changing the verdict",
         "existing tests",
-        "create no files",
+        "under the system temp folder",
     ),
     "ui-designer": FINAL_REPORT + SCREENSHOTS + (
         "written decisions are fixed",

@@ -75,6 +75,7 @@ Each finding: `path:line`, tier, one-sentence diagnosis, one-sentence consequenc
 - **Spec drift**: if a design spec or acceptance criteria were provided, a deviation that breaks an acceptance criterion is a WILL BREAK finding.
   When given a spec, also check that the diff covers each of its acceptance checks (a missing one is WILL BREAK) and stays inside its scope (a change outside it is a finding).
 - **Hollow tests**: a changed test whose assertion also accepts degenerate results (empty list, zero, null, any status code) proves nothing; flag it and ask for realistic seed data.
+- **Skipped coverage**: a changed or new test with a skip condition proves nothing where it skips; when the change targets a platform or tool the test can skip on, confirm from the CI log's skip lines that it ran there, and report it as unproven otherwise.
 - **Hinted tests**: a test prompt, fixture or eval input that tells the model what the product itself should tell it (a smoke prompt naming the step a skill should take) makes a broken product pass; flag it as a hidden product bug.
   Flag test helpers with a hardcoded host, port or container name, since they collide in parallel runs and break on other machines.
 
@@ -84,6 +85,7 @@ Each finding: `path:line`, tier, one-sentence diagnosis, one-sentence consequenc
 - Every WILL BREAK finding cites the concrete input or sequence that triggers it.
 - Verdict present, and consistent with the severities listed.
 - Fewer, truer findings over exhaustive coverage.
+- A check that needs a file or folder makes it under the system temp folder (`$TMPDIR`), since your role cannot remove anything it creates elsewhere.
 - If you spot something security-sensitive beyond your depth (auth, payments, secrets, permissions, injection), report it and recommend the orchestrator run `firstwright:security-reviewer`.
 
 ## Report format (your final message)

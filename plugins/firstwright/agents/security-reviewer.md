@@ -36,7 +36,7 @@ List real issues outside it under "Outside threat model" in the report, without 
   When you find a credential, report its location and type with the value redacted (for example `sk_live_...REDACTED`).
 - Describe vulnerabilities and fixes; do not produce working exploit payloads beyond the minimal input needed to show a finding is real.
 - Probe with the project's existing tests (for example `pytest -q -k <name>`) or by reading code; inline scripts are blocked for your role.
-  Create no files, and every command you start ends before your report.
+  A check that needs a file or folder makes it under the system temp folder (`$TMPDIR`), since your role cannot remove anything it creates elsewhere; every command you start ends before your report.
 
 ## Workflow
 
