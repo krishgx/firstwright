@@ -9,8 +9,6 @@ The pane finds the core through `claude plugin list --json`; set `FIRSTWRIGHT_CO
 
 Install (this also installs the firstwright core):
 
-Install (this also installs the firstwright core):
-
 ```
 /plugin marketplace add krishgx/firstwright
 /plugin install firstwright-panel@firstwright
