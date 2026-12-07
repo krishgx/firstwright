@@ -12,7 +12,12 @@ When a handoff note for the same topic exists, update it instead of making a new
 Keep it out of temporary folders and out of any public folder (such as a public `docs/`).
 
 Use these sections: State, Decisions, Open findings, Next step, Suggested skills.
-Suggested skills names the skills the next agent should call the Skill tool for, by their full scoped names (such as `firstwright:make-tickets`).
+
+State records each check as the exact rerunnable command, as it was run, with no extra flags, followed by its result.
+The next agent pastes it to rerun the check and compares the result.
+
+Suggested skills lists the skills the next agent should call the Skill tool for, one line each, condition first: "When <condition>: `<skill>`".
+Use full scoped names, such as "When the spec is approved: `firstwright:make-tickets`".
 
 Reference other artifacts (specs, plans, decision notes, tickets, commits, diffs) by path or URL instead of copying them.
 Redact secrets and personal data, such as API keys, passwords and personal details.

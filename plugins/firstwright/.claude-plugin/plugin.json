@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "description": "Orchestrated multi-agent workflow for Claude Code: a developer, reviewers, a tester and a designer with a shared policy and a tool guard.",
   "author": {"name": "Krishna"},
-  "repository": "https://github.com/dev-krish-xyz/firstwright",
+  "repository": "https://github.com/krishgx/firstwright",
   "license": "MIT",
   "keywords": ["agents", "orchestration", "workflow", "guard", "review", "testing"],
   "engines": {"claude-code": ">=2.1.334"},

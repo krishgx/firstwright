@@ -28,7 +28,7 @@ Use these lenses; skip none without saying why:
 3. **Competitors:** what do direct competitors and adjacent tools use? Look at their docs, pricing pages, changelogs, job posts, engineering blogs, GitHub, status pages, talks and founder posts. What does their choice tell us?
 4. **Fit for this team:** which routes the team can set up and keep running alone, within budget, without building what it said it will not build. Rule out the rest, with the reason.
 5. **Shortlist:** the 3 to 5 tools or workflows that survive.
-6. **Real quality:** does each actually work today and return what we need? Check changelogs, status and outage history, GitHub issues, reviews on community forums, and whether a recent shutdown or block affects it.
+6. **Real quality:** does each actually work today and return what we need? Check changelogs, status and outage history, GitHub issues, reviews on community forums (such as Reddit, Hacker News and X), and whether a recent shutdown or block affects it.
 7. **Real cost:** price at our volume now and at the next scale step, minimums, overages, free tiers, setup time and maintenance hours. Does it fit the budget?
 8. **Cost comparison:** the shortlist side by side at the same volume.
 9. **Integration:** the best way to plug it in (API, SDK, webhook, export, MCP), auth, rate limits, data format, failure modes, the fallback, and switching cost or lock-in.
@@ -56,7 +56,8 @@ Evidence labels on every claim: **verified** (read on a primary page), **vendor*
 ## 5. Output
 
 Save the report in the project's private notes folder as `notes/research/<topic>.md`, next to the notes from `firstwright:research`; sub-agent notes files go in `notes/research/<topic>/`.
-When the project has no `notes/` folder, ask the user once where private notes go and suggest a git-ignored folder.
+When the project already keeps private research notes elsewhere, save there instead and match their naming and style.
+With neither, ask the user once where private notes go and suggest a git-ignored folder.
 The report never goes in a public docs folder.
 
 Report structure:
@@ -71,7 +72,7 @@ Report structure:
 9. **Open decisions for the user**, each with a recommended answer, ready for `firstwright:grill`.
 10. **Sources.**
 
-Write in plain everyday words and follow the project's own writing conventions.
+Write in plain everyday words and follow the user's and the project's writing rules (for example punctuation or line-per-sentence rules in their instruction files).
 
 ## 6. Before calling it done
 

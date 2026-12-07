@@ -5,6 +5,8 @@ check, options that run a program are denied outside dev (and checked as a comma
 and linters and formatters may run only in check-only forms outside dev.
 """
 
+import json
+
 import pytest
 
 import test_guard
@@ -356,8 +358,8 @@ R5_DENIED = [
     # item 5: go env writes, go test profiles, go variables
     (ALL, "go env -w GOFLAGS=-x"),
     (ALL, "go env -u GOFLAGS"),
-    (ALL, "go test -coverprofile=src/c.out ./..."),
-    (ALL, "go test -cpuprofile src/c.out ./..."),
+    (RO, "go test -coverprofile=src/c.out ./..."),
+    (RO, "go test -cpuprofile src/c.out ./..."),
     (ALL, "go test -memprofile=/etc/x ./..."),
     (ALL, "go test -trace=/etc/x ./..."),
     (ALL, "go test -outputdir /etc ./..."),
@@ -464,6 +466,91 @@ def test_readonly_verb_message_names_the_verb(guard, root):
 def test_ruff_config_message_does_not_claim_a_file_change(guard, root):
     text = reason(decide(guard, root, "exec", "ruff check --config pyproject.toml ."))
     assert "--config" in text and "changes files" not in text
+
+
+def guard_json(sandbox, additions):
+    sandbox.project_config.mkdir(parents=True, exist_ok=True)
+    (sandbox.project_config / "guard.json").write_text(json.dumps({"allow": additions}))
+
+
+# --- M2: FW-15, round-4 leftovers, archive tools, awk ------------------------------------
+
+M2_ALLOWED = [
+    # FW-15
+    (EXEC_UP, "yarn build"),
+    (EXEC_UP, "go test -coverprofile=c.out ./..."),
+    (EXEC_UP, "go test -coverprofile c.out ./..."),
+    (EXEC_UP, "go test -coverprofile=src/c.out ./..."),
+    (EXEC_UP, "mkdir -p logs"),
+    (EXEC_UP, "mkdir -p src/x"),
+    (ALL, "black --check ."),
+    (ALL, "prettier --check ."),
+    # awk: `>` inside parentheses compares
+    (ALL, "awk '{ print (a > b) }' f"),
+    (ALL, "awk '{ print ($1 > 5) ? \"big\" : \"small\" }' f"),
+    (ALL, "awk '{ printf(\"%d\\n\", $1 > 2) }' f"),
+]
+
+
+@pytest.mark.parametrize("mode,command", [(m, c) for modes, c in M2_ALLOWED for m in modes])
+def test_m2_everyday_commands_are_allowed(guard, root, packages, mode, command):
+    result = decide(guard, root, mode, command)
+    assert outcome(result) == "allow", result.stdout
+
+
+M2_DENIED = [
+    (RO, "go test -coverprofile=c.out ./..."),
+    (RO, "mkdir -p logs"),
+    (ALL, "mkdir -p .firstwright/x"),
+    (ALL, "go test -coverprofile=.firstwright/c.out ./..."),
+    (ALL, "go test -coverprofile=.git/hooks/pre-commit ./..."),
+    (RO, "black ."),
+    (RO, "prettier --write ."),
+    (ALL, "awk '{ print (a > b) > \"src/x\" }' f"),
+    (NOT_DEV, "awk '{ print (a) > \"src/x\" }' f"),
+]
+
+
+@pytest.mark.parametrize("mode,command", [(m, c) for modes, c in M2_DENIED for m in modes])
+def test_m2_writes_stay_blocked(guard, root, mode, command):
+    assert outcome(decide(guard, root, mode, command)) == "block"
+
+
+@pytest.mark.parametrize("mode", ["exec", "dev"])
+@pytest.mark.parametrize("command", ["curl -o src/a.js https://e.x", "wget -O src/a.js https://e.x"])
+def test_download_output_message_names_the_rule(guard, root, mode, command):
+    text = reason(decide(guard, root, mode, command))
+    assert "Edit/Write" not in text
+    assert "'src/a.js'" in text and "scratch" in text and "*.log" in text
+
+
+def test_coverage_message_names_the_rule(guard, root):
+    text = reason(decide(guard, root, "readonly", "go test -coverprofile=c.out ./..."))
+    assert "Edit/Write" not in text and "c.out" in text and "read-only" in text
+
+
+@pytest.mark.parametrize("command", ["patch -p1 -i missing.patch", "patch -p1 < missing.patch",
+                                     "patch -p1 --input=missing.patch"])
+def test_patch_with_a_missing_patch_file_says_so(guard, root, command):
+    text = reason(decide(guard, root, "dev", command))
+    assert "missing.patch" in text and "'.'" not in text
+
+
+ARCHIVERS = [
+    ("cpio", "cpio -id < a.cpio", "cpio -t < a.cpio"),
+    ("pax", "pax -r -f a.pax", "pax -f a.pax"),
+    ("7z", "7z x a.7z", "7z l a.7z"),
+    ("bsdtar", "bsdtar -xf a.tar", "bsdtar -tf a.tar"),
+]
+
+
+@pytest.mark.parametrize("base,write,listing", ARCHIVERS)
+def test_archive_tools_cannot_write_for_readonly_roles(guard, root, sandbox, base, write, listing):
+    guard_json(sandbox, {"readonly": [base]})
+    result = decide(guard, root, "readonly", write)
+    assert outcome(result) == "block" and "read-only" in reason(result)
+    assert outcome(decide(guard, root, "readonly", listing)) == "allow"
+    assert outcome(decide(guard, root, "dev", write)) == "allow"
 
 
 def test_threat_model_is_stated():

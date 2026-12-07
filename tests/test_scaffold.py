@@ -13,7 +13,7 @@ HOOKS = json.loads((PLUGIN_ROOT / "hooks" / "hooks.json").read_text())["hooks"]
 ROLES = json.loads((PLUGIN_ROOT / "roles.json").read_text())
 MANIFEST = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())
 MARKETPLACE = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text())
-REPOSITORY = "https://github.com/dev-krish-xyz/firstwright"
+REPOSITORY = "https://github.com/krishgx/firstwright"
 ADDONS = ("firstwright-mintask", "firstwright-panel")
 
 

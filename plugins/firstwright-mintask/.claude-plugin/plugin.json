@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "firstwright add-on: track tickets on a mintask board through the mt CLI.",
   "author": {"name": "Krishna"},
-  "repository": "https://github.com/dev-krish-xyz/firstwright",
+  "repository": "https://github.com/krishgx/firstwright",
   "license": "MIT",
   "keywords": ["firstwright", "tracker", "mintask", "tickets"],
   "dependencies": ["firstwright"]

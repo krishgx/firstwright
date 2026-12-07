@@ -27,7 +27,7 @@ Explain each option in one or two plain lines, with its default:
 
 | Option | What it does | Default |
 |---|---|---|
-| `tracker` | Where tickets are kept. `none` writes one Markdown file per milestone in `.firstwright/tickets/`. | `none` |
+| `tracker` | Where tickets are kept. `none` writes one Markdown file per milestone in `.firstwright/tickets/`. `mintask` keeps them on a mintask board and needs the `firstwright-mintask` add-on (see below). | `none` |
 | `designer` | Includes the `firstwright:ui-designer` agent in the workflow. | on |
 | `security_reviewer` | Includes the `firstwright:security-reviewer` agent for auth, secrets, payments and dependency changes. | on |
 | `model` | `defaults`: each agent uses its own model. `session`: every agent uses the main session's model. | `defaults` |
@@ -36,6 +36,12 @@ Explain each option in one or two plain lines, with its default:
 | `cleanup_days` | Age in days after which cleanup deletes a finished agent transcript (at least 1). | 7 |
 
 Ask which ones the user wants to change; the defaults suit most people.
+
+**The `mintask` tracker.**
+It needs the mintask CLI installed and logged in, plus the add-on plugin: `/plugin install firstwright-mintask@firstwright`, which also keeps the core installed.
+The add-on brings the `firstwright-mintask:tracker` skill, which `firstwright:make-tickets` loads by name.
+The first time tickets are published, it asks once for the board's project key and saves it as `mintask.project` in the project's `.firstwright/config.json`.
+If `tracker` is `mintask` but the add-on is missing, session start and the doctor warn in one line and tickets fall back to `none`.
 
 ## 2. How options are saved
 

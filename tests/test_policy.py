@@ -1,5 +1,6 @@
 """Policy and addenda SessionStart hooks, run as real processes."""
 
+import json
 import shutil
 
 import pytest
@@ -73,6 +74,89 @@ def test_policy_names_the_none_tracker(run_script):
     assert len(tracker_lines) == 1
     assert ".firstwright/tickets/" in tracker_lines[0]
     assert "firstwright:make-tickets" in tracker_lines[0]
+
+
+MINTASK_SKILL = "`firstwright-mintask:tracker`"
+
+
+def install_tracker_addon(sandbox, skills=("tracker",), enabled=True):
+    """Plant firstwright-mintask in the static plugin files the slot check reads."""
+    root = sandbox.home / "plugins-cache" / "firstwright-mintask"
+    for skill in skills:
+        write(root / "skills" / skill / "SKILL.md", f"---\nname: {skill}\n---\n")
+    claude = sandbox.home / ".claude"
+    key = "firstwright-mintask@market"
+    write(
+        claude / "plugins" / "installed_plugins.json",
+        json.dumps({"version": 2, "plugins": {key: [{"scope": "user", "installPath": str(root)}]}}),
+    )
+    write(claude / "settings.json", json.dumps({"enabledPlugins": {key: enabled}}))
+
+
+def tracker_lines(text):
+    lines = [line.removeprefix("- ") for line in text.splitlines()]
+    return [line for line in lines if "Tickets:" in line or "Tracker warning:" in line]
+
+
+@pytest.mark.parametrize("installed", ["present", "unknown"])
+def test_mintask_tracker_loads_its_skill_when_not_ruled_out(run_script, sandbox, installed):
+    if installed == "present":
+        install_tracker_addon(sandbox)
+    result = run_script("policy.py", payload(), options={"tracker": "mintask"})
+    [line] = tracker_lines(context(result))
+    assert "mintask" in line and MINTASK_SKILL in line and "firstwright:make-tickets" in line
+    assert "systemMessage" not in result.json
+
+
+@pytest.mark.parametrize("setup", ["disabled", "skill missing"])
+def test_missing_tracker_addon_warns_and_falls_back_to_none(run_script, sandbox, setup):
+    if setup == "disabled":
+        install_tracker_addon(sandbox, enabled=False)
+    else:
+        install_tracker_addon(sandbox, skills=("other",))
+    result = run_script("policy.py", payload(), options={"tracker": "mintask"})
+    warning, line = tracker_lines(context(result))
+    assert warning.startswith("Tracker warning:") and MINTASK_SKILL in warning and "none" in warning
+    assert ".firstwright/tickets/" in line and MINTASK_SKILL not in line
+    assert "\n" not in result.json["systemMessage"] and MINTASK_SKILL in result.json["systemMessage"]
+
+
+CORE_RULES = (
+    "two briefs: build, then a fresh browser check and fix",
+    "orchestrator owns long-running servers",
+    "project instruction file",
+    "share one server",
+    "looping server",
+    "free ports (checked on 127.0.0.1)",
+    "migration number ranges",
+    "Real-device checks come right after the build",
+    "against the spec or the running app",
+    "states the threat model",
+    "only verify the named findings",
+    "at most five acceptance items",
+    "ask that agent for its report before briefing anyone else",
+    "status question gets an answer and options and changes nothing",
+    "list the PR checks and name missing lint, typecheck or tests",
+    "one worktree per developer only when the user wants the main checkout untouched",
+    "`prototype` skill",
+    "about 30 tool calls",
+)
+CLAUDE_RULES = (
+    "absolute paths to git-ignored instruction files",
+    "Scratchpad scripts cannot import project packages",
+)
+
+
+@pytest.mark.parametrize("phrase", CORE_RULES + CLAUDE_RULES)
+def test_policy_carries_each_rule(run_script, phrase):
+    assert phrase in context(run_script("policy.py", payload()))
+
+
+def test_developer_brief_size_matches_the_agent_file(run_script):
+    text = context(run_script("policy.py", payload()))
+    assert "25 turns" not in text
+    agent = (PLUGIN_ROOT / "agents" / "fullstack-developer.md").read_text(encoding="utf-8")
+    assert "about 30 tool calls" in agent
 
 
 def test_designer_off_drops_the_designer(run_script):

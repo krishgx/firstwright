@@ -152,6 +152,18 @@ def _role_map_entries(path):
     }
 
 
+def mapped_agent_names():
+    """Every agent name the user or project role map lists, valid role or not.
+
+    Reads no role table, so it still answers when the role table is unreadable; the
+    guard uses it to fail closed for a mapped agent it cannot place.
+    """
+    names = set()
+    for path in (user_config_dir() / ROLE_MAP_FILE, project_folder() / ROLE_MAP_FILE):
+        names.update(name for name in _read_json(path) if not name.startswith(PLUGIN_PREFIX))
+    return names
+
+
 @cache
 def user_role_map():
     """{agent name: role} from the user role map alone."""
@@ -174,7 +186,8 @@ def agent_role(agent_type, *, project_map=True):
 
     `firstwright:<role>` agents take their role from the role table; any other agent
     name takes the role its role map entry names. With `project_map=False` only the
-    user role map counts, for work that reaches beyond the current project. Never raises.
+    user role map counts, for work that reaches beyond the current project. Raises only
+    when the role table itself cannot be read.
     """
     if not isinstance(agent_type, str):
         return None

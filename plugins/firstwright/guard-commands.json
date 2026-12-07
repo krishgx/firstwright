@@ -31,16 +31,17 @@
       "bun", "bunx", "cargo", "deno", "go", "jest", "mocha", "node", "npm", "npx",
       "playwright", "pnpm", "pnpx", "pytest", "python", "python3", "swift", "uv", "uvx",
       "vitest", "yarn", "tsc", "ruff", "mypy", "pyright", "eslint", "brew", "vercel", "netlify", "wrangler",
+      "black", "prettier",
 
       "cp", "curl", "ln", "mkdir", "mv", "rm", "rmdir", "touch", "wget"
     ],
     "exec": [
       "chmod", "kill", "pkill", "split", "csplit", "truncate", "caffeinate", "setsid",
 
-      "ava", "biome", "black", "c8", "cc", "clang", "clang++", "cmake", "coverage", "ctest",
+      "ava", "biome", "c8", "cc", "clang", "clang++", "cmake", "coverage", "ctest",
       "dotnet", "flake8", "g++", "gcc", "gradle", "isort", "java", "javac", "kotlin",
       "kotlinc", "make", "meson", "mix", "mvn", "next", "ninja", "nox", "nx", "nyc", "perl",
-      "php", "phpunit", "pipenv", "poetry", "prettier", "pylint", "rake", "rspec",
+      "php", "phpunit", "pipenv", "poetry", "pylint", "rake", "rspec",
       "ruby", "rustc", "rustfmt", "swiftc", "tox", "tsx", "ts-node", "turbo",
       "vite", "vue-tsc", "webpack", "xcodebuild", "xcrun", "bundle", "clippy-driver", "gofmt",
       "golangci-lint", "jasmine", "karma", "cypress", "tap", "svelte-check", "astro", "esbuild",

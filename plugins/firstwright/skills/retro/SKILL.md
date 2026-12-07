@@ -5,7 +5,7 @@ description: Retrospective after a milestone, to improve the agent setup (policy
 
 You are suggesting improvements to the agents' **environment**, so future runs go better.
 You change only the user's own files listed under "Targets".
-You never edit anything under `~/.claude` and never edit the firstwright plugin's own files.
+You never edit Claude Code's own config folder (its settings, agents, skills and plugins) and never edit the firstwright plugin's own files.
 
 ## Steps
 
@@ -34,7 +34,7 @@ You never edit anything under `~/.claude` and never edit the firstwright plugin'
   Read the project's own check scripts and CI first: a check that exists but is unwired or broken is the finding.
   A repo with no guardrail (no pre-commit hook and no CI job running lint, typecheck and tests) is itself a finding.
 - **Coding standards**: the reviewer missed a mistake.
-  Classify it first: a **mechanical** violation (a fixed pattern, a banned API, an import shape, a file location) gets a deterministic check in the project's lint or CI.
+  Classify it first: a **mechanical** violation (a fixed pattern, a banned API, an import shape, a file location) gets a deterministic check in the project's lint or CI, or an upstream issue when only the firstwright guard could enforce it.
   Only judgement calls become a reviewer rule in the reviewer's role addendum (`roles/surgeon-reviewer.md`) or the project's standards file.
 - **Instruction-file bloat**: rules in a policy addendum, role addendum or project instruction file that belong in a check, a skill or the reviewer instead.
 - **Tool economy**: an expensive tool call, a re-read file, a check run more often than the policy allows, or a token-heavy CLI or MCP output.

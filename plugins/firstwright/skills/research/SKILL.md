@@ -14,7 +14,8 @@ The agent's job:
    Follow every claim back to the source that owns it.
 2. Write the findings to one Markdown note, citing the source of each claim.
 3. Save the note in the project's private notes folder: `notes/research/<topic>.md` when `notes/` exists.
-   Otherwise, ask the user once where private notes go and suggest a git-ignored folder.
+   When the project already keeps private research notes elsewhere, save there instead and match their naming and style.
+   With neither, ask the user once where private notes go and suggest a git-ignored folder.
    The note never goes in a public docs folder.
 
 When the agent reports back, tell the user where the note is and the two or three facts that matter most.

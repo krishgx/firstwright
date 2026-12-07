@@ -1,0 +1,392 @@
+"""The mintask ticket tracker: the firstwright tracker contract on a mintask board.
+
+Every operation runs the mintask CLI with --json and maps its replies back to the
+contract's ticket shape (refs, not mintask keys; notes as dated strings). The
+project key is `mintask.project` in the merged firstwright config, where the
+project's `.firstwright/config.json` wins over the user's
+`~/.config/firstwright/config.json` (or `$XDG_CONFIG_HOME/firstwright/`).
+
+Usage:
+  tracker_mintask.py create [FILE|-] [--dry-run] [--json]
+  tracker_mintask.py ready [--milestone M] [--json]
+  tracker_mintask.py move REF STATUS [--json]
+  tracker_mintask.py note REF TEXT [--json]
+  tracker_mintask.py link-pr REF URL [--json]
+  tracker_mintask.py show REF [--json]
+  tracker_mintask.py project
+  tracker_mintask.py set-project KEY
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+STATUSES = ("backlog", "todo", "in_progress", "in_review", "done")
+FIELDS = (
+    "ref",
+    "kind",
+    "title",
+    "milestone",
+    "parent",
+    "sort_order",
+    "status",
+    "priority",
+    "due_date",
+    "brief_path",
+    "blocked_by",
+    "body",
+    "pr_url",
+)
+REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+PROJECT_KEY = re.compile(r"^[A-Z]{2,6}$")  # mintask: 2 to 6 letters
+CONFIG_FILE = "config.json"
+MT_TIMEOUT = 120
+
+
+class TrackerError(Exception):
+    pass
+
+
+def natural_key(text):
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", str(text))]
+
+
+# --- config (same files and precedence as the core plugin's fwlib) -----------
+
+
+def project_folder():
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    return (Path(env) if env else Path.cwd()) / ".firstwright"
+
+
+def user_config_dir():
+    base = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(base) if base else Path.home() / ".config") / "firstwright"
+
+
+def read_json(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def merge(base, override):
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def project_key():
+    config = merge(read_json(user_config_dir() / CONFIG_FILE), read_json(project_folder() / CONFIG_FILE))
+    section = config.get("mintask")
+    key = section.get("project") if isinstance(section, dict) else None
+    if not isinstance(key, str) or not key.strip():
+        raise TrackerError(
+            "no mintask project key is set: ask the user for their board's project key,"
+            " then run `tracker_mintask.py set-project KEY`"
+        )
+    return key.strip().upper()
+
+
+# --- running mt --------------------------------------------------------------
+
+
+def mt(*args):
+    """Run mt with --json and return its parsed reply; any failure raises TrackerError."""
+    exe = shutil.which("mt")
+    if exe is None:
+        raise TrackerError(
+            "the mintask CLI `mt` was not found on PATH: install it and log in, then try again"
+        )
+    try:
+        proc = subprocess.run(
+            [exe, *args, "--json"],
+            capture_output=True,
+            text=True,
+            timeout=MT_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise TrackerError(f"could not run mt: {err}") from None
+    if proc.returncode != 0:
+        message = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+        raise TrackerError(f"mt {args[0]} failed: {message}")
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        raise TrackerError(f"mt {args[0]} gave a reply that is not JSON") from None
+
+
+def ticket_id(key, ref):
+    check_ref(ref)
+    return f"{key}:{ref}"
+
+
+def check_ref(value, what="ref"):
+    if not isinstance(value, str) or not REF.match(value):
+        raise TrackerError(f"invalid {what} {value!r}: use letters, digits, '.', '_' or '-'")
+
+
+# --- mapping mt replies to the contract shape ----------------------------------
+
+
+def dated(note):
+    stamp = note.get("created_at") or ""
+    try:
+        when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        day = when.astimezone().date().isoformat()
+    except ValueError:
+        day = stamp[:10] or "undated"
+    return f"{day}: {' '.join(str(note.get('text') or '').split())}"
+
+
+def public(t, refs, notes=()):
+    """A mt ticket as the contract's ticket; `refs` maps mt keys to refs."""
+    out = {key: t.get(key) for key in FIELDS}
+    out["ref"] = t.get("ref") or t.get("key")
+    out["parent"] = refs.get(t["parent"], t["parent"]) if t.get("parent") else None
+    out["blocked_by"] = [refs.get(key, key) for key in t.get("blocked_by") or []]
+    out["body"] = t.get("body") or ""
+    out["notes"] = [dated(n) for n in notes]
+    return out
+
+
+def ref_map(tickets):
+    return {t["key"]: t.get("ref") or t["key"] for t in tickets if t.get("key")}
+
+
+def fetch(key, ref):
+    data = mt("show", ticket_id(key, ref))
+    t = data.get("ticket") or {}
+    linked = [t, data.get("parent") or {}] + list(data.get("blockers") or [])
+    return public(t, ref_map(linked), data.get("notes") or [])
+
+
+def text_line(t):
+    return f"{t['ref']}  {t['title']}" + (f"  [{t['priority']}]" if t.get("priority") else "")
+
+
+# --- operations --------------------------------------------------------------
+
+
+def read_import(source):
+    try:
+        text = sys.stdin.read() if source in (None, "-") else Path(source).read_text(encoding="utf-8")
+    except OSError as err:
+        raise TrackerError(f"cannot read {source}: {err.strerror}") from None
+    try:
+        data = json.loads(text)
+    except ValueError as err:
+        raise TrackerError(f"the import is not valid JSON: {err}") from None
+    if isinstance(data, list):
+        data = {"tickets": data}
+    if not isinstance(data, dict) or not isinstance(data.get("tickets"), list) or not data["tickets"]:
+        raise TrackerError('the import needs a non-empty "tickets" list')
+    return data
+
+
+def prepare(data, key):
+    named = data.get("project")
+    if named and str(named).upper() != key:
+        raise TrackerError(f"the import names project {named}, but this project's mintask key is {key}")
+    tickets, seen = [], set()
+    for raw in data["tickets"]:
+        if not isinstance(raw, dict):
+            raise TrackerError("each ticket must be a JSON object")
+        unknown = sorted(set(raw) - set(FIELDS))
+        if unknown:
+            raise TrackerError(f"unknown ticket field(s): {', '.join(unknown)}")
+        check_ref(raw.get("ref"))
+        if raw["ref"] in seen:
+            raise TrackerError(f"ticket {raw['ref']} appears twice in the import")
+        seen.add(raw["ref"])
+        status = raw.get("status") or "todo"
+        if status not in STATUSES:
+            raise TrackerError(f"unknown status {status!r} (use one of: {', '.join(STATUSES)})")
+        tickets.append({k: v for k, v in raw.items() if v is not None} | {"status": status})
+    milestones = {t.get("milestone") for t in tickets}
+    if len(milestones) != 1 or None in milestones:
+        raise TrackerError("one milestone per import, and every ticket names it")
+    return milestones.pop(), {"project": key, "tickets": tickets}
+
+
+def op_create(args):
+    key = project_key()
+    milestone, plan = prepare(read_import(args.file), key)
+    fd, tmp = tempfile.mkstemp(prefix="firstwright-mintask-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(plan, handle)
+        check = mt("import", tmp, "--dry-run")
+        existing = [r for r in check.get("results") or [] if r.get("action") != "created"]
+        if existing:
+            names = "; ".join(
+                f"ticket {r.get('ref')} ({r.get('key')}) already exists on the {key} board"
+                for r in existing
+            )
+            raise TrackerError(f"{names}; pick new refs, nothing was created")
+        if not args.dry_run:
+            mt("import", tmp)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    refs = [t["ref"] for t in plan["tickets"]]
+    stored = f"mintask project {key}"
+    result = {"milestone": milestone, "stored": stored, "created": refs, "dry_run": args.dry_run}
+    verb = "would create" if args.dry_run else "created"
+    return result, "\n".join([f"{verb} {ref}" for ref in refs] + [f"{verb} in {stored}"])
+
+
+def op_ready(args):
+    key = project_key()
+    extra = ("--milestone", args.milestone) if args.milestone else ()
+    tickets = mt("ready", "--project", key, *extra).get("tickets") or []
+    refs = ref_map(tickets)
+    linked = {k for t in tickets for k in [t.get("parent"), *(t.get("blocked_by") or [])] if k}
+    if linked - set(refs):
+        refs = ref_map(mt("list", "--project", key).get("tickets") or [])
+    ready = [public(t, refs) for t in tickets]
+    ready.sort(
+        key=lambda t: (
+            natural_key(t["milestone"] or ""),
+            t["sort_order"] is None,
+            t["sort_order"] or 0,
+            natural_key(t["ref"]),
+        )
+    )
+    return ready, "\n".join(text_line(t) for t in ready) or "no tickets are ready"
+
+
+def op_move(args):
+    if args.status not in STATUSES:
+        raise TrackerError(f"unknown status {args.status!r} (use one of: {', '.join(STATUSES)})")
+    key = project_key()
+    mt("move", ticket_id(key, args.ref), args.status)
+    t = fetch(key, args.ref)
+    return t, f"{t['ref']} is now {t['status']}"
+
+
+def op_note(args):
+    text = " ".join(args.text.split())
+    if not text:
+        raise TrackerError("the note is empty")
+    key = project_key()
+    mt("note", ticket_id(key, args.ref), text)
+    t = fetch(key, args.ref)
+    return t, f"noted on {t['ref']}"
+
+
+def op_link_pr(args):
+    url = args.url.strip()
+    if not url or any(c.isspace() for c in url):
+        raise TrackerError(f"invalid pull request URL {args.url!r}")
+    key = project_key()
+    mt("link", ticket_id(key, args.ref), "--pr", url)
+    t = fetch(key, args.ref)
+    return t, f"{t['ref']} linked to {url}"
+
+
+def op_show(args):
+    t = fetch(project_key(), args.ref)
+    lines = [f"{t['ref']}: {t['title']}"]
+    lines += [f"- {k}: {t[k]}" for k in FIELDS[1:] if k not in ("title", "body") and t[k] not in (None, [])]
+    if t["body"]:
+        lines += ["", t["body"]]
+    if t["notes"]:
+        lines += ["", "Notes:"] + [f"- {n}" for n in t["notes"]]
+    return t, "\n".join(lines)
+
+
+def op_project(args):
+    key = project_key()
+    return {"project": key}, key
+
+
+def op_set_project(args):
+    key = args.key.strip().upper()
+    if not PROJECT_KEY.match(key):
+        raise TrackerError(f"invalid project key {args.key!r}: use letters and digits, starting with a letter")
+    folder = project_folder()
+    path = folder / CONFIG_FILE
+    data = {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            raise TrackerError(f"{path} is not readable JSON ({err}); fix it by hand first") from None
+        if not isinstance(data, dict):
+            raise TrackerError(f"{path} does not hold a JSON object; fix it by hand first")
+    section = data.get("mintask") if isinstance(data.get("mintask"), dict) else {}
+    data["mintask"] = section | {"project": key}
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".config.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(data, indent=2) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return {"project": key, "path": str(path)}, f"saved mintask project {key} in {path}"
+
+
+# --- command line ------------------------------------------------------------
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="tracker_mintask.py", description="The mintask ticket tracker.")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def command(name, func, help_text):
+        c = sub.add_parser(name, help=help_text)
+        c.add_argument("--json", action="store_true", help="print JSON")
+        c.set_defaults(func=func)
+        return c
+
+    c = command("create", op_create, "create a milestone and its slices from import JSON")
+    c.add_argument("file", nargs="?", default="-", help="import JSON file, or - for stdin")
+    c.add_argument("--dry-run", action="store_true", help="check and report without writing")
+    c = command("ready", op_ready, "list tickets whose blockers are all in review or done")
+    c.add_argument("--milestone", help="only this milestone")
+    c = command("move", op_move, "set a ticket's status")
+    c.add_argument("ref")
+    c.add_argument("status")
+    c = command("note", op_note, "add a dated note to a ticket")
+    c.add_argument("ref")
+    c.add_argument("text")
+    c = command("link-pr", op_link_pr, "link a pull request to a ticket")
+    c.add_argument("ref")
+    c.add_argument("url")
+    c = command("show", op_show, "print one ticket")
+    c.add_argument("ref")
+    command("project", op_project, "print this project's mintask project key")
+    c = command("set-project", op_set_project, "save the mintask project key in the project config")
+    c.add_argument("key")
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    try:
+        result, text = args.func(args)
+    except TrackerError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2) if args.json else text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

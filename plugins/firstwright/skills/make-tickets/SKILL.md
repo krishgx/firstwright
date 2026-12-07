@@ -20,7 +20,10 @@ The active tracker is the plugin's `tracker` option, named in the policy injecte
 
 - **`none`**: run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" <command>` from the project folder.
   It keeps one Markdown file per milestone in `.firstwright/tickets/`; `${CLAUDE_PLUGIN_ROOT}/trackers/none.md` lists its commands and file format.
-- Other trackers come from add-on plugins in a later release; follow the adapter instructions that plugin provides.
+- **Any other tracker** (like `mintask`) comes from an add-on plugin.
+  Load the skill `firstwright-<tracker>:tracker` by name (for `mintask`, `firstwright-mintask:tracker`) and run every operation the way it says; it names the add-on's own commands.
+  Never look for the add-on's files by path.
+  If that skill is not available, tell the user the add-on is missing and fall back to `none`.
 
 ## Process
 
@@ -169,11 +172,13 @@ Then a Markdown list with one item per slice in build order, like `- M3-1: Cache
    Build it with a JSON tool (for example `python3 -c` with `json.dumps`) so newlines and quotes in bodies are escaped correctly.
 2. Run the create operation as a dry run.
    With `none`: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" create FILE --dry-run`.
+   With an add-on tracker: its create dry run, as its tracker skill says.
    If it refuses a ref as already existing, go back to 5a and pick a new milestone id.
 3. Show the user the preview: the milestone id, the deadline, how many tickets go to `todo` and how many to `backlog`, and the list.
 4. Run the create operation for real only after the user says yes.
    With `none`: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" create FILE`.
-5. Tell the user where the tickets live (with `none`, the milestone file it printed) and which tickets are ready now, from the ready operation.
+   With an add-on tracker: its create operation, as its tracker skill says.
+5. Tell the user where the tickets live (with `none`, the milestone file it printed; with an add-on, where it says it stored them) and which tickets are ready now, from the ready operation.
 
 ### 6. Work the frontier
 

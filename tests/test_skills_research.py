@@ -11,7 +11,13 @@ SKILLS_DIR = PLUGIN_ROOT / "skills"
 AGENTS_DIR = PLUGIN_ROOT / "agents"
 OWNED = ("wayfinder", "research", "founder-research", "retro")
 LICENSED = ("wayfinder", "research", "retro")
-FORBIDDEN = ("/Users/", "~/.claude/skill-sources", "krish", "\u2014")
+FORBIDDEN = ("/Users/", "krish", "agentfw", "mintask", "nodeterm", "eza", "Notion", "\u2014")
+# Personal content as patterns: any `~/.claude` path except Claude Code's own transcript
+# folder (which retro reads), and `mt` used as a command.
+FORBIDDEN_PATTERNS = (
+    r"~/\.claude(?!/projects/)",
+    r"(?<![\w./-])mt(?=\s+[a-z-]+|`)",
+)
 # The spec's workflow skills, so the check holds even before every piece has landed.
 WORKFLOW = {
     "grill", "grill-docs", "make-spec", "make-tickets", "test-first", "handoff",
@@ -80,6 +86,21 @@ def test_skill_has_no_personal_content(name):
         text = path.read_text()
         for bad in FORBIDDEN:
             assert bad not in text, f"{path.name} contains {bad!r}"
+        for pattern in FORBIDDEN_PATTERNS:
+            match = re.search(pattern, text)
+            assert match is None, f"{path.name} contains {match.group(0)!r}"
+
+
+def test_personal_patterns_catch_and_ignore_the_right_forms():
+    def hits(text):
+        return [p for p in FORBIDDEN_PATTERNS if re.search(p, text)]
+
+    assert hits("back up to `~/.claude/agentfw-backups/`") == [FORBIDDEN_PATTERNS[0]]
+    assert hits("edit `~/.claude/skills/retro`") == [FORBIDDEN_PATTERNS[0]]
+    assert hits("transcripts are at `~/.claude/projects/<slug>/`") == []
+    assert hits("list the frontier with `mt ready --project KEY`") == [FORBIDDEN_PATTERNS[1]]
+    assert hits("run mt import tickets.json") == [FORBIDDEN_PATTERNS[1]]
+    assert hits("a format like .mt files or the word smt") == []
 
 
 @pytest.mark.parametrize("name", OWNED)

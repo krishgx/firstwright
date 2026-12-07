@@ -425,6 +425,57 @@ AWK_RUNS = re.compile(r"\bsystem\s*\(|\|\s*&?\s*getline\b|\|&|\bprintf?\b[^;{}\n
 AWK_PRINT_TO = re.compile(r"\bprintf?\b[^;{}\n]*>")
 AWK_PRINT_FILE = re.compile(r"\bprintf?\b[^;{}\n]*?>>?\s*(\"[^\"]*\"|[^;{}\n]*)")
 
+
+def awk_outside_parens(text):
+    """The awk program with everything inside parentheses blanked out (strings outside them
+    kept), so `print (a > b)` compares instead of writing a file. Unbalanced parentheses
+    (say, in a regex literal) leave the text unchanged, so the write check still sees it."""
+    out, depth, i = [], 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            chunk = text[i:j + 1]
+            out.append(chunk if depth == 0 else " " * len(chunk))
+            i = j + 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                return text
+            depth -= 1
+            ch = " "
+        out.append(ch if depth == 0 else " ")
+        i += 1
+    return "".join(out) if depth == 0 else text
+
+
+# Archive tools other than tar: they create or extract files unless they only list.
+ARCHIVERS = {"cpio", "pax", "7z", "7za", "7zr", "7zz", "bsdtar"}
+
+
+def archive_lists(base, texts):
+    """True when an archive tool only lists or tests an archive, writing nothing."""
+    if None in texts:
+        return False
+    shorts = [t[1:] for t in texts if t.startswith("-") and not t.startswith("--")]
+    longs = {t.split("=", 1)[0] for t in texts if t.startswith("--")}
+    if base == "cpio":
+        return any("t" in s for s in shorts) or "--list" in longs
+    if base == "pax":  # without -r or -w, pax lists
+        return not any(set(s) & set("rw") for s in shorts)
+    if base == "bsdtar":
+        if texts and not texts[0].startswith("-"):
+            shorts.append(texts[0])  # `bsdtar tf a.tar`
+        writes = any(set(s) & set("cxru") for s in shorts) or longs & {
+            "--create", "--extract", "--get", "--append", "--update"}
+        return not writes and (any("t" in s for s in shorts) or "--list" in longs)
+    commands = [t for t in texts if not t.startswith("-")]  # 7z: the first word is the command
+    return bool(commands) and commands[0] in ("l", "t", "h", "i")
+
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"}
 SOURCE = {"source", "."}
 
@@ -617,7 +668,7 @@ def valued(base):
 FILE_ALL = {
     "rm": set(), "rmdir": set(), "unlink": set(), "shred": {"-n", "-s"},
     "truncate": {"-s", "-r", "--size", "--reference"}, "touch": {"-r", "-t", "-d", "--reference", "--date"},
-    "mkdir": {"-m", "--mode"}, "mkfifo": {"-m", "--mode"}, "mktemp": {"-p", "-t", "--tmpdir", "--suffix"},
+    "mkfifo": {"-m", "--mode"}, "mktemp": {"-p", "-t", "--tmpdir", "--suffix"},
     "ed": set(), "ex": set(), "vi": set(), "vim": set(), "nvim": set(), "nano": set(), "emacs": set(),
 }
 FILE_LAST = {
@@ -1413,7 +1464,7 @@ class Checker:
                 value = (Word.literal_word(profile.group(4)) if profile.group(3)
                          else args[k + 1] if k + 1 < len(args) else None)
                 if value is not None:
-                    kind = "tree" if profile.group(2) == "outputdir" else "content"
+                    kind = "tree" if profile.group(2) == "outputdir" else "profile"
                     self.target(value, kind, cwd, scope, f"go -{profile.group(2)}")
             match = GO_PROGRAM.fullmatch(text)
             if not match:
@@ -1591,6 +1642,9 @@ class Checker:
             return self.run_file(args[0], "script", cwd, scope, base)
         if base in ("chmod", "chflags") and self.mode == "readonly":
             block(f"`{base}` changes file modes; read-only role.")
+        if base in ARCHIVERS and self.mode == "readonly" and not archive_lists(base, [scope.text(a) for a in args]):
+            block(f"`{base}` creates or extracts archive files (and can make links); read-only role. "
+                  "Only its listing form may run.")
         if base in AWK:
             self.awk(base, args, cwd, scope)
         if base in ("sed", "gsed"):
@@ -2002,6 +2056,7 @@ class Checker:
                       "check; run the command directly.")
             if re.search(r"@(load|include)\b", text) and (self.mode != "dev" or re.search(r"inplace", text, re.IGNORECASE)):
                 block(f"`{base}` would load code the guard cannot see.")
+            text = awk_outside_parens(text)
             if not AWK_PRINT_TO.search(text):
                 continue
             if self.mode != "dev":
@@ -2255,6 +2310,10 @@ class Checker:
         """[(word, kind)] for every path the command creates, changes or removes."""
         if base in FILE_ALL:
             return [(w, "file") for w in split_args(args, scope, FILE_ALL[base])[1]]
+        if base == "mkdir":
+            return [(w, "folder") for w in split_args(args, scope, {"-m", "--mode"})[1]]
+        if base in ARCHIVERS:
+            return [] if archive_lists(base, [scope.text(w) for w in args]) else [(Word.literal_word("."), "tree")]
         if base == "mv":
             opts, ops = split_args(args, scope, {"-t", "-S", "--target-directory", "--suffix"})
             dirs = [v for n, v in opts if n in ("-t", "--target-directory")]
@@ -2372,8 +2431,7 @@ class Checker:
     def patch_targets(self, args, cmd, cwd, scope):
         """The files a `patch` run changes: read from the patch (`-i`, a second operand, or
         `<` / here-doc input), with `-p` leading folders stripped (every strip level when
-        `-p` is not given), under `-d`. A patch the guard cannot read counts as writing
-        into the folder, as before."""
+        `-p` is not given), under `-d`. A patch the guard cannot read is blocked, naming it."""
         opts, ops = split_args(args, scope, valued("patch"))
         names = {n for n, _ in opts}
         if names & {"--dry-run", "-C", "--check"}:
@@ -2388,8 +2446,15 @@ class Checker:
             return [(ops[0], "file")]  # `patch FILE [PATCH]` changes FILE only
         strips = [scope.text(v) for n, v in opts if n in ("-p", "--strip")]
         text = self.patch_text(opts, cmd, cwd, scope)
+        if text is None:
+            inputs = ([v for n, v in opts if n in ("-i", "--input")]
+                      or [w for op, w in cmd.redirs if op == "<"])
+            named = ", ".join(f"'{scope.text(w) or w.raw}'" for w in inputs)
+            block(f"the guard cannot read the patch {named or 'on standard input'} (missing, "
+                  "unreadable, too large or not one file), so it cannot tell which files `patch` "
+                  "changes; give one existing patch file with `-i FILE` or `< FILE`.")
         folder_text = scope.text(folder)
-        if text is None or folder_text is None or (strips and not (strips[-1] or "").isdigit()):
+        if folder_text is None or (strips and not (strips[-1] or "").isdigit()):
             return fallback
         out = []
         for name in patch_file_names(text):
@@ -2599,7 +2664,7 @@ class Checker:
         """Check one resolved target; returns its work-tree path when exec mode may change
         it only if it is git-ignored build output, else None."""
         self.use(path)
-        root = protected_config(path, self.payload, whole=kind == "file")
+        root = protected_config(path, self.payload, whole=kind in ("file", "folder", "profile"))
         if root:
             block_config(f"`{what}`", text, root)
         real = os.path.realpath(path)
@@ -2613,15 +2678,23 @@ class Checker:
         if kind == "content":
             if rel is not None and (rel.endswith(".log") or (self.mode == "exec" and is_test_path(rel))):
                 return None
-            block(f"shell write to '{raw}'. Use the Edit/Write tool for file changes "
-                  "(shell writes are only for scratch files in the system temp folder or "
-                  "session scratchpad, /dev/null, and *.log in the project).")
+            if what == "redirection":
+                block(f"shell write to '{raw}'. Use the Edit/Write tool for file changes "
+                      "(shell writes are only for scratch files in the system temp folder or "
+                      "session scratchpad, /dev/null, and *.log in the project).")
+            tests = ", test paths" if self.mode == "exec" else ""
+            then = (" Write it to scratch, then move it into place with `mv`." if self.mode == "dev"
+                    else " Write it to scratch instead.")
+            block(f"`{what}` would write its output to '{raw}'; command output may go only to scratch "
+                  f"files (system temp folder or session scratchpad), /dev/null{tests} and *.log "
+                  f"in the project.{then}")
         if self.mode == "readonly":
             block(f"`{what}` modifies the filesystem ('{text}'); read-only role.")
         if rel is None:
             block(f"`{what}` would change '{text}', which is outside the project's git work tree, "
                   "is the work tree itself or is inside `.git` (links resolved).")
-        if self.mode != "exec" or is_test_path(rel) or rel.endswith(".log"):
+        # Folders (mkdir) and go test profiles may go anywhere in the project for testers too.
+        if self.mode != "exec" or kind in ("folder", "profile") or is_test_path(rel) or rel.endswith(".log"):
             return None
         if rel == ".":
             block(f"`{what}` would change the project folder itself; testers may change only test "
@@ -2941,7 +3014,19 @@ def claims_role(raw, payload):
     """True when the input names a firstwright agent, even if the role table cannot say which."""
     if isinstance(payload, dict):
         agent_type = payload.get("agent_type")
-        return isinstance(agent_type, str) and agent_type.startswith(fwlib.PLUGIN_PREFIX)
+        if not isinstance(agent_type, str):
+            return False
+        if agent_type.startswith(fwlib.PLUGIN_PREFIX):
+            return True
+        # A role-mapped agent claims its role too. Without a readable role table the map
+        # entry cannot be checked, so any listed name claims a role and fails closed.
+        try:
+            return fwlib.agent_role(agent_type) is not None
+        except Exception:  # noqa: BLE001 - an unreadable role table must not crash the hook
+            try:
+                return agent_type in fwlib.mapped_agent_names()
+            except Exception:  # noqa: BLE001 - nor may an unreadable role map
+                return False
     return bool(_CLAIMS_ROLE.search(raw))
 
 

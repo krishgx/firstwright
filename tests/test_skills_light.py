@@ -11,7 +11,12 @@ SKILLS_DIR = PLUGIN_ROOT / "skills"
 AGENTS_DIR = PLUGIN_ROOT / "agents"
 LIGHT_SKILLS = ("grill", "grill-docs", "make-spec", "handoff", "test-first")
 REFERENCE_FILES = {"test-first": ("tests.md", "mocking.md")}
-FORBIDDEN = ("/Users/", "~/.claude/skill-sources", "krish", "—")
+FORBIDDEN = (
+    "/Users/", "~/.claude", "krish", "—",
+    "agentfw", "mintask", "nodeterm", "eza", "/bin/ls",
+)
+# The personal tracker CLI, matched as a command so words like "format" pass.
+PERSONAL_COMMAND = re.compile(r"(?<![\w-])mt (?:ready|import|move|note|list|show)\b|`mt`")
 
 # The workflow skills the spec moves into the plugin, so references to pieces
 # built in parallel are caught before they are merged into this tree.
@@ -87,6 +92,27 @@ def test_skill_has_no_personal_content(skill):
         text = path.read_text()
         for needle in FORBIDDEN:
             assert needle not in text, f"{path.name} contains {needle!r}"
+        assert not PERSONAL_COMMAND.search(text), f"{path.name} names the personal tracker CLI"
+
+
+def handoff_body():
+    text = (SKILLS_DIR / "handoff" / "SKILL.md").read_text()
+    return text[frontmatter(text)[1]:]
+
+
+def test_handoff_records_checks_as_exact_rerunnable_commands():
+    body = handoff_body()
+    assert "exact rerunnable command" in body
+    assert "no extra flags" in body
+
+
+def test_handoff_writes_suggested_skills_condition_first():
+    body = handoff_body()
+    assert "Suggested skills" in body
+    assert "condition first" in body
+    # The template and its example both put the condition before the skill.
+    assert re.search(r"When <condition>: `<skill>`", body)
+    assert re.search(r"When [^:\n]+: `firstwright:[\w-]+`", body)
 
 
 @pytest.mark.parametrize("skill", LIGHT_SKILLS)

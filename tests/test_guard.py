@@ -62,6 +62,13 @@ WORKSPACE_ESCAPES `wget https://e.x/f` moved to EXEC_PROJECT_BLOCKED, since it l
 project file `f`, which dev may write and exec may not. Abbreviated
 long options are denied everywhere, publish/version/registry verbs are denied for every role,
 and dev `curl -O`, `wget URL` and `patch` are judged by the files they land, not by '.'.
+
+M2 (FW-15, 2026-12-07; cases in tests/test_guard_options.py): EXEC_PROJECT_BLOCKED
+`mkdir -p src/x` moved to WORKSPACE_ALLOWED and A2_DENIED `(EX, "mkdir docs")` was dropped,
+since testers may now create folders anywhere in the project;
+test_exec_and_dev_build_on_the_readonly_list runs `make test` instead of `prettier --check .`,
+since `black` and `prettier` moved to the readonly list (their check forms only); R5_DENIED `go test -coverprofile=src/c.out` and `-cpuprofile src/c.out` are now
+readonly-only, since exec and dev may write go test profiles anywhere in the project.
 """
 
 import json
@@ -917,6 +924,7 @@ def test_exec_and_dev_cannot_change_files_outside_the_project(guard, root, mode,
 
 WORKSPACE_ALLOWED = [
     "rm -rf dist",
+    "mkdir -p src/x",
     f"cp src/a.js {R}/scratch/",
     "touch tests/x.py",
     f"rm -rf {R}/scratch/junk",
@@ -925,7 +933,6 @@ WORKSPACE_ALLOWED = [
 # scratch and git-ignored build output.
 EXEC_PROJECT_BLOCKED = [
     "rm -rf src/*",
-    "mkdir -p src/x",
     "mv src/a.js src/b.js",
     "ln -s ../x node_modules",
     "cp a.txt .",
@@ -1272,7 +1279,6 @@ A2_DENIED = [
     (EX, f"rsync -r {R}/scratch/x/ src/"),
     (EX, "rm -rf build"),  # ignored, but holds a tracked file
     (EX, "rm -rf ."),
-    (EX, "mkdir docs"),
     # git: substitutions that could print --output=<file>
     (ALL, "git diff $(git rev-parse --output=src/a.js)"),
     (ALL, "git diff $(git rev-parse --sq-quote x)"),
@@ -1466,7 +1472,7 @@ def test_unlisted_commands_name_the_command_role_and_how_to_extend(guard, root):
 def test_exec_and_dev_build_on_the_readonly_list(guard, root):
     for role, expected in (("surgeon-reviewer", "block"), ("test-automator", "allow"),
                            ("fullstack-developer", "allow")):
-        assert outcome(guard(payload(role, "Bash", "prettier --check .", f"{root}/repo"))) == expected
+        assert outcome(guard(payload(role, "Bash", "make test", f"{root}/repo"))) == expected
     assert outcome(guard(payload("test-automator", "Bash", "pip3 list", f"{root}/repo"))) == "block"
 
 
@@ -1703,3 +1709,65 @@ def test_r4a_everyday_commands_stay_allowed(guard, root, packages, mode, command
     role, _ = MODE_ROLE[mode]
     result = guard(payload(role, "Bash", command.replace(R, root), f"{root}/repo"))
     assert outcome(result) == "allow", result.stdout
+
+
+# M2: role maps put other agent names under a firstwright role's guard
+
+
+def mapped(sandbox, where, entries):
+    folder = sandbox.project_config if where == "project" else sandbox.user_config
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "roles.json").write_text(json.dumps(entries))
+
+
+def as_agent(agent_type, tool, value, root):
+    p = payload("fullstack-developer", tool, value, f"{root}/repo")
+    p["agent_type"] = agent_type
+    return p
+
+
+@pytest.mark.parametrize("where", ["project", "user"])
+def test_a_mapped_agent_is_blocked_like_its_role(guard, root, sandbox, where):
+    mapped(sandbox, where, {"my-dev": "fullstack-developer", "my-reviewer": "surgeon-reviewer"})
+    for agent_type in ("my-dev", "firstwright:fullstack-developer"):
+        result = guard(as_agent(agent_type, "Bash", "git push", root))
+        assert outcome(result) == "block"
+        assert "fullstack-developer, Bash dev" in reason(result)
+        assert outcome(guard(as_agent(agent_type, "Bash", "touch src/x.js", root))) == "allow"
+    result = guard(as_agent("my-reviewer", "Write", f"{root}/repo/src/a.py", root))
+    assert outcome(result) == "block" and "surgeon-reviewer" in reason(result)
+    assert silent(guard(as_agent("other-dev", "Bash", "git push", root)))
+
+
+def test_a_mapped_agent_fails_closed_on_a_bad_role_table(guard, root, sandbox, broken_root):
+    mapped(sandbox, "project", {"my-dev": "fullstack-developer"})
+    roles = json.loads((PLUGIN_ROOT / "roles.json").read_text())
+    roles["roles"]["fullstack-developer"]["guard"]["Bash"] = "anything"
+    (broken_root / "roles.json").write_text(json.dumps(roles))
+    result = guard(as_agent("my-dev", "Bash", "ls", root), env={"CLAUDE_PLUGIN_ROOT": str(broken_root)})
+    assert outcome(result) == "block" and "unknown guard mode" in reason(result)
+    p = as_agent("my-dev", "Bash", "ls", root)
+    p["tool_input"] = "ls"
+    result = guard(p)
+    assert outcome(result) == "block" and "fails closed" in reason(result)
+
+
+def test_a_mapped_agent_fails_closed_on_an_unreadable_role_table(guard, root, sandbox, broken_root):
+    mapped(sandbox, "project", {"my-dev": "fullstack-developer"})
+    (broken_root / "roles.json").write_text("{")
+    env = {"CLAUDE_PLUGIN_ROOT": str(broken_root)}
+    result = guard(as_agent("my-dev", "Bash", "ls", root), env=env)
+    assert outcome(result) == "block" and "could not check this call" in reason(result)
+    assert silent(guard(as_agent("other-dev", "Bash", "ls", root), env=env))
+
+
+@pytest.mark.parametrize("agent_type", ["my-dev", "firstwright:fullstack-developer"])
+def test_agents_cannot_write_role_maps(guard, root, sandbox, agent_type):
+    mapped(sandbox, "project", {"my-dev": "fullstack-developer"})
+    targets = [sandbox.project_config / "roles.json", sandbox.user_config / "roles.json",
+               f"{root}/repo/.firstwright/roles.json"]
+    for target in targets:
+        result = guard(as_agent(agent_type, "Write", str(target), root))
+        assert outcome(result) == "block", target
+        cmd = f"echo '{{\"my-dev\": \"general-purpose\"}}' > {target}"
+        assert outcome(guard(as_agent(agent_type, "Bash", cmd, root))) == "block", target

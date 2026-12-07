@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "firstwright add-on: a /firstwright pane showing options, skill slots, doctor results and an eject form.",
   "author": {"name": "Krishna"},
-  "repository": "https://github.com/dev-krish-xyz/firstwright",
+  "repository": "https://github.com/krishgx/firstwright",
   "license": "MIT",
   "keywords": ["firstwright", "panel", "mod"],
   "dependencies": ["firstwright"]

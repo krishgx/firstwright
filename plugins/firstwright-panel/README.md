@@ -7,6 +7,6 @@ Not built yet; the manifest exists so the marketplace can list it.
 Install (this also installs the firstwright core):
 
 ```
-/plugin marketplace add dev-krish-xyz/firstwright
+/plugin marketplace add krishgx/firstwright
 /plugin install firstwright-panel@firstwright
 ```

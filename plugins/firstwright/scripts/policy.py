@@ -5,7 +5,10 @@ appendix). Placeholders and option-gated lines are filled from roles.json and th
 plugin options:
 
 - `{{role_names}}`, `{{roles}}`: the active roles; a role whose `optional` option is off is dropped.
-- `{{tracker}}`: one line naming the active ticket tracker.
+- `{{tracker}}`: one line naming the active ticket tracker. A tracker other than `none`
+  is found through its add-on skill `firstwright-<tracker>:tracker` (ADR 0001); when the
+  slot check's sources positively rule that skill out, a one-line warning precedes the
+  `none` line and is also shown to the user. If they cannot rule it out, the option is trusted.
 - A line starting with `{if <option>}` is kept (without the prefix) only when that option is on.
 
 If the assembled text would pass HOOK_LIMIT characters, a short warning is injected
@@ -15,17 +18,20 @@ instead, so Claude Code never truncates the policy silently.
 import re
 
 import fwlib
+import slotlib
 
 HOOK_LIMIT = 9_500
 PARTS = ("core.md", "claude.md")
 _CONDITION = re.compile(r"^\{if (\w+)\}")
 
-TRACKER_LINES = {
-    "none": (
-        "Tickets: no tracker is set, so `firstwright:make-tickets` writes one Markdown file"
-        " per milestone in `.firstwright/tickets/` and lists the ready frontier."
-    ),
-}
+NONE_LINE = (
+    "Tickets: no tracker is set, so `firstwright:make-tickets` writes one Markdown file"
+    " per milestone in `.firstwright/tickets/` and lists the ready frontier."
+)
+
+
+def tracker_skill(tracker):
+    return f"firstwright-{tracker}:tracker"
 
 
 def _policy_dir():
@@ -67,10 +73,28 @@ def _join_names(names):
     return names[0] if len(names) < 2 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def _tracker_line():
+def tracker_warning(installed):
+    """One line when the chosen tracker's add-on skill is positively missing, else None."""
     tracker = fwlib.option("tracker")
-    return TRACKER_LINES.get(
-        tracker, f"Tickets: tracked in {tracker} through `firstwright:make-tickets`."
+    skill = tracker_skill(tracker)
+    if tracker == "none" or installed.status(skill) is not False:
+        return None
+    return (
+        f"Tracker warning: the tracker option is `{tracker}` but its add-on skill `{skill}`"
+        " is not installed, so tickets fall back to `none`."
+    )
+
+
+def _tracker_text(installed):
+    tracker = fwlib.option("tracker")
+    if tracker == "none":
+        return NONE_LINE
+    warning = tracker_warning(installed)
+    if warning:
+        return f"{warning}\n- {NONE_LINE}"
+    return (
+        f"Tickets: tracked in {tracker}; `firstwright:make-tickets` loads the"
+        f" `{tracker_skill(tracker)}` skill for its commands."
     )
 
 
@@ -87,8 +111,12 @@ def _apply_conditions(text):
     return "\n".join(kept)
 
 
-def assemble():
-    """The full policy text for the current options."""
+def assemble(installed=None):
+    """The full policy text for the current options.
+
+    `installed` is a slotlib.Installed; by default the static sources are used.
+    """
+    installed = slotlib.Installed() if installed is None else installed
     roles = active_roles()
     text = _role_text()
     raw = "\n\n".join(
@@ -98,7 +126,7 @@ def assemble():
         _apply_conditions(raw)
         .replace("{{role_names}}", _join_names([text.get(k, [k])[0] for k, _ in roles]))
         .replace("{{roles}}", _role_table(roles, text))
-        .replace("{{tracker}}", _tracker_line())
+        .replace("{{tracker}}", _tracker_text(installed))
     )
 
 
@@ -112,9 +140,11 @@ def _warn(message):
 
 
 def main():
-    fwlib.read_input()
+    payload = fwlib.read_input() or {}
     try:
-        policy = assemble()
+        installed = slotlib.Installed(payload.get("transcript_path"))
+        policy = assemble(installed)
+        warning = tracker_warning(installed)
     except Exception as exc:  # noqa: BLE001 - a broken install must not crash session start
         _warn(f"firstwright: the orchestration policy was not loaded ({exc}). Run /firstwright:doctor.")
         return 0
@@ -123,6 +153,14 @@ def main():
             f"firstwright: the orchestration policy was not loaded because it is {len(policy):,}"
             f" characters, over the {HOOK_LIMIT:,}-character hook limit, and would be cut off."
             " Run /firstwright:doctor."
+        )
+        return 0
+    if warning:
+        fwlib.emit(
+            {
+                "systemMessage": f"firstwright: {warning}",
+                "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": policy},
+            }
         )
         return 0
     fwlib.emit_context("SessionStart", policy)
