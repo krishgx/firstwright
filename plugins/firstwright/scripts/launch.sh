@@ -4,33 +4,49 @@
 #
 # Every hooks.json entry runs through here (shell form: Git Bash on Windows, `sh -c`
 # elsewhere). Candidates, in order: `python3`, `python`, `py -3`. A candidate is skipped
-# when it is not on the PATH, when its path has a WindowsApps folder (the Microsoft Store
-# stub), or when `--version` does not report Python 3.10 or newer. The chosen interpreter
-# replaces this shell (`exec`), so stdin, stdout, stderr and the exit code pass through.
-# doctor.py reports the same choice; keep the two in step.
+# when it is not on the PATH, when `--version` fails (the Microsoft Store stub exits
+# 9009), or when its output does not start with `Python <major>.<minor>` (minor followed
+# by `.` or the end) for 3.10 or newer. The chosen interpreter replaces this shell
+# (`exec`), so stdin, stdout, stderr and the exit code pass through. doctor.py reports the
+# same choice with the same version rule; keep the two in step.
 #
-# With no usable Python, guard.py and agent_model.py fail closed for firstwright agents:
-# when stdin has an `"agent_type"` whose value starts with `firstwright:`, print one line
-# naming the fix to stderr and exit 2 (Claude Code blocks the call). Anything else, the
-# main session included, passes with exit 0 so the user can still run the doctor. An
-# agent ejected into the user's own agents folder has a plain role name that only Python
-# can map back to firstwright, so a plain text match cannot catch it: ejected agents fail
-# open here. The other hooks only add context, so they exit 0 with a short note.
+# The choice is cached in "$CLAUDE_PLUGIN_DATA/python-choice": the PATH on one line, the
+# candidate on the next. A call whose PATH matches, whose candidate is exactly one of the
+# three above and whose command is still on the PATH runs it with no probe. Anything else
+# probes, and a found Python rewrites the cache (temp file, then rename, done by that
+# Python; failures are ignored). No-Python results are never cached.
 #
-# Only shell builtins run besides the interpreter: PATH may hold nothing else, and each
-# hook call costs one `--version` probe per candidate tried, nothing cached on disk.
+# With no usable Python, guard.py and agent_model.py fail closed for every agent: when
+# stdin has an `"agent_type"` whose value is a non-empty string (firstwright, ejected,
+# role-mapped or built-in agents alike), print one line naming the fix to stderr and exit
+# 2 (Claude Code blocks the call). Anything else, the main session included, passes with
+# exit 0 so the user can still run the doctor. The other hooks only add context, so they
+# exit 0 with a short note.
+#
+# Only shell builtins run besides the interpreter: PATH may hold nothing else. A cache hit
+# forks nothing before the `exec`.
 
 script=$1
 [ "$#" -gt 0 ] && shift
 here=${0%/*}
 [ "$here" = "$0" ] && here=.
-cr=$(printf '\r')
+
+cache=
+[ -n "${CLAUDE_PLUGIN_DATA:-}" ] && cache=$CLAUDE_PLUGIN_DATA/python-choice
+
+if [ -n "$cache" ] && [ -f "$cache" ] && { IFS= read -r cached_path && IFS= read -r cached; } 2>/dev/null <"$cache"; then
+    case $cached in python3 | python | "py -3") ;; *) cached= ;; esac
+    if [ -n "$cached" ] && [ "$cached_path" = "$PATH" ] && command -v "${cached%% *}" >/dev/null 2>&1; then
+        # shellcheck disable=SC2086
+        exec $cached "$here/$script" "$@"
+    fi
+fi
 
 usable() {
-    found=$(command -v "$1") || return 1
-    case $found in *[Ww]indows[Aa]pps*) return 1 ;; esac
+    command -v "$1" >/dev/null 2>&1 || return 1
     version=$("$@" --version 2>&1) || return 1
-    version=${version%"$cr"}
+    version=${version%[[:cntrl:]]}
+    case $version in 'Python '[0-9]*.[0-9]*) ;; *) return 1 ;; esac
     version=${version#Python }
     major=${version%%.*}
     minor=${version#*.}
@@ -40,15 +56,36 @@ usable() {
     [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 10 ]; }
 }
 
+# Writes the cache from stdin (two lines); run by the chosen Python, output discarded.
+save_choice='import os, sys
+path = sys.argv[1]
+tmp = "%s.%d.tmp" % (path, os.getpid())
+try:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(tmp, "w", encoding="utf-8", newline="\n") as out:
+        out.write(sys.stdin.read())
+    os.replace(tmp, path)
+except OSError:
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass'
+
 for candidate in python3 python "py -3"; do
     # $candidate is split on purpose: `py -3` is a command and its flag.
     # shellcheck disable=SC2086
     if usable $candidate; then
+        if [ -n "$cache" ]; then
+            # The PATH goes through stdin: Git Bash would rewrite it as an argument.
+            # shellcheck disable=SC2086
+            printf '%s\n%s\n' "$PATH" "$candidate" | $candidate -c "$save_choice" "$cache" >/dev/null 2>&1
+        fi
+        # shellcheck disable=SC2086
         exec $candidate "$here/$script" "$@"
     fi
 done
 
-names_firstwright_agent() {
+names_an_agent() {
     rest=$1
     while :; do
         case $rest in *'"agent_type"'*) ;; *) return 1 ;; esac
@@ -57,7 +94,7 @@ names_firstwright_agent() {
         while :; do case $value in [[:space:]]*) value=${value#?} ;; *) break ;; esac; done
         case $value in :*) value=${value#:} ;; *) continue ;; esac
         while :; do case $value in [[:space:]]*) value=${value#?} ;; *) break ;; esac; done
-        case $value in '"firstwright:'*) return 0 ;; esac
+        case $value in '""'*) continue ;; '"'*) return 0 ;; esac
     done
 }
 
@@ -71,7 +108,7 @@ case $script in
             input="$input$line
 "
         done
-        if names_firstwright_agent "$input"; then
+        if names_an_agent "$input"; then
             printf '%s\n' "$reason" >&2
             exit 2
         fi

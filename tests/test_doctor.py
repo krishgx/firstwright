@@ -200,16 +200,21 @@ def _fake_python(path, body=None):
 @pytest.mark.skipif(os.name == "nt", reason="uses POSIX shell stand-ins for python3")
 def test_python_the_launcher_picks_is_reported_with_what_it_skipped(run_script, tmp_path):
     have = ".".join(str(n) for n in sys.version_info[:3])
-    store = _fake_python(tmp_path / "Microsoft" / "WindowsApps" / "python3")
+    store = _fake_python(tmp_path / "Microsoft" / "WindowsApps" / "python3", STORE_STUB)
     old = _fake_python(tmp_path / "old" / "python", "echo 'Python 3.9.18'\n")
     py = _fake_python(tmp_path / "good" / "py")
     path = os.pathsep.join(str(p.parent) for p in (store, old, py))
     out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": path})
     assert f"Python for hooks: the launcher picks `py -3`, Python {have} at {py}: ok." in out
     assert (
-        f"  Skipped: `python3` (the Microsoft Store stub at {store}), "
+        f"  Skipped: `python3` (did not run at {store}), "
         f"`python` (Python 3.9.18 at {old}; needs 3.10 or newer)."
     ) in out
+    assert "Store stub" not in out
+
+    store_python = _fake_python(tmp_path / "Store" / "WindowsApps" / "python3")
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(store_python.parent)})
+    assert f"Python for hooks: the launcher picks `python3`, Python {have} at {store_python}: ok." in out
 
     python3 = _fake_python(tmp_path / "first" / "python3")
     out = doctor(run_script, tmp_path, "--claude-version", "2.1.337",
@@ -221,6 +226,33 @@ def test_python_the_launcher_picks_is_reported_with_what_it_skipped(run_script, 
     out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(stub.parent)})
     assert "Python for hooks: WARNING: no Python 3.10 or newer found" in out
     assert f"`python3` (did not run at {stub})" in out
+    assert "App execution aliases" not in out
+
+
+STORE_STUB = (
+    "echo 'Python was not found; run without arguments to install from the Microsoft Store.'\n"
+    "exit 9009\n"
+)
+# The launcher's rule, mirrored by test_launcher.VERSION_ANSWERS: output starts with
+# `Python <major>.<minor>`, minor followed by `.` or the end, and is 3.10 or newer.
+VERSION_ANSWERS = {
+    "Python 3.12.1": "3.12.1", "Python 3.12": "3.12", "Python 3.13.0rc1": "3.13.0",
+    "Python 3.12.1\r": "3.12.1", "Python 3.10.0 (extra)": "3.10.0",
+    "3.12.1": None, "python 3.12.1": None, "Python 3": None, "Python 310": None,
+    "Python 3.12rc1": None, "PyPy Python 3.12.1": None, "": None,
+}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses POSIX shell stand-ins for python3")
+@pytest.mark.parametrize("answer,have", VERSION_ANSWERS.items())
+def test_python_version_is_read_like_the_launcher(run_script, tmp_path, answer, have):
+    shell = "printf '%s\\n' '" + answer.replace("\r", "'\"$(printf '\\r')\"'") + "'\n"
+    stub = _fake_python(tmp_path / "bin" / "python3", shell)
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(stub.parent)})
+    if have:
+        assert f"the launcher picks `python3`, Python {have} at {stub}: ok." in out
+    else:
+        assert f"`python3` (did not run at {stub})" in out
 
 
 # --- acceptance 15 -----------------------------------------------------------

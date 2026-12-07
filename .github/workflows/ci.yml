@@ -60,4 +60,4 @@ jobs:
       # The full suite includes the policy-size test and the repo-wide content scan.
       # The real-Claude smoke script (scripts/smoke.py) is on demand only, never in CI.
       - name: Run tests
-        run: python -m pytest -q
+        run: python -m pytest -q -rs

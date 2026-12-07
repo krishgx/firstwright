@@ -122,30 +122,32 @@ def section_version(given):
 PYTHON_MIN = (3, 10)
 # What scripts/launch.sh tries, in order; keep the two in step.
 PYTHON_CANDIDATES = (("python3",), ("python",), ("py", "-3"))
-_PY_VERSION = re.compile(r"Python (\d+)\.(\d+)(?:\.(\d+))?")
+# The launcher's rule: the output starts with `Python <major>.<minor>`, the minor followed
+# by `.` or the end (patch shown when present).
+_PY_VERSION = re.compile(r"Python (\d+)\.(\d+)(?:\Z|\.(\d+)?)")
 PYTHON_FIX = [
     (
         "  Fix: install Python 3.10 or newer (python.org, or your package manager on macOS and Linux)"
         " so that `python3`, `python` or `py -3` runs it, then restart Claude Code."
     ),
-    (
-        "  Windows: hooks run in Git Bash, so install Git for Windows too; turn off the python.exe and"
-        " python3.exe entries in Settings > Apps > Advanced app settings > App execution aliases if"
-        " only the Microsoft Store stub answers."
-    ),
+    "  Windows: hooks run in Git Bash, so install Git for Windows too.",
 ]
 
 
 def _python_version(command):
-    """The version `command --version` reports, as the launcher reads it, or None when it does not run."""
+    """The version `command --version` reports, read exactly as scripts/launch.sh reads it
+    (stdout and stderr together, trailing newlines and then one control character such as
+    a CR dropped), or None."""
     try:
         proc = subprocess.run(
             [*command, "--version"],
-            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15,
+            stdin=subprocess.DEVNULL, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    found = _PY_VERSION.search((proc.stdout or "") + (proc.stderr or ""))
+    text = re.sub(r"[\x00-\x1f\x7f]\Z", "", (proc.stdout or "").rstrip("\n"))
+    found = _PY_VERSION.match(text)
     return found if proc.returncode == 0 and found else None
 
 
@@ -157,9 +159,6 @@ def python_choice():
         exe = shutil.which(command[0])
         if not exe:
             skipped.append((label, "not on the PATH"))
-            continue
-        if "windowsapps" in exe.lower():
-            skipped.append((label, f"the Microsoft Store stub at {exe}"))
             continue
         found = _python_version([exe, *command[1:]])
         if found is None:

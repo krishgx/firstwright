@@ -10,8 +10,8 @@ Never edit Claude Code settings files yourself; the user saves every choice thro
 
 ## 0. Python
 
-Every firstwright hook starts through a small launcher that runs the first Python 3.10 or newer it finds as `python3`, `python` or `py -3`, skipping the Microsoft Store stub.
-Without one, no policy or agent setup applies and the guard blocks firstwright agents, so install Python 3.10 or newer if the doctor reports none.
+Every firstwright hook starts through a small launcher that runs the first Python 3.10 or newer it finds as `python3`, `python` or `py -3`, and remembers its choice until the PATH changes.
+Without one, no policy or agent setup applies and the guard blocks every subagent's shell and file actions (the main session keeps working), so install Python 3.10 or newer if the doctor reports none.
 macOS and Linux usually have it already.
 On Windows, walk the user through this:
 1. Install Git for Windows, since hooks run in its Git Bash (Claude Code's Bash tool needs it too).
