@@ -186,3 +186,180 @@ def test_hooks_write_only_to_data_dir_temp_and_project_folder(run_script, sandbo
 
     beats = {p.stem for p in (sandbox.data / "heartbeat").glob("*.json")}
     assert beats == {s[:-3] for _, _, s in scripts}
+
+
+# --- M2: hand-installed setup, tracker, eject drift, automatic checks ------
+
+
+def doctor_json(run_script, tmp_path, *args, **kwargs):
+    return json.loads(doctor(run_script, tmp_path, "--json", *args, **kwargs))
+
+
+def check(report, check_id):
+    [found] = [c for c in report["checks"] if c["id"] == check_id]
+    return found
+
+
+def _tree(root):
+    """Every path under root with its bytes or link target, to prove nothing was written."""
+    state = {}
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in dirs + files:
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                state[path] = ("link", os.readlink(path))
+            elif os.path.isfile(path):
+                st = os.stat(path)
+                with open(path, "rb") as handle:
+                    state[path] = (handle.read(), st.st_mode, st.st_mtime_ns)
+            else:
+                state[path] = ("dir", os.stat(path).st_mode)
+    return state
+
+
+@pytest.mark.parametrize("custom_config", [False, True])
+@pytest.mark.skipif(os.name == "nt", reason="the hand-installed setup only existed on macOS")
+def test_lists_every_hand_installed_piece_and_writes_nothing(run_script, sandbox, tmp_path, custom_config):
+    from oldsetup_fixture import ALL_PIECE_IDS, plant_old_setup
+
+    config = sandbox.home / "claude-config" if custom_config else sandbox.home / ".claude"
+    plant_old_setup(sandbox.home, config)
+    env = {"CLAUDE_CONFIG_DIR": str(config)} if custom_config else {}
+    before = _tree(sandbox.home)
+
+    report = doctor_json(run_script, tmp_path, env=env)
+    text = doctor(run_script, tmp_path, env=env)
+
+    assert _tree(sandbox.home) == before
+    old = check(report, "old_setup")
+    assert old["status"] == "warn"
+    assert sorted(p["id"] for p in old["pieces"]) == sorted(ALL_PIECE_IDS)
+    by_id = {p["id"]: p for p in old["pieces"]}
+    link = by_id["skill-link:make-tickets"]
+    assert link["remove"] == {"action": "unlink", "path": str(config / "skills" / "make-tickets")}
+    assert by_id["claude-md-policy-import"]["remove"]["lines"] == [
+        "<!-- agentfw:policy import, managed by agentfw -->", "@~/.claude/orchestration/POLICY.md"]
+    assert by_id["panel-settings"]["remove"]["keys"] == [
+        ["enabledPlugins", "agentfw@krish-mods"], ["extraKnownMarketplaces", "krish-mods"]]
+    assert by_id["launchd-job"]["remove"] == {
+        "action": "launchd_unload_then_delete", "label": "local.agentfw.cleanup",
+        "path": str(sandbox.home / "Library" / "LaunchAgents" / "local.agentfw.cleanup.plist")}
+    assert "/firstwright:migrate" in text
+    assert text.count("  - ") >= len(ALL_PIECE_IDS)
+    for path in ("my-helper.md", "docs-writer.md", "prototype", "stageshow", "caveman", "mintask-setup"):
+        assert path not in json.dumps(old["pieces"])
+
+
+def test_clean_home_reports_no_hand_installed_setup(run_script, sandbox, tmp_path):
+    from oldsetup_fixture import plant_leave_alone
+
+    plant_leave_alone(sandbox.home)
+    (sandbox.home / ".claude" / "agents" / "surgeon-reviewer.md").write_text(
+        "---\nname: surgeon-reviewer\n---\nMy own reviewer.\n")
+    report = doctor_json(run_script, tmp_path)
+    old = check(report, "old_setup")
+    assert old == {"id": "old_setup", "status": "ok", "lines": old["lines"], "pieces": []}
+    assert "Hand-installed setup: none found." in doctor(run_script, tmp_path)
+
+
+def _plant_mintask_addon(sandbox, enabled):
+    root = sandbox.home / "plugins-cache" / "firstwright-mintask"
+    (root / "skills" / "tracker").mkdir(parents=True, exist_ok=True)
+    (root / "skills" / "tracker" / "SKILL.md").write_text("---\nname: tracker\n---\n")
+    claude = sandbox.home / ".claude"
+    (claude / "plugins").mkdir(parents=True, exist_ok=True)
+    key = "firstwright-mintask@market"
+    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {key: [{"scope": "user", "installPath": str(root)}]}}))
+    (claude / "settings.json").write_text(json.dumps({"enabledPlugins": {key: enabled}}))
+
+
+def test_reports_missing_tracker_addon_and_invalid_options(run_script, sandbox, tmp_path):
+    _plant_mintask_addon(sandbox, enabled=False)
+    report = doctor_json(run_script, tmp_path, options={"tracker": "mintask"})
+    tracker = check(report, "tracker")
+    assert tracker["status"] == "warn"
+    assert tracker["lines"][0].startswith("Tracker warning:") and "firstwright-mintask:tracker" in tracker["lines"][0]
+    assert "Next step" in tracker["lines"][1]
+
+    _plant_mintask_addon(sandbox, enabled=True)
+    assert check(doctor_json(run_script, tmp_path, options={"tracker": "mintask"}), "tracker")["status"] == "ok"
+
+    out = doctor(run_script, tmp_path, options={"tracker": "jira", "guard": "loud"})
+    assert "option 'tracker' has the invalid value 'jira'" in out
+    assert "option 'guard' has the invalid value 'loud'" in out
+    options = check(doctor_json(run_script, tmp_path, options={"guard": "loud"}), "options")
+    assert options["status"] == "warn"
+
+
+def test_reports_drift_of_an_ejected_agent(run_script, sandbox, tmp_path):
+    import shutil
+
+    root = tmp_path / "plugin-copy"
+    shutil.copytree(PLUGIN_ROOT, root, ignore=shutil.ignore_patterns("__pycache__"))
+    env = {"CLAUDE_PLUGIN_ROOT": str(root)}
+    launcher = tmp_path / "launch_eject.py"
+    launcher.write_text(
+        "import runpy, sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+        "sys.argv = ['eject.py', 'fullstack-developer', 'my-dev']\n"
+        f"runpy.run_path({str(SCRIPTS_DIR / 'eject.py')!r}, run_name='__main__')\n"
+    )
+    assert run_script(launcher, stdin="", env=env).code == 0
+    version = json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"]
+
+    drift = check(doctor_json(run_script, tmp_path, env=env), "eject_drift")
+    assert drift["status"] == "ok" and drift["agents"][0]["drifted"] is False
+
+    agent = root / "agents" / "fullstack-developer.md"
+    agent.write_text(agent.read_text() + "\nA new rule.\n")
+    manifest = root / ".claude-plugin" / "plugin.json"
+    manifest.write_text(manifest.read_text().replace(f'"{version}"', '"9.9.9"'))
+    drift = check(doctor_json(run_script, tmp_path, env=env), "eject_drift")
+    assert drift["status"] == "warn"
+    assert drift["agents"] == [{"name": "my-dev", "agent": "fullstack-developer", "scope": "project",
+                                "recorded_version": version, "current_version": "9.9.9",
+                                "drifted": True, "path": drift["agents"][0]["path"]}]
+    out = doctor(run_script, tmp_path, env=env)
+    assert f"'my-dev' (project, from fullstack-developer in plugin {version})" in out
+    assert "now 9.9.9" in out
+
+
+def test_warns_when_the_project_has_no_automatic_checks(run_script, sandbox, tmp_path):
+    report = doctor_json(run_script, tmp_path)
+    auto = check(report, "automatic_checks")
+    assert auto["status"] == "warn" and auto["found"] == []
+    assert "no CI workflow or git hook" in doctor(run_script, tmp_path)
+
+    hooks = sandbox.project / ".git" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre-commit.sample").write_text("#!/bin/sh\nnpm test\n")
+    (sandbox.project / ".github" / "workflows").mkdir(parents=True)
+    (sandbox.project / ".github" / "workflows" / "release.yml").write_text("steps:\n  - run: ./publish\n")
+    assert check(doctor_json(run_script, tmp_path), "automatic_checks")["status"] == "warn"
+
+    (sandbox.project / ".github" / "workflows" / "ci.yml").write_text(
+        "jobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n      - run: python -m pytest -q\n")
+    auto = check(doctor_json(run_script, tmp_path), "automatic_checks")
+    assert auto["status"] == "ok" and auto["found"] == [".github/workflows/ci.yml"]
+
+
+def test_a_git_hook_or_hook_manager_counts_as_automatic_checks(run_script, sandbox, tmp_path):
+    hooks = sandbox.project / ".git" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre-push").write_text("#!/bin/sh\nruff check .\n")
+    (sandbox.project / "lefthook.yml").write_text("pre-commit:\n  commands:\n    lint:\n      run: eslint .\n")
+    auto = check(doctor_json(run_script, tmp_path), "automatic_checks")
+    assert auto["status"] == "ok" and auto["found"] == [".git/hooks/pre-push", "lefthook.yml"]
+
+
+def test_json_lists_every_check(run_script, tmp_path):
+    report = doctor_json(run_script, tmp_path, "--claude-version", "2.1.337")
+    assert report["plugin_version"]
+    assert [c["id"] for c in report["checks"]] == [
+        "claude_version", "python", "hooks", "policy", "slots", "options", "tracker",
+        "eject_drift", "automatic_checks", "old_setup", "cleanup"]
+    for item in report["checks"]:
+        assert item["status"] in {"ok", "warn", "info"} and item["lines"]
+    assert check(report, "claude_version")["status"] == "ok"

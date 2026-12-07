@@ -12,6 +12,7 @@ options come from the newest hook heartbeat (hooks do get them).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -23,7 +24,7 @@ import time
 import fwlib
 
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
-OK, WARN = "ok", "check"
+OK, WARN, INFO = "ok", "warn", "info"  # also the `status` of each check in --json
 
 
 def _manifest():
@@ -217,12 +218,18 @@ def section_guard():
     return [f"Guard command additions: {', '.join(parts) or 'none'}.{ignored}"]
 
 
-def section_slots(session, transcript):
+def installed_skills(session, transcript):
     import skills_cmd
     import slotlib
 
     args = argparse.Namespace(session=session, transcript=transcript)
-    installed = slotlib.Installed(skills_cmd.find_transcript(args))
+    return slotlib.Installed(skills_cmd.find_transcript(args))
+
+
+def section_slots(installed):
+    import skills_cmd
+    import slotlib
+
     lines = ["Skill slots:"]
     any_slot = False
     for role in fwlib.load_roles()["roles"]:
@@ -277,7 +284,133 @@ def section_options(note):
                 mark = f" (default; the saved value '{raw}' is not valid)"
         shown = str(value).lower() if isinstance(value, bool) else value
         lines.append(f"  {key}: {shown}{mark}")
+    lines.extend(f"  {warning}" for warning in fwlib.option_warnings())
     return lines
+
+
+def section_tracker(installed):
+    """The tracker add-on check: (lines, status, data)."""
+    import policy
+
+    tracker = fwlib.option("tracker")
+    warning = policy.tracker_warning(installed)
+    data = {"tracker": tracker, "addon_missing": bool(warning)}
+    if not warning:
+        return [f"Tracker: {tracker}: {OK}."], OK, data
+    lines = [
+        warning,
+        (
+            f"  Next step: install and enable the firstwright-{tracker} plugin, or set the tracker"
+            " option to none in /plugin, firstwright settings."
+        ),
+    ]
+    return lines, WARN, data
+
+
+def _sha256(path):
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def section_drift():
+    """Ejected agents whose source agent changed in the installed plugin: (lines, status, data)."""
+    import eject
+
+    current = _manifest().get("version")
+    agents = []
+    for scope, folder in (("user", fwlib.user_config_dir()), ("project", fwlib.project_folder())):
+        try:
+            entries = json.loads((folder / eject.EJECTED_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for name, entry in sorted(entries.items() if isinstance(entries, dict) else []):
+            if not isinstance(entry, dict) or not isinstance(entry.get("agent"), str):
+                continue
+            source = fwlib.plugin_root() / "agents" / f"{entry['agent']}.md"
+            agents.append({
+                "name": name, "agent": entry["agent"], "scope": scope,
+                "recorded_version": entry.get("plugin_version"), "current_version": current,
+                "drifted": _sha256(source) != entry.get("sha256"), "path": entry.get("path"),
+            })
+    drifted = [a for a in agents if a["drifted"]]
+    if not agents:
+        return ["Ejected agents: none."], OK, {"agents": agents}
+    if not drifted:
+        return [f"Ejected agents: {len(agents)}, all match the plugin's agents: {OK}."], OK, {"agents": agents}
+    lines = [f"Ejected agents: {len(drifted)} of {len(agents)} changed upstream since they were ejected:"]
+    for a in drifted:
+        lines.append(
+            f"  '{a['name']}' ({a['scope']}, from {a['agent']} in plugin {a['recorded_version']}):"
+            f" the plugin's {a['agent']} agent changed (now {a['current_version']}). Next step: compare"
+            f" {a['path']} with the plugin's agent and carry over the changes you want."
+        )
+    return lines, WARN, {"agents": agents}
+
+
+CI_FILES = (".gitlab-ci.yml", ".circleci/config.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml",
+            ".travis.yml", "Jenkinsfile", ".drone.yml", ".woodpecker.yml", ".buildkite/pipeline.yml")
+HOOK_FILES = ("lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".pre-commit-config.yaml")
+HOOK_FOLDERS = (".git/hooks", ".husky", ".githooks")
+CHECK_WORDS = re.compile(
+    r"(?<![\w-])(lint|eslint|biome|ruff|flake8|pylint|clippy|golangci-lint|typecheck|type-check|tsc|mypy"
+    r"|pyright|test|tests|pytest|jest|vitest|mocha|tox|nox)(?![\w-])"
+)
+
+
+def _automation_files(project):
+    """Candidate CI and git hook files, as paths relative to the project, in report order."""
+    workflows = project / ".github" / "workflows"
+    found = sorted(
+        p for p in (workflows.iterdir() if workflows.is_dir() else []) if p.suffix in (".yml", ".yaml")
+    )
+    found += [project / rel for rel in CI_FILES]
+    for rel in HOOK_FOLDERS:
+        folder = project / rel
+        if folder.is_dir():
+            found += sorted(p for p in folder.iterdir()
+                            if p.is_file() and not p.name.endswith(".sample") and not p.name.startswith("_"))
+    found += [project / rel for rel in HOOK_FILES]
+    return found
+
+
+def section_automatic_checks():
+    """Does a CI workflow or git hook run lint, typecheck or tests? (lines, status, data)."""
+    project = fwlib.project_dir()
+    found = []
+    for path in _automation_files(project):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if CHECK_WORDS.search(text):
+            found.append(path.relative_to(project).as_posix())
+    if found:
+        return [f"Automatic checks: {', '.join(found)}: {OK}."], OK, {"found": found}
+    lines = [
+        "Automatic checks: WARNING: no CI workflow or git hook in this project runs lint, typecheck or tests.",
+        (
+            "  Next step: add a CI workflow (for example .github/workflows/ci.yml) or a pre-commit hook"
+            " that runs them, so mistakes are caught without anyone asking."
+        ),
+    ]
+    return lines, WARN, {"found": found}
+
+
+def section_old_setup():
+    """Pieces of the old hand-installed setup still on disk: (lines, status, data)."""
+    import oldsetup
+
+    pieces = oldsetup.find()
+    if not pieces:
+        return ["Hand-installed setup: none found."], OK, {"pieces": pieces}
+    lines = [(
+        f"Hand-installed setup: {len(pieces)} pieces of the old setup found. Next step: run"
+        " /firstwright:migrate to back them up and remove them, one confirmed piece at a time."
+    )]
+    lines += [f"  - {p['label']}: {p['path']} (migrate {p['removal']})" for p in pieces]
+    return lines, WARN, {"pieces": pieces}
 
 
 def section_cleanup():
@@ -313,6 +446,7 @@ def main(argv=None):
     parser.add_argument("--transcript", help="This session's transcript, for the installed skills.")
     parser.add_argument("--claude-version", help="Output of `claude --version` (run it when omitted).")
     parser.add_argument("--data-dir", help="The plugin data folder (CLAUDE_PLUGIN_DATA).")
+    parser.add_argument("--json", action="store_true", help="Print every check as JSON.")
     args = parser.parse_args(argv)
     session = args.session if args.session and "$" not in args.session else None
     if args.data_dir and "$" not in args.data_dir:
@@ -320,18 +454,38 @@ def main(argv=None):
 
     beats = fwlib.read_heartbeats()
     note = load_options(beats, session)
+    installed = installed_skills(session, args.transcript)
     version = _manifest().get("version", "unknown")
-    sections = [
-        [f"firstwright doctor (plugin {version})"],
-        section_version(args.claude_version),
-        section_python(beats),
-        section_hooks(session, beats),
-        section_policy() + section_guard(),
-        section_slots(session, args.transcript),
-        section_options(note),
-        section_cleanup(),
+
+    def plain(check_id, lines, status=INFO):
+        return {"id": check_id, "status": status, "lines": lines}
+
+    def flagged(check_id, lines, *bad):
+        return plain(check_id, lines, WARN if any(b in line for line in lines for b in bad) else OK)
+
+    def full(check_id, result):
+        lines, status, data = result
+        return {"id": check_id, "status": status, "lines": lines, **data}
+
+    checks = [
+        flagged("claude_version", section_version(args.claude_version), "unknown", "too old"),
+        flagged("python", section_python(beats), "WARNING"),
+        plain("hooks", section_hooks(session, beats)),
+        flagged("policy", section_policy() + section_guard(),
+                "too long", "over the cap", "could not", "Ignored"),
+        flagged("slots", section_slots(installed), "warning:"),
+        flagged("options", section_options(note), "invalid value"),
+        full("tracker", section_tracker(installed)),
+        full("eject_drift", section_drift()),
+        full("automatic_checks", section_automatic_checks()),
+        full("old_setup", section_old_setup()),
+        plain("cleanup", section_cleanup()),
     ]
-    print("\n\n".join("\n".join(lines) for lines in sections))
+    if args.json:
+        print(json.dumps({"plugin_version": version, "checks": checks}, indent=2))
+    else:
+        blocks = [[f"firstwright doctor (plugin {version})"]] + [c["lines"] for c in checks]
+        print("\n\n".join("\n".join(lines) for lines in blocks))
     return 0
 
 
@@ -341,5 +495,8 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:  # noqa: BLE001 - doctor must exit cleanly
-        print(f"firstwright doctor hit an error: {exc}")
+        if "--json" in sys.argv:
+            print(json.dumps({"error": f"firstwright doctor hit an error: {exc}", "checks": []}))
+        else:
+            print(f"firstwright doctor hit an error: {exc}")
         sys.exit(0)
