@@ -142,7 +142,7 @@ def _warn(message):
 def main():
     payload = fwlib.read_input() or {}
     try:
-        installed = slotlib.Installed(payload.get("transcript_path"))
+        installed = slotlib.at_session_start(payload)
         policy = assemble(installed)
         warning = tracker_warning(installed)
     except Exception as exc:  # noqa: BLE001 - a broken install must not crash session start

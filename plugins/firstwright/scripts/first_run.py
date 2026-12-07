@@ -68,7 +68,7 @@ def main():
     except Exception:  # noqa: BLE001, S110 - option warnings must never break session start
         pass
     try:
-        lines.extend(slotlib.warnings(slotlib.Installed(payload.get("transcript_path"))))
+        lines.extend(slotlib.warnings(slotlib.at_session_start(payload)))
     except Exception:  # noqa: BLE001, S110 - slot warnings must never break session start
         pass
     if lines:

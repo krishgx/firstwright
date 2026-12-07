@@ -121,6 +121,26 @@ def test_missing_tracker_addon_warns_and_falls_back_to_none(run_script, sandbox,
     assert "\n" not in result.json["systemMessage"] and MINTASK_SKILL in result.json["systemMessage"]
 
 
+def stale_listing(tmp_path, names):
+    """A transcript whose only skill listing came from an earlier run."""
+    path = tmp_path / "session.jsonl"
+    attachment = {"type": "skill_listing", "names": names, "isInitial": True}
+    path.write_text(json.dumps({"type": "attachment", "attachment": attachment}) + "\n")
+    return str(path)
+
+
+@pytest.mark.parametrize(("source", "warns"), [("resume", False), ("compact", True)])
+def test_resume_ignores_the_previous_runs_skill_listing(run_script, sandbox, tmp_path, source, warns):
+    # On resume the hook runs before this run's listing is written, so the transcript's
+    # listing is the old run's; at compact it is current and still trusted.
+    install_tracker_addon(sandbox)
+    body = payload(source) | {"transcript_path": stale_listing(tmp_path, ["firstwright:grill"])}
+    result = run_script("policy.py", body, options={"tracker": "mintask"})
+    [*_, line] = tracker_lines(context(result))
+    assert (MINTASK_SKILL not in line) is warns
+    assert ("systemMessage" in result.json) is warns
+
+
 CORE_RULES = (
     "two briefs: build, then a fresh browser check and fix",
     "orchestrator owns long-running servers",

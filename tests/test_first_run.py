@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from conftest import PLUGIN_ROOT
 
 VERSION = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
@@ -67,3 +69,21 @@ def test_tracker_accepts_none_and_mintask_without_a_warning(run_script, probe):
         assert run(run_script, options={"tracker": value}).stdout == ""
         used = probe("print(json.dumps(fwlib.option('tracker')))", options={"tracker": value})
         assert json.loads(used.stdout) == value
+
+
+@pytest.mark.parametrize(("source", "warns"), [("resume", False), ("compact", True)])
+def test_resume_ignores_the_previous_runs_skill_listing(run_script, sandbox, tmp_path, source, warns):
+    skill = sandbox.home / ".claude" / "skills" / "my-design" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: my-design\n---\n")
+    sandbox.user_config.mkdir(parents=True)
+    (sandbox.user_config / "skills.json").write_text(
+        json.dumps({"ui-designer": {"design": {"skill": "my-design"}}})
+    )
+    transcript = tmp_path / "session.jsonl"
+    attachment = {"type": "skill_listing", "names": ["firstwright:grill"], "isInitial": True}
+    transcript.write_text(json.dumps({"type": "attachment", "attachment": attachment}) + "\n")
+    body = PAYLOAD | {"source": source, "transcript_path": str(transcript)}
+    run_script("first_run.py", body)  # consumes the one-time notice
+    result = run_script("first_run.py", body)
+    assert ("my-design" in result.stdout) is warns

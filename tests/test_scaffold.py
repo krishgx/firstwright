@@ -74,7 +74,7 @@ def test_marketplace_lists_core_and_both_addons_from_local_folders():
 
 
 def test_manifest_versions():
-    assert plugin_manifest("firstwright")["version"] == "0.3.1"
+    assert plugin_manifest("firstwright")["version"] == "0.3.2"
     assert plugin_manifest("firstwright-mintask")["version"] == "0.1.1"
     assert plugin_manifest("firstwright-panel")["version"] == "0.1.0"
 

@@ -335,6 +335,18 @@ class Installed:
         return names
 
 
+def at_session_start(payload):
+    """Installed for a SessionStart hook with input `payload`.
+
+    On `resume` Claude Code runs SessionStart hooks before it writes this run's skill
+    listing, so the transcript's last listing is the previous run's and can predate a
+    plugin install or removal; the static files are read instead.
+    """
+    if payload.get("source") == "resume":
+        return Installed()
+    return Installed(payload.get("transcript_path"))
+
+
 # --- resolution --------------------------------------------------------------
 
 
