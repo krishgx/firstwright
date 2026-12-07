@@ -168,14 +168,14 @@ def base_env(sh_only):
     return env
 
 
-def run(command, root, dirs, stdin="", data=None):
+def run(command, root, dirs, stdin="", data=None, cwd=None):
     env = base_env(root.parent / "sh-only")
     env["PATH"] = os.pathsep.join([env["PATH"], *(str(d) for d in dirs)])
     if data is not None:
         env["CLAUDE_PLUGIN_DATA"] = str(data)
     return subprocess.run(
         [SH, "-c", command.replace("${CLAUDE_PLUGIN_ROOT}", root.as_posix())],
-        input=stdin, capture_output=True, encoding="utf-8", env=env, timeout=60, check=False,
+        input=stdin, capture_output=True, encoding="utf-8", env=env, timeout=60, check=False, cwd=cwd,
     )
 
 
@@ -262,7 +262,7 @@ def test_a_cached_choice_runs_with_no_probe(root, tmp_path):
     first = run(command_for("guard.py"), root, [bindir], stdin="{}", data=data)
     assert (first.returncode, first.stderr) == (3, "fake:python3\nstub-err\n")
     assert probes(tmp_path) == ["python3"]
-    assert (data / "python-choice").read_text(encoding="utf-8").splitlines()[1] == "python3"
+    assert (data / "python-choice").read_text(encoding="utf-8").splitlines()[2] == "python3"
     again = run(command_for("guard.py"), root, [bindir], stdin="x\ny", data=data)
     assert (again.returncode, again.stdout, again.stderr) == (
         3, "stub guard.py args=\nstdin=x\ny\n", "fake:python3\nstub-err\n")
@@ -278,6 +278,33 @@ def test_a_path_change_probes_again(root, tmp_path):
     proc = run(command_for("guard.py"), root, [new, old], stdin="{}", data=data)
     assert (proc.returncode, proc.stderr) == (3, "fake:new\nstub-err\n")
     assert probes(tmp_path) == ["new"]
+
+
+def test_a_cache_written_in_one_folder_is_not_used_in_another(root, tmp_path):
+    # Shim managers (pyenv, asdf, mise) pick the Python per folder while PATH stays the same.
+    data = tmp_path / "data"
+    bindir = fake(tmp_path / "bin", "python3", "3.12.1")
+    folder_a, folder_b = tmp_path / "a", tmp_path / "b"
+    folder_a.mkdir()
+    folder_b.mkdir()
+    run(command_for("guard.py"), root, [bindir], stdin="{}", data=data, cwd=folder_a)
+    assert probes(tmp_path) == ["python3"]
+    run(command_for("guard.py"), root, [bindir], stdin="{}", data=data, cwd=folder_a)
+    assert probes(tmp_path) == []
+    proc = run(command_for("guard.py"), root, [bindir], stdin="{}", data=data, cwd=folder_b)
+    assert (proc.returncode, proc.stderr) == (3, "fake:python3\nstub-err\n")
+    assert probes(tmp_path) == ["python3"]
+
+
+def test_a_non_ascii_path_still_hits_the_cache(root, tmp_path):
+    data = tmp_path / "data"
+    bindir = fake(tmp_path / "bïn ü", "python3", "3.12.1")
+    # On POSIX also a byte that is not UTF-8 (PATH is bytes there); the folder need not exist.
+    extra = [] if os.name == "nt" else [os.fsdecode(os.fsencode(str(tmp_path)) + b"/raw\xff")]
+    for expected in (["python3"], []):
+        proc = run(command_for("guard.py"), root, [bindir, *extra], stdin="{}", data=data)
+        assert (proc.returncode, proc.stderr) == (3, "fake:python3\nstub-err\n")
+        assert probes(tmp_path) == expected
 
 
 def test_a_cached_command_gone_from_the_path_probes_again(root, tmp_path):
@@ -301,13 +328,13 @@ def test_a_tampered_cache_value_is_ignored(root, tmp_path, tampered):
     canary.chmod(0o755)
     run(command_for("guard.py"), root, [bindir], stdin="{}", data=data)
     cache = data / "python-choice"
-    path_line = cache.read_text(encoding="utf-8").splitlines()[0]
-    cache.write_text(f"{path_line}\n{tampered}\n", encoding="utf-8", newline="\n")
+    path_line, folder_line, _ = cache.read_text(encoding="utf-8").splitlines()
+    cache.write_text(f"{path_line}\n{folder_line}\n{tampered}\n", encoding="utf-8", newline="\n")
     probes(tmp_path)
     proc = run(command_for("guard.py"), root, [bindir], stdin="{}", data=data)
     assert (proc.returncode, proc.stderr) == (3, "fake:python3\nstub-err\n")
     assert probes(tmp_path) == ["python3"]
-    assert cache.read_text(encoding="utf-8").splitlines() == [path_line, "python3"]
+    assert cache.read_text(encoding="utf-8").splitlines() == [path_line, folder_line, "python3"]
 
 
 def test_without_a_data_folder_every_call_probes(root, tmp_path):

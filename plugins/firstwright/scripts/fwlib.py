@@ -4,14 +4,20 @@ Scripts live next to this file, so `import fwlib` works without path setup
 (Python puts the running script's folder on sys.path).
 """
 
+import functools
 import json
 import os
 import re
 import sys
 import tempfile
 import time
-from functools import cache
 from pathlib import Path
+
+# First: stops a hook script started on a Python older than 3.10 (see hookgate.py). Nothing
+# above or in the hook scripts' own imports before fwlib may need 3.10.
+import hookgate  # noqa: F401
+
+cache = functools.cache
 
 PLUGIN_PREFIX = "firstwright:"
 CONFIG_FILE = "config.json"

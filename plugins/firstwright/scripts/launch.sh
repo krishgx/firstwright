@@ -10,11 +10,15 @@
 # (`exec`), so stdin, stdout, stderr and the exit code pass through. doctor.py reports the
 # same choice with the same version rule; keep the two in step.
 #
-# The choice is cached in "$CLAUDE_PLUGIN_DATA/python-choice": the PATH on one line, the
-# candidate on the next. A call whose PATH matches, whose candidate is exactly one of the
-# three above and whose command is still on the PATH runs it with no probe. Anything else
-# probes, and a found Python rewrites the cache (temp file, then rename, done by that
-# Python; failures are ignored). No-Python results are never cached.
+# The choice is cached in "$CLAUDE_PLUGIN_DATA/python-choice": the PATH, the working folder
+# ($PWD) and the candidate, one per line. The folder is part of the key because shim
+# managers (pyenv, asdf, mise, Python Install Manager) pick the Python per folder while the
+# PATH stays the same. A call whose PATH and folder match, whose candidate is exactly one
+# of the three above and whose command is still on the PATH runs it with no probe. Anything
+# else probes, and a found Python rewrites the cache (temp file, then rename, done by that
+# Python with the bytes as given; failures are ignored). No-Python results are never
+# cached. Should a cached Python still turn out older than 3.10, the hook scripts' version
+# gate (scripts/hookgate.py) deletes the cache and fails like the no-Python path below.
 #
 # With no usable Python, guard.py and agent_model.py fail closed for every agent: when
 # stdin has an `"agent_type"` whose value is a non-empty string (firstwright, ejected,
@@ -34,9 +38,11 @@ here=${0%/*}
 cache=
 [ -n "${CLAUDE_PLUGIN_DATA:-}" ] && cache=$CLAUDE_PLUGIN_DATA/python-choice
 
-if [ -n "$cache" ] && [ -f "$cache" ] && { IFS= read -r cached_path && IFS= read -r cached; } 2>/dev/null <"$cache"; then
+if [ -n "$cache" ] && [ -f "$cache" ] &&
+    { IFS= read -r cached_path && IFS= read -r cached_pwd && IFS= read -r cached; } 2>/dev/null <"$cache"; then
     case $cached in python3 | python | "py -3") ;; *) cached= ;; esac
-    if [ -n "$cached" ] && [ "$cached_path" = "$PATH" ] && command -v "${cached%% *}" >/dev/null 2>&1; then
+    if [ -n "$cached" ] && [ "$cached_path" = "$PATH" ] && [ "$cached_pwd" = "$PWD" ] &&
+        command -v "${cached%% *}" >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         exec $cached "$here/$script" "$@"
     fi
@@ -56,14 +62,15 @@ usable() {
     [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 10 ]; }
 }
 
-# Writes the cache from stdin (two lines); run by the chosen Python, output discarded.
+# Writes the cache from stdin (three lines) byte for byte, so a PATH or folder in any
+# encoding still matches; run by the chosen Python, output discarded.
 save_choice='import os, sys
 path = sys.argv[1]
 tmp = "%s.%d.tmp" % (path, os.getpid())
 try:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(tmp, "w", encoding="utf-8", newline="\n") as out:
-        out.write(sys.stdin.read())
+    with open(tmp, "wb") as out:
+        out.write(sys.stdin.buffer.read())
     os.replace(tmp, path)
 except OSError:
     try:
@@ -78,7 +85,7 @@ for candidate in python3 python "py -3"; do
         if [ -n "$cache" ]; then
             # The PATH goes through stdin: Git Bash would rewrite it as an argument.
             # shellcheck disable=SC2086
-            printf '%s\n%s\n' "$PATH" "$candidate" | $candidate -c "$save_choice" "$cache" >/dev/null 2>&1
+            printf '%s\n%s\n%s\n' "$PATH" "$PWD" "$candidate" | $candidate -c "$save_choice" "$cache" >/dev/null 2>&1
         fi
         # shellcheck disable=SC2086
         exec $candidate "$here/$script" "$@"

@@ -172,14 +172,49 @@ def python_choice():
     return None, skipped
 
 
+def cached_choice_lines(chosen):
+    """Report the launcher's cached choice ("$CLAUDE_PLUGIN_DATA/python-choice": PATH, folder,
+    candidate), and delete it when this check's fresh probe picks something else."""
+    data = fwlib.data_dir()
+    if data is None:
+        return []
+    cache = data / "python-choice"
+    hint = (
+        f"  If hooks block every call, delete {cache} from your own terminal (not through Claude Code),"
+        " then try again."
+    )
+    try:
+        lines = cache.read_bytes().decode("utf-8", "replace").splitlines()
+    except FileNotFoundError:
+        return ["  Cached choice: none.", hint]
+    except OSError as err:
+        return [f"  Cached choice: could not read {cache} ({err.strerror}).", hint]
+    candidate = lines[2] if len(lines) >= 3 else ""
+    where = f" (saved in {lines[1]})" if len(lines) >= 3 else ""
+    said = f"`{candidate}`{where}" if candidate else f"not readable ({cache})"
+    fresh = chosen[0] if chosen else None
+    if fresh == f"`{candidate}`":
+        return [f"  Cached choice: {said}: agrees.", hint]
+    picks = f"this check picks {fresh}" if fresh else "this check finds no usable Python"
+    try:
+        cache.unlink()
+        done = "deleted it, so the next hook call looks again"
+    except FileNotFoundError:
+        done = "it is already gone"
+    except OSError as err:
+        done = f"could not delete it ({err.strerror})"
+    return [f"  Cached choice: {said}, but {picks}: {done}.", hint]
+
+
 def section_python(beats):
-    """Every hook starts through scripts/launch.sh: report the Python it picks and what it skipped."""
+    """Every hook starts through scripts/launch.sh: report the Python it picks and what it skipped,
+    and the choice it has cached."""
     chosen, skipped = python_choice()
     tried = ", ".join(f"{label} ({why})" for label, why in skipped)
     if chosen:
         label, have, exe = chosen
         lines = [f"Python for hooks: the launcher picks {label}, Python {have} at {exe}: {OK}."]
-        return lines + ([f"  Skipped: {tried}."] if skipped else [])
+        return lines + ([f"  Skipped: {tried}."] if skipped else []) + cached_choice_lines(chosen)
     lines = [
         (
             "Python for hooks: WARNING: no Python 3.10 or newer found, so no firstwright hook can run"
@@ -194,7 +229,7 @@ def section_python(beats):
             f"  Note: hooks did run (last at {_when(latest)}), so Claude Code may see a different"
             " PATH than this shell."
         )
-    return lines
+    return lines + cached_choice_lines(None)
 
 
 def _hooks():

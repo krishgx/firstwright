@@ -229,6 +229,39 @@ def test_python_the_launcher_picks_is_reported_with_what_it_skipped(run_script, 
     assert "App execution aliases" not in out
 
 
+@pytest.mark.skipif(os.name == "nt", reason="uses POSIX shell stand-ins for python3")
+def test_the_launchers_cached_choice_is_reported_and_a_stale_one_deleted(run_script, sandbox, tmp_path):
+    py = _fake_python(tmp_path / "good" / "py")
+    env = {"PATH": str(py.parent)}
+    cache = sandbox.data / "python-choice"
+    sandbox.data.mkdir(parents=True, exist_ok=True)
+
+    cache.write_text(f"{py.parent}\n{tmp_path}\npy -3\n", encoding="utf-8")
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env=env)
+    assert f"  Cached choice: `py -3` (saved in {tmp_path}): agrees." in out
+    assert cache.exists()
+    assert (
+        f"  If hooks block every call, delete {cache} from your own terminal (not through Claude Code),"
+        " then try again." in out
+    )
+
+    cache.write_text(f"{py.parent}\n{tmp_path}\npython3\n", encoding="utf-8")
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env=env)
+    assert (
+        f"  Cached choice: `python3` (saved in {tmp_path}), but this check picks `py -3`:"
+        " deleted it, so the next hook call looks again." in out
+    )
+    assert not cache.exists()
+
+    cache.write_text(f"{py.parent}\n{tmp_path}\npython3\n", encoding="utf-8")
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env={"PATH": str(tmp_path / "none")})
+    assert "but this check finds no usable Python: deleted it" in out
+    assert not cache.exists()
+
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337", env=env)
+    assert "  Cached choice: none." in out
+
+
 STORE_STUB = (
     "echo 'Python was not found; run without arguments to install from the Microsoft Store.'\n"
     "exit 9009\n"
