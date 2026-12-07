@@ -6,5 +6,6 @@
   "repository": "https://github.com/krishgx/firstwright",
   "license": "MIT",
   "keywords": ["firstwright", "panel", "mod"],
-  "dependencies": ["firstwright"]
+  "dependencies": ["firstwright"],
+  "types": "./types/index.d.ts"
 }

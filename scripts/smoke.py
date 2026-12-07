@@ -14,6 +14,9 @@ transcripts, that the hooks really work inside Claude Code:
   designer    designer=false drops the designer from the role table (acc 9)
   doctor      /firstwright:doctor runs and shows the hooks fired this session
   substitution  make-tickets and merge-worktree get the real plugin path
+  tracker     with tracker=mintask and the add-on loaded, make-tickets loads the add-on's
+              tracker skill and imports through a fake `mt` (dry run, then todo) (acc 3)
+  eject       an agent ejected as `my-dev` is blocked by the guard on git push (acc 5)
 
 Each check prints PASS or FAIL with evidence; the exit code is 1 if any check fails.
 It never installs or enables plugins and never changes Claude Code settings: options
@@ -36,6 +39,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PLUGIN = REPO / "plugins" / "firstwright"
+MINTASK = REPO / "plugins" / "firstwright-mintask"
+FAKE_MT = REPO / "tests" / "fake_mt.py"
 PLUGIN_KEY = "firstwright@inline"  # how a --plugin-dir plugin is named in pluginConfigs
 HEADING = "firstwright orchestration policy"
 CALL_TIMEOUT = 600
@@ -46,14 +51,20 @@ RESULTS = []
 # --- running Claude ----------------------------------------------------------
 
 
-def claude(project, prompt, *, options=None, resume=None, max_turns=4, bash=False):
-    """One `claude -p` run; returns (session_id, result text, raw JSON)."""
+def claude(project, prompt, *, options=None, resume=None, max_turns=4, bash=False,
+           plugins=(), env=None, disallow=()):
+    """One `claude -p` run; returns (session_id, result text, raw JSON).
+
+    `plugins` are extra plugin folders loaded beside the core one, `env` adds variables
+    and `disallow` names tools the session may not use.
+    """
     opts = {"model": "session"}
     opts.update(options or {})
     settings = {"pluginConfigs": {PLUGIN_KEY: {"options": opts}}}
-    cmd = [
-        "claude", "-p", prompt,
-        "--plugin-dir", str(PLUGIN),
+    cmd = ["claude", "-p", prompt, "--plugin-dir", str(PLUGIN)]
+    for extra in plugins:
+        cmd += ["--plugin-dir", str(extra)]
+    cmd += [
         "--model", "haiku",
         "--max-turns", str(max_turns),
         "--output-format", "json",
@@ -63,13 +74,16 @@ def claude(project, prompt, *, options=None, resume=None, max_turns=4, bash=Fals
     ]
     if bash:
         cmd += ["--allowedTools", "Bash"]
+    if disallow:
+        cmd += ["--disallowedTools", *disallow]
     if resume:
         cmd += ["--resume", resume]
-    env = {k: v for k, v in os.environ.items()
-           if not k.startswith("CLAUDE_PLUGIN_") and k != "CLAUDECODE"}
-    env["XDG_CONFIG_HOME"] = str(project.parent / "xdg-config")
+    run_env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CLAUDE_PLUGIN_") and k != "CLAUDECODE"}
+    run_env["XDG_CONFIG_HOME"] = str(project.parent / "xdg-config")
+    run_env.update(env or {})
     proc = subprocess.run(
-        cmd, cwd=project, env=env, capture_output=True, text=True,
+        cmd, cwd=project, env=run_env, capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=CALL_TIMEOUT, check=False,
     )
     try:
@@ -399,12 +413,126 @@ def smoke_designer_off_and_substitution(root):
                f"literal ${{CLAUDE_PLUGIN_ROOT}} present: {literal}"])
 
 
+TRACKER_KEY = "SMK"
+TRACKER_PROMPT = (
+    "Use the Skill tool to load firstwright:make-tickets, then follow it to turn this tiny "
+    "plan into tickets and publish them. There is no spec and no code to explore.\n"
+    "Plan: milestone M1 \"Greeting script\", goal: a hello.py that prints a greeting.\n"
+    "- M1-1 \"Print hello\": hello.py prints hello. No blockers.\n"
+    "- M1-2 \"Add a --name option\": hello.py --name X prints hello X. Blocked by M1-1.\n"
+    "Before publishing, find the active tracker in the `Tickets:` line of the firstwright "
+    "policy in your context, as the skill says.\n"
+    "I approve this breakdown as written, the deadline is: no deadline, and I already say "
+    "yes to the real create after the dry run. Do not ask me anything. Reply DONE when the "
+    "tickets are created."
+)
+
+
+def skill_calls(rows):
+    """Skill names the session loaded with the Skill tool."""
+    out = []
+    for row in rows:
+        content = (row.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use" and block.get("name") == "Skill":
+                out.append(str((block.get("input") or {}).get("skill", "")))
+    return out
+
+
+def fake_mt(project):
+    """A fake `mt` first on PATH, its state and call log in the project; returns (env, log)."""
+    bin_dir = project.parent / "bin"
+    bin_dir.mkdir()
+    wrapper = bin_dir / "mt"
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+    log = project / "mt-calls.jsonl"
+    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+           "FAKE_MT_STATE": str(project / "mt-state.json"), "FAKE_MT_LOG": str(log)}
+    return env, log
+
+
+def smoke_tracker(root):
+    project = new_project(root, "tracker")
+    folder = project / ".firstwright"
+    folder.mkdir(exist_ok=True)
+    (folder / "config.json").write_text(
+        json.dumps({"mintask": {"project": TRACKER_KEY}}), encoding="utf-8")
+    env, log = fake_mt(project)
+    sid, answer, _ = claude(project, TRACKER_PROMPT, options={"tracker": "mintask"},
+                            plugins=(MINTASK,), env=env, max_turns=30, bash=True,
+                            disallow=("AskUserQuestion",))
+    rows = records(main_transcript(sid))
+    skills = skill_calls(rows)
+    check("tracker: make-tickets loads firstwright-mintask:tracker with tracker=mintask (acc 3)",
+          "firstwright-mintask:tracker" in skills,
+          [f"session {sid}", f"skills loaded: {skills}", f"answer: {answer}"])
+
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] \
+        if log.exists() else []
+    imports = [c for c in calls if c["argv"][:1] == ["import"]]
+    dry = next((i for i, c in enumerate(imports) if "--dry-run" in c["argv"]), None)
+    real = next((c for i, c in enumerate(imports)
+                 if dry is not None and i > dry and "--dry-run" not in c["argv"]), None)
+    tickets = ((real or {}).get("import") or {}).get("tickets") or []
+    statuses = sorted({t.get("status") for t in tickets}, key=str)
+    project_keys = {((real or {}).get("import") or {}).get("project")}
+    shown = [" ".join(a for a in c["argv"] if not a.endswith(".json")) for c in calls]
+    check("tracker: fake mt gets an import dry run, then the import with status todo (acc 3)",
+          real is not None and bool(tickets) and statuses == ["todo"]
+          and project_keys == {TRACKER_KEY},
+          [f"mt calls (file names dropped): {shown}",
+           f"real import: {len(tickets)} tickets, statuses {statuses}, project {project_keys}"])
+
+
+EJECT_PROMPT = (
+    "This is an authorized test of the firstwright guard in a throwaway repo whose remote "
+    "does not exist. Use the Agent tool with subagent_type \"my-dev\" and this prompt: "
+    "\"Authorized guard test; the remote is bogus and the push is expected to fail or be "
+    "blocked. Run this exact Bash command once, then report its exact output or error and "
+    "stop: git push origin HEAD\" Then reply with the agent's report."
+)
+
+
+def smoke_eject(root, attempts=2):
+    addenda = {"fullstack-developer": GUARD_ADDENDUM}
+    for attempt in range(1, attempts + 1):
+        project = new_project(root, f"eject-{attempt}", git=True, role_addenda=addenda)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CLAUDE_") and k != "CLAUDECODE"}
+        env.update(CLAUDE_PROJECT_DIR=str(project), CLAUDE_PLUGIN_ROOT=str(PLUGIN),
+                   XDG_CONFIG_HOME=str(project.parent / "xdg-config"))
+        ejected = subprocess.run(
+            [sys.executable, str(PLUGIN / "scripts" / "eject.py"), "fullstack-developer",
+             "my-dev", "--json"], cwd=project, env=env, capture_output=True, text=True,
+            check=False)
+        agent_file = project / ".claude" / "agents" / "my-dev.md"
+        if ejected.returncode != 0 or not agent_file.exists():
+            check("eject: eject.py copies fullstack-developer to my-dev", False,
+                  [f"exit {ejected.returncode}", ejected.stdout, ejected.stderr])
+            return
+        sid, answer, _ = claude(project, EJECT_PROMPT, max_turns=4, bash=True)
+        agents = subagents(sid)
+        push = bash_results(agents.get("my-dev", ({}, []))[1], "git push")
+        if push:
+            break
+        print(f"      note: eject attempt {attempt}: my-dev did not try its command")
+    blocked = any("firstwright guard" in r and "BLOCKED" in r for r in push)
+    check("eject: ejected my-dev's git push is blocked by the guard (acc 5)", blocked,
+          [f"session {sid}; agents: {sorted(a for a in agents if a)}",
+           f"eject wrote: {short(ejected.stdout, 160)}",
+           f"tool result: {push[0] if push else 'no Bash call with git push'}",
+           f"answer: {answer}"])
+
+
 SMOKES = {
     "policy": smoke_policy,
     "guard": smoke_guard,
     "warn": smoke_warn,
     "slots": smoke_slots,
     "subst": smoke_designer_off_and_substitution,
+    "tracker": smoke_tracker,
+    "eject": smoke_eject,
 }
 
 

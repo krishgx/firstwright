@@ -120,7 +120,8 @@ def plant_old_setup(home, config=None):
         "impeccable": {"source": {"source": "github", "repo": "x/impeccable"}},
     })
     _json(config / "mods" / "agentfw" / ".claude-plugin" / "plugin.json", {"name": "agentfw"})
-    _json(config / "mods" / ".claude-plugin" / "marketplace.json", {"name": "krish-mods"})
+    _json(config / "mods" / ".claude-plugin" / "marketplace.json", {
+        "name": "krish-mods", "plugins": [{"name": "agentfw", "source": "./agentfw"}]})
     _write(config / "mods" / "dev-tools" / "drive.py", "print('drive')\n")
 
     for name in OLD_SKILLS:

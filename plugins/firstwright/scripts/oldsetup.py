@@ -41,7 +41,7 @@ PANEL_MARKET = "krish-mods"
 class Piece:
     id: str
     label: str
-    kind: str  # agent, dir, file, lines, json_keys, hooks, launchd, skill_copy, skill_link
+    kind: str  # agent, dir, market, file, lines, json_keys, hooks, launchd, skill_copy, skill_link
     base: str  # "config" (Claude config folder) or "home"
     rel: str
     keys: tuple = field(default=())
@@ -92,7 +92,7 @@ def _pieces():
               removal="removes only the old marketplace's entry"),
         Piece("panel-mod-folder", "old panel mod folder", "dir", "config", "mods/agentfw",
               removal="deletes the folder"),
-        Piece("panel-marketplace-manifest", "old panel marketplace manifest", "dir", "config",
+        Piece("panel-marketplace-manifest", "old panel marketplace manifest", "market", "config",
               "mods/.claude-plugin", removal="deletes the folder"),
         Piece("panel-dev-tools", "old panel dev tools", "dir", "config", "mods/dev-tools",
               removal="deletes the folder"),
@@ -191,12 +191,24 @@ def _hook_commands(path):
     return found
 
 
+def _lists_only_old_panel(path):
+    """True when the marketplace manifest lists the old panel and no other plugin."""
+    data = _read_json(path)
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    if not isinstance(plugins, list):
+        return False
+    names = [p.get("name") if isinstance(p, dict) else None for p in plugins]
+    return names == [PANEL_PLUGIN.split("@", 1)[0]]
+
+
 def _detect(piece, path, skip):
     """The removal data for `piece` at `path`, or None when it is not there."""
     kind = piece.kind
     if kind == "agent":
         return _agent(piece, path, skip)
     if kind == "dir" and _is_dir(path):
+        return {"action": "delete_tree", "path": str(path)}
+    if kind == "market" and _is_dir(path) and _lists_only_old_panel(path / "marketplace.json"):
         return {"action": "delete_tree", "path": str(path)}
     if kind == "skill_copy" and _is_dir(path) and (path / "SKILL.md").is_file():
         return {"action": "delete_tree", "path": str(path)}

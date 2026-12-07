@@ -462,3 +462,63 @@ def test_set_warns_when_choice_is_missing(cmd, transcript):
     out = cmd("set", "ui-designer", "design", "acme:gone", "--scope", "project", "--transcript", path).stdout
     assert "= impeccable:impeccable (default; project choice 'acme:gone' is not installed)" in out
     assert "warning:" in out
+
+
+# --- skills command --json (the panel's interface) ---------------------------
+
+
+def slot_of(listed, role, slot):
+    agent = next(a for a in listed["agents"] if a["role"] == role)
+    return next(s for s in agent["slots"] if s["slot"] == slot)
+
+
+def test_list_json_has_every_agent_slot_source_and_candidates(cmd, transcript, sandbox):
+    result = cmd("list", "--json", "--transcript", transcript(listing(["impeccable:impeccable", "acme:design-kit"])))
+    assert result.code == 0, result.stderr
+    data = result.json
+    assert data["ok"] is True
+    assert data["installed_source"] == "transcript"
+    assert data["files"] == {
+        "user": str(sandbox.user_config / "skills.json"),
+        "project": str(sandbox.project_config / "skills.json"),
+    }
+    roles = [a["role"] for a in data["agents"]]
+    for role in ("fullstack-developer", "surgeon-reviewer", "test-automator", "ui-designer", "security-reviewer"):
+        assert role in roles
+    design = slot_of(data, "ui-designer", "design")
+    assert design["skill"] == "impeccable:impeccable" and design["source"] == "default"
+    assert "acme:design-kit" in design["candidates"] and design["candidates"][-1] == "builtin"
+    assert next(a for a in data["agents"] if a["role"] == "surgeon-reviewer")["slots"] == []
+    assert "all_installed" not in data
+    assert "acme:design-kit" in cmd("list", "--json", "--all", "--transcript", transcript(listing(["acme:design-kit"]))).json["all_installed"]
+
+
+def test_set_and_reset_json_change_what_list_shows(cmd, sandbox, transcript):
+    path = transcript(listing(["impeccable:impeccable", "acme:a"]))
+    result = cmd("set", "ui-designer", "design", "acme:a", "--scope", "project", "--json", "--transcript", path)
+    assert result.code == 0, result.stderr
+    assert result.json["ok"] is True and result.json["path"] == str(sandbox.project_config / "skills.json")
+    assert result.json["effective"]["skill"] == "acme:a" and result.json["effective"]["source"] == "project"
+    after = slot_of(cmd("list", "--json", "--transcript", path).json, "ui-designer", "design")
+    assert (after["skill"], after["source"]) == ("acme:a", "project")
+
+    reset = cmd("reset", "ui-designer", "design", "--scope", "project", "--json", "--transcript", path)
+    assert reset.code == 0 and reset.json["ok"] is True and reset.json["changed"] is True
+    assert reset.json["effective"]["source"] == "default"
+    again = cmd("reset", "ui-designer", "design", "--scope", "project", "--json", "--transcript", path)
+    assert again.json["changed"] is False
+
+
+@pytest.mark.parametrize(
+    "argv, message",
+    [
+        (("set", "nobody", "design", "x", "--scope", "user", "--json"), "Unknown agent"),
+        (("set", "ui-designer", "design", "two words", "--scope", "user", "--json"), "one word"),
+        (("set", "ui-designer", "design", "x", "--scope", "nowhere", "--json"), "invalid choice"),
+    ],
+)
+def test_json_errors_are_json(cmd, sandbox, argv, message):
+    result = cmd(*argv)
+    assert result.code != 0
+    assert result.json["ok"] is False and message in result.json["errors"][0]
+    assert not (sandbox.user_config / "skills.json").exists()
