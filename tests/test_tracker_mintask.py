@@ -242,7 +242,37 @@ def test_note_is_read_back_as_a_dated_string(tracker, mt, chain):
     notes = json.loads(result.stdout)["notes"]
     assert [n.split(": ", 1)[1] for n in notes] == ["Picked the cache design.", "Finished the first half."]
     assert all(re.match(r"\d{4}-\d{2}-\d{2}: ", n) for n in notes)
-    assert mt.writes()[0]["argv"][:3] == ["note", "FW:M3-1", "Picked the cache design."]
+    assert mt.writes()[0]["argv"] == ["note", "FW:M3-1", "--json", "--", "Picked the cache design."]
+
+
+def test_note_text_that_looks_like_a_flag_stays_text(tracker, mt, chain):
+    result = tracker("note", "M3-1", "--model gpt was used", "--json")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["notes"][0].endswith(": --model gpt was used")
+    assert mt.writes()[0]["argv"] == ["note", "FW:M3-1", "--json", "--", "--model gpt was used"]
+
+
+def test_option_values_starting_with_a_dash_are_refused(tracker, mt, chain):
+    result = tracker("ready", "--milestone=--project")
+    assert result.returncode == 1 and "milestone" in result.stderr and "'-'" in result.stderr
+    result = tracker("link-pr", "M3-2", "--", "-x")
+    assert result.returncode == 1 and "pull request URL" in result.stderr
+    assert mt.calls() == []
+
+
+@pytest.mark.parametrize("ref", ["M3-1\n", "-M3", "M3 1"])
+def test_refs_must_match_in_full(tracker, mt, chain, ref):
+    result = tracker("show", "--", ref)
+    assert result.returncode == 1 and "invalid ref" in result.stderr
+    assert mt.calls() == []
+
+
+@pytest.mark.parametrize("key", ["A", "AB1", "--json", "F W", "F-W", "FW\nX"])
+def test_project_key_is_validated_on_read(tracker, mt, sandbox, key):
+    write_config(sandbox.project_config, {"mintask": {"project": key}})
+    result = tracker("ready")
+    assert result.returncode == 1 and "invalid mintask project key" in result.stderr
+    assert mt.calls() == []
 
 
 def test_link_pr(tracker, mt, chain):

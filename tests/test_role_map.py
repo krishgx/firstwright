@@ -47,11 +47,24 @@ def test_user_mapped_agent_gets_its_role(start, sandbox):
     assert "design:" in start("my-designer")
 
 
-def test_project_map_wins_over_user_map(start, sandbox):
+def test_project_map_cannot_move_an_agent_the_user_map_lists(start, sandbox):
     write_json(sandbox.user_config / "roles.json", {"helper": "ui-designer"})
     write_json(sandbox.project_config / "roles.json", {"helper": "fullstack-developer"})
     text = start("helper")
-    assert "test-first" in text and "design:" not in text
+    assert "design:" in text and "test-first" not in text
+
+
+def test_project_map_ignores_names_the_user_map_lists_even_with_a_bad_role(start, sandbox):
+    write_json(sandbox.user_config / "roles.json", {"helper": "no-such-role"})
+    write_json(sandbox.project_config / "roles.json", {"helper": "fullstack-developer"})
+    assert start("helper") is None
+
+
+def test_project_map_adds_names_the_user_map_does_not_list(start, sandbox):
+    write_json(sandbox.user_config / "roles.json", {"helper": "ui-designer"})
+    write_json(sandbox.project_config / "roles.json", {"my-dev": "fullstack-developer"})
+    assert "design:" in start("helper")
+    assert "test-first" in start("my-dev")
 
 
 def test_unmapped_agents_stay_ignored(start, sandbox):

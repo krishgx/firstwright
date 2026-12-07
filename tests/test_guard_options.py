@@ -478,9 +478,11 @@ def guard_json(sandbox, additions):
 M2_ALLOWED = [
     # FW-15
     (EXEC_UP, "yarn build"),
-    (EXEC_UP, "go test -coverprofile=c.out ./..."),
-    (EXEC_UP, "go test -coverprofile c.out ./..."),
-    (EXEC_UP, "go test -coverprofile=src/c.out ./..."),
+    (DEV, "go test -coverprofile=c.out ./..."),
+    (DEV, "go test -coverprofile c.out ./..."),
+    (DEV, "go test -coverprofile=src/c.out ./..."),
+    (EXEC_UP, "go test -coverprofile=tests/c.out ./..."),
+    (EXEC_UP, "go test -cpuprofile cpu.log ./..."),
     (EXEC_UP, "mkdir -p logs"),
     (EXEC_UP, "mkdir -p src/x"),
     (ALL, "black --check ."),
@@ -499,7 +501,11 @@ def test_m2_everyday_commands_are_allowed(guard, root, packages, mode, command):
 
 
 M2_DENIED = [
-    (RO, "go test -coverprofile=c.out ./..."),
+    (NOT_DEV, "go test -coverprofile=c.out ./..."),
+    (NOT_DEV, "go test -coverprofile c.out ./..."),
+    (NOT_DEV, "go test -coverprofile=src/c.out ./..."),
+    (NOT_DEV, "go test -memprofile src/m.out ./..."),
+    (NOT_DEV, "go test -test.trace=src/t.out ./..."),
     (RO, "mkdir -p logs"),
     (ALL, "mkdir -p .firstwright/x"),
     (ALL, "go test -coverprofile=.firstwright/c.out ./..."),
@@ -551,6 +557,35 @@ def test_archive_tools_cannot_write_for_readonly_roles(guard, root, sandbox, bas
     assert outcome(result) == "block" and "read-only" in reason(result)
     assert outcome(decide(guard, root, "readonly", listing)) == "allow"
     assert outcome(decide(guard, root, "dev", write)) == "allow"
+
+
+CLAUDE_ALLOWED = ["claude plugin validate --strict plugins/firstwright", "claude plugin validate .",
+                  "claude plugin test .", "claude plugin list", "claude plugin list --json",
+                  "claude --version", "claude --help"]
+CLAUDE_DENIED = ["claude", "claude -p hi", "claude --print hi", "claude hi",
+                 "claude --dangerously-skip-permissions", "claude --version -p hi",
+                 "claude --permission-mode bypassPermissions plugin list",
+                 "claude plugin install x", "claude plugin validate . --dangerously-skip-permissions",
+                 "claude mcp add x y", "claude config set x y", "claude update",
+                 "claude -c", "claude --resume", "claude plugin", "claude doctor"]
+
+
+@pytest.mark.parametrize("mode", ALL)
+@pytest.mark.parametrize("command", CLAUDE_ALLOWED)
+def test_allowed_claude_runs_only_its_check_forms(guard, root, sandbox, mode, command):
+    guard_json(sandbox, {"readonly": ["claude"]})
+    result = decide(guard, root, mode, command)
+    assert outcome(result) == "allow", result.stdout
+
+
+@pytest.mark.parametrize("mode", ALL)
+@pytest.mark.parametrize("command", CLAUDE_DENIED)
+def test_allowed_claude_cannot_start_a_session(guard, root, sandbox, mode, command):
+    guard_json(sandbox, {"readonly": ["claude"]})
+    result = decide(guard, root, mode, command)
+    assert outcome(result) == "block", command
+    text = reason(result)
+    assert "claude plugin validate" in text and "--version" in text, text
 
 
 def test_threat_model_is_stated():

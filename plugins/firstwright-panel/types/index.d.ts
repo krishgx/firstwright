@@ -1,6 +1,8 @@
 // Replies of the core plugin's scripts (`--json`), as the pane reads them.
 
-export type DoctorCheck = { id: string; status: 'ok' | 'warn' | 'info'; lines: string[] }
+/** One piece of the hand-installed setup (doctor's `old_setup` check, `pieces`). */
+export type OldPiece = { id: string; label: string; path: string; removal?: string }
+export type DoctorCheck = { id: string; status: 'ok' | 'warn' | 'info'; lines: string[]; pieces?: OldPiece[] }
 export type Doctor = { plugin_version: string; checks: DoctorCheck[] }
 
 export type Slot = {
@@ -48,6 +50,8 @@ declare module 'claude-code' {
       busy: boolean
       edit: SlotEdit
       eject: EjectForm
+      /** Whether the doctor section lists every hand-installed piece. */
+      pieces: boolean
     }
   }
 }

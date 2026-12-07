@@ -409,6 +409,11 @@ VERSION_FLAGS = {"-v", "-V", "--version", "-h", "--help"}
 # (which take a value) and cargo's `+toolchain`.
 LIGHT_GLOBALS = {"cargo": {"--color", "--config", "-Z", "-C", "--manifest-path"}, "go": {"-C"},
                  "deno": set(), "swift": set(), "brew": set()}
+# firstwright's own scripts that only the user runs (from the main session), and the
+# commands that run a Python file named as an argument.
+USER_ONLY = ("migrate.py", "eject.py")
+SCRIPTS_HERE = os.path.dirname(os.path.realpath(__file__))
+PY_RUNNERS = re.compile(r"(python|pypy)[0-9.]*|uv|uvx|pipx|poetry|pipenv|pdm|hatch|rye|coverage")
 # go options whose value is a file (or, for -outputdir, a folder) `go test` writes.
 GO_PROFILE = re.compile(r"--?(test\.)?(coverprofile|cpuprofile|memprofile|blockprofile|"
                         r"mutexprofile|trace|outputdir)(=(.*))?", re.DOTALL)
@@ -1600,6 +1605,19 @@ class Checker:
             block("`hash -p` hides commands from the guard.")
         self.option_table(base, args, cmd, cwd, scope, level)
         self.lint(base, args, cwd, scope)
+        if base == "claude" and not guard_options.claude_allowed([scope.text(a) for a in args]):
+            block(guard_options.CLAUDE_RULE)
+        if PY_RUNNERS.fullmatch(base):
+            for word in args:
+                text = scope.text(word)
+                if text and posixpath.basename(text.replace("\\", "/")) in USER_ONLY:
+                    self.user_only(self.resolve(text, cwd, f"`{base}` runs"), base)
+                elif text is None and "CLAUDE_PLUGIN_ROOT" in word.raw and any(
+                    word.raw.rstrip("\"'").endswith(f"/scripts/{name}") for name in USER_ONLY
+                ):
+                    # The plugin root is unreadable here, but the path names firstwright's
+                    # own user-only script.
+                    self.user_only_blocked(base)
         if base in ENV_SETTERS:
             for word in args:
                 name = _set_name(word)
@@ -2011,6 +2029,7 @@ class Checker:
                   "literally.")
         path = self.resolve(text, cwd, f"`{what}` runs")
         self.use(path)
+        self.user_only(path, what)
         if self.mode == "dev":
             return
         rel = workspace_rel(path, self.payload)
@@ -2020,6 +2039,24 @@ class Checker:
         if kind == "script" or fwlib._within(real, self.root) or fwlib.is_scratch_path(real, self.payload):
             block(f"`{what}` would run '{text}' as code, and it is outside the project's work tree "
                   "or inside `.git` (links resolved); this role may only run files in the project.")
+
+    def user_only(self, path, what):
+        """firstwright's own migrate.py and eject.py change the user's setup; the guard cannot
+        see inside a script, so every role is refused them by name. A file counts when it sits
+        in this guard's folder or in a folder that also holds guard.py and fwlib.py (another
+        copy of the plugin's scripts); project files named migrate.py stay under the normal rules."""
+        name = os.path.basename(path)
+        if name not in USER_ONLY:
+            return
+        folder = os.path.dirname(os.path.realpath(path))
+        if os.path.normcase(folder) == os.path.normcase(SCRIPTS_HERE) or all(
+                os.path.isfile(os.path.join(folder, f)) for f in ("guard.py", "fwlib.py")):
+            self.user_only_blocked(what, name)
+
+    def user_only_blocked(self, what, name="migrate.py or eject.py"):
+        block(f"`{what}` would run firstwright's `{name}`, a user-only command: only the user "
+              "runs it, from the main session, never a subagent. Ask the main session to "
+              "have the user run it.")
 
     def awk(self, base, args, cwd, scope):
         """awk programs: `system()` and pipes run commands; `print > file` writes; loaded
@@ -2693,8 +2730,9 @@ class Checker:
         if rel is None:
             block(f"`{what}` would change '{text}', which is outside the project's git work tree, "
                   "is the work tree itself or is inside `.git` (links resolved).")
-        # Folders (mkdir) and go test profiles may go anywhere in the project for testers too.
-        if self.mode != "exec" or kind in ("folder", "profile") or is_test_path(rel) or rel.endswith(".log"):
+        # Folders (mkdir) may go anywhere in the project for testers too; go test profiles,
+        # like other files, only to test paths and *.log.
+        if self.mode != "exec" or kind == "folder" or is_test_path(rel) or rel.endswith(".log"):
             return None
         if rel == ".":
             block(f"`{what}` would change the project folder itself; testers may change only test "

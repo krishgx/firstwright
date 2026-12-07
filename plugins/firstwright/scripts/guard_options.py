@@ -805,3 +805,44 @@ def lint_reason(base, form, hint):
     """Why a write form of a linter is denied outside dev, naming its check form."""
     note = FORM_NOTES.get((base, form), "changes files")
     return f"`{base} {form}` {note}; in this role run only its check form ({hint})."
+
+
+# ------------------------------------------------------------------------------ claude
+
+# `claude` is on no built-in list. When guard.json adds it, only these forms run, since any
+# other form (a prompt, a session flag, another subcommand) starts or changes a Claude Code
+# session the guard does not cover. Each `claude plugin` subcommand maps to its (flags,
+# options with a value); unknown options are denied.
+CLAUDE_INFO = (["--version"], ["--help"])
+CLAUDE_PLUGIN = {
+    "validate": ("-h --help --json --strict", "--profile"),
+    "test": ("-h --help", ""),
+    "list": ("-h --help --json --available --data-size", ""),
+}
+CLAUDE_RULE = ("`claude` may run only as `claude plugin validate|test|list`, `claude --version` or "
+               "`claude --help` (guard rule for an allowed `claude`); other forms start or change a "
+               "Claude Code session the guard does not cover, so only the user runs them.")
+
+
+def claude_allowed(texts):
+    """Whether `claude` with these argument texts (None for unreadable) is a permitted form."""
+    if None in texts:
+        return False
+    if texts in CLAUDE_INFO:
+        return True
+    if len(texts) < 2 or texts[0] != "plugin" or texts[1] not in CLAUDE_PLUGIN:
+        return False
+    flags, valued = (set(s.split()) for s in CLAUDE_PLUGIN[texts[1]])
+    rest = iter(texts[2:])
+    for text in rest:
+        if text == "--":
+            break
+        if not text.startswith("-"):
+            continue
+        name, eq, _ = text.partition("=")
+        if name in valued:
+            if not eq and next(rest, None) is None:
+                return False
+        elif text not in flags:
+            return False
+    return True

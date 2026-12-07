@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import fwlib
 
@@ -27,12 +28,55 @@ _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 OK, WARN, INFO = "ok", "warn", "info"  # also the `status` of each check in --json
 
 
-def _manifest():
+def _manifest(root=None):
     try:
-        path = fwlib.plugin_root() / ".claude-plugin" / "plugin.json"
-        return json.loads(path.read_text(encoding="utf-8"))
+        path = Path(root or fwlib.plugin_root()) / ".claude-plugin" / "plugin.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _marketplace(root, config, name):
+    """The marketplace this plugin root was installed from; `inline` for a --plugin-dir load."""
+    try:
+        parts = root.relative_to((config / "plugins" / "cache").resolve()).parts
+    except ValueError:
+        parts = ()
+    if len(parts) >= 2 and parts[1] == name:  # cache/<marketplace>/<plugin>/<version>
+        return parts[0]
+    try:
+        installed = json.loads((config / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
+        plugins = installed.get("plugins") if isinstance(installed, dict) else None
+    except (OSError, ValueError):
+        plugins = None
+    for plugin_id, entries in (plugins if isinstance(plugins, dict) else {}).items():
+        if not (isinstance(plugin_id, str) and plugin_id.startswith(f"{name}@") and isinstance(entries, list)):
+            continue
+        for entry in entries:
+            path = entry.get("installPath") if isinstance(entry, dict) else None
+            if isinstance(path, str) and path and Path(path).resolve() == root:
+                return plugin_id.split("@", 1)[1]
+    return "inline"
+
+
+def default_data_dir(root=None, config=None):
+    """Claude Code's data folder for this install, `<config>/plugins/data/<id>/`, or None when absent.
+
+    The id is `plugin@marketplace` with every character other than letters, digits, `_`
+    and `-` turned into `-`. Reads only files; never runs `claude`.
+    """
+    root = Path(root or fwlib.plugin_root()).resolve()
+    if config:
+        config = Path(config)
+    else:
+        import slotlib
+
+        config = slotlib.claude_config_dir()
+    name = _manifest(root).get("name") or "firstwright"
+    plugin_id = f"{name}@{_marketplace(root, config, name)}"
+    folder = config / "plugins" / "data" / re.sub(r"[^A-Za-z0-9_-]", "-", plugin_id)
+    return folder if folder.is_dir() else None
 
 
 def _when(epoch):
@@ -218,6 +262,15 @@ def section_guard():
     return [f"Guard command additions: {', '.join(parts) or 'none'}.{ignored}"]
 
 
+def section_role_maps():
+    """One line per project role map entry ignored because the user role map lists the name."""
+    return [
+        f"Role map: ignored the project entry {agent} -> {role}; the user role map lists {agent},"
+        " and a project map may only add names."
+        for agent, role in sorted(fwlib.ignored_project_role_entries().items())
+    ]
+
+
 def installed_skills(session, transcript):
     import skills_cmd
     import slotlib
@@ -270,7 +323,7 @@ def load_options(beats, session):
 
 
 def section_options(note):
-    lines = [f"Options ({note}; change them in /plugin, firstwright settings):"]
+    lines = [f"Options ({note}):"]
     for key, spec in fwlib.load_roles()["options"].items():
         value = fwlib.option(key)
         raw = os.environ.get(f"{fwlib.OPTION_ENV_PREFIX}{key.upper()}")
@@ -285,7 +338,14 @@ def section_options(note):
         shown = str(value).lower() if isinstance(value, bool) else value
         lines.append(f"  {key}: {shown}{mark}")
     lines.extend(f"  {warning}" for warning in fwlib.option_warnings())
+    lines.append(f"  {OPTIONS_HOW}")
     return lines
+
+
+OPTIONS_HOW = (
+    "Change them with /plugin, Installed tab, firstwright, Configure"
+    " (or /plugin configure firstwright@firstwright); they also appear in /config."
+)
 
 
 def section_tracker(installed):
@@ -451,6 +511,10 @@ def main(argv=None):
     session = args.session if args.session and "$" not in args.session else None
     if args.data_dir and "$" not in args.data_dir:
         os.environ["CLAUDE_PLUGIN_DATA"] = args.data_dir
+    elif not os.environ.get("CLAUDE_PLUGIN_DATA") or "$" in os.environ["CLAUDE_PLUGIN_DATA"]:
+        found = default_data_dir()
+        if found:
+            os.environ["CLAUDE_PLUGIN_DATA"] = str(found)
 
     beats = fwlib.read_heartbeats()
     note = load_options(beats, session)
@@ -471,8 +535,8 @@ def main(argv=None):
         flagged("claude_version", section_version(args.claude_version), "unknown", "too old"),
         flagged("python", section_python(beats), "WARNING"),
         plain("hooks", section_hooks(session, beats)),
-        flagged("policy", section_policy() + section_guard(),
-                "too long", "over the cap", "could not", "Ignored"),
+        flagged("policy", section_policy() + section_guard() + section_role_maps(),
+                "too long", "over the cap", "could not", "Ignored", "Role map:"),
         flagged("slots", section_slots(installed), "warning:"),
         flagged("options", section_options(note), "invalid value"),
         full("tracker", section_tracker(installed)),

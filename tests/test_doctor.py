@@ -50,6 +50,75 @@ def test_fresh_machine(run_script, tmp_path):
     assert "Cleanup: off; would delete if turned on: 0 " in out
 
 
+def test_reports_each_ignored_project_role_map_entry_in_one_line(run_script, sandbox, tmp_path):
+    for folder, data in ((sandbox.user_config, {"helper": "ui-designer", "rev": "surgeon-reviewer"}),
+                         (sandbox.project_config, {"helper": "fullstack-developer",
+                                                   "rev": "fullstack-developer",
+                                                   "my-dev": "fullstack-developer"})):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "roles.json").write_text(json.dumps(data))
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337")
+    ignored = [line for line in out.splitlines() if "Role map:" in line]
+    assert len(ignored) == 2
+    assert any("helper" in line and "fullstack-developer" in line for line in ignored)
+    assert any("rev" in line for line in ignored)
+    assert not any("my-dev" in line for line in ignored)
+
+
+def test_no_role_map_line_without_ignored_entries(run_script, sandbox, tmp_path):
+    sandbox.project_config.mkdir(parents=True, exist_ok=True)
+    (sandbox.project_config / "roles.json").write_text(json.dumps({"my-dev": "fullstack-developer"}))
+    assert "Role map:" not in doctor(run_script, tmp_path, "--claude-version", "2.1.337")
+
+
+def test_finds_the_default_data_folder_when_none_is_given(run_script, tmp_path):
+    config = tmp_path / "claude-config"
+    data = config / "plugins" / "data" / "firstwright-inline"
+    session = {"hook_event_name": "SessionStart", "session_id": "S1", "source": "startup"}
+    run_script("policy.py", session, options={"guard": "warn"}, env={"CLAUDE_PLUGIN_DATA": str(data)})
+    env = {"CLAUDE_PLUGIN_DATA": None, "CLAUDE_CONFIG_DIR": str(config)}
+    out = doctor(run_script, tmp_path, "--session", "S1", "--claude-version", "2.1.337", env=env)
+    assert "policy (SessionStart): ok, fired this session" in out
+    assert "guard: warn\n" in out
+    out = doctor(run_script, tmp_path, "--data-dir", "${CLAUDE_PLUGIN_DATA}", "--session", "S1", env=env)
+    assert "policy (SessionStart): ok, fired this session" in out
+
+
+def test_default_data_folder_id_comes_from_the_install(tmp_path):
+    import subprocess
+
+    config = tmp_path / "cfg"
+    cached = config / "plugins" / "cache" / "my.market" / "firstwright" / "1.0.0"
+    elsewhere = tmp_path / "elsewhere" / "fw"
+    listed = tmp_path / "listed" / "fw"
+    for folder in (cached, elsewhere, listed):
+        folder.mkdir(parents=True)
+    for name in ("firstwright-my-market", "firstwright-inline", "firstwright-other_mk-1"):
+        (config / "plugins" / "data" / name).mkdir(parents=True)
+    (config / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"firstwright@other_mk-1": [{"installPath": str(listed)}]}}))
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import json, sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+        "import doctor\n"
+        "print(json.dumps([str(doctor.default_data_dir(r, sys.argv[1])) for r in sys.argv[2:]]))\n"
+    )
+    result = subprocess.run([sys.executable, str(script), str(config), str(cached), str(elsewhere), str(listed)],
+                            capture_output=True, text=True, check=True)
+    data = config / "plugins" / "data"
+    assert json.loads(result.stdout) == [
+        str(data / "firstwright-my-market"), str(data / "firstwright-inline"), str(data / "firstwright-other_mk-1"),
+    ]
+
+
+def test_options_say_where_to_change_them(run_script, tmp_path):
+    out = doctor(run_script, tmp_path, "--claude-version", "2.1.337")
+    assert "/plugin, Installed tab, firstwright, Configure" in out
+    assert "/plugin configure firstwright@firstwright" in out
+    assert "/config" in out
+
+
 def test_version_check(run_script, tmp_path):
     out = doctor(run_script, tmp_path, "--claude-version", "2.1.337 (Claude Code)")
     assert "Claude Code: 2.1.337, minimum 2.1.334: ok." in out

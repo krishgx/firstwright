@@ -420,8 +420,6 @@ TRACKER_PROMPT = (
     "Plan: milestone M1 \"Greeting script\", goal: a hello.py that prints a greeting.\n"
     "- M1-1 \"Print hello\": hello.py prints hello. No blockers.\n"
     "- M1-2 \"Add a --name option\": hello.py --name X prints hello X. Blocked by M1-1.\n"
-    "Before publishing, find the active tracker in the `Tickets:` line of the firstwright "
-    "policy in your context, as the skill says.\n"
     "I approve this breakdown as written, the deadline is: no deadline, and I already say "
     "yes to the real create after the dry run. Do not ask me anything. Reply DONE when the "
     "tickets are created."

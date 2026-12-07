@@ -5,7 +5,7 @@ core and panel plugins of this checkout, so nothing is installed, and with
 FIRSTWRIGHT_CORE_DIR pointing the panel at this checkout's core.
 
 usage: uv run --no-project --with pyte==0.8.2 python -I tools/drive.py <cols> <rows> <cwd> <steps...>
-  step: text:<s> | key:<up|down|left|right|enter|esc|tab|bs|pgup|pgdn> | wait:<sec> | snap:<label>
+  step: text:<s> | key:<up|down|left|right|enter|esc|tab|stab|bs|pgup|pgdn> | wait:<sec> | snap:<label>
   env: OUT=<folder> also saves each snap as <folder>/<label>.txt; CROP=<first column to print>;
        MODEL=<model> (default haiku)
 """
@@ -13,6 +13,7 @@ usage: uv run --no-project --with pyte==0.8.2 python -I tools/drive.py <cols> <r
 import fcntl
 import os
 import pty
+import re
 import select
 import struct
 import sys
@@ -26,8 +27,23 @@ REPO = Path(__file__).resolve().parent.parent
 PLUGINS = [REPO / "plugins" / "firstwright", REPO / "plugins" / "firstwright-panel"]
 KEYS = {
     "up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D", "enter": "\r",
-    "esc": "\x1b", "tab": "\t", "bs": "\x7f", "pgup": "\x1b[5~", "pgdn": "\x1b[6~",
+    "esc": "\x1b", "tab": "\t", "stab": "\x1b[Z", "bs": "\x7f", "pgup": "\x1b[5~", "pgdn": "\x1b[6~",
 }
+PRIVATE_CSI = re.compile(rb"\x1b\[[<>=][0-9;]*[A-Za-z]|\x1b\[\?[0-9;]*u")
+
+
+def uv_caches():
+    """Folders uv keeps its cache in: UV_CACHE_DIR, else the XDG or ~/.cache default."""
+    found = [os.environ.get("UV_CACHE_DIR", "")]
+    found.append(os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "uv"))
+    found.append(os.path.expanduser("~/Library/Caches/uv"))
+    return [os.path.realpath(f) + os.sep for f in found if f]
+
+
+def throwaway(entry):
+    """True for a PATH entry inside this script's environment or a uv cache folder."""
+    real = os.path.realpath(entry) + os.sep
+    return real.startswith(os.path.realpath(sys.prefix) + os.sep) or any(real.startswith(c) for c in uv_caches())
 
 
 def main():
@@ -40,14 +56,28 @@ def main():
         os.chdir(cwd)
         env = dict(os.environ, TERM="xterm-256color", COLUMNS=str(cols), LINES=str(rows),
                    FIRSTWRIGHT_CORE_DIR=str(PLUGINS[0]))
-        # `uv run` puts its throwaway venv first on PATH; the session should see the user's python3.
+        # `uv run` puts throwaway environments on PATH (this one and any uv run above it);
+        # the session should see the user's own python3.
         env.pop("VIRTUAL_ENV", None)
-        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not p.startswith(sys.prefix))
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not throwaway(p))
         argv = ["claude", "--model", os.environ.get("MODEL", "haiku")]
         for plugin in PLUGINS:
             argv += ["--plugin-dir", str(plugin)]
         os.execvpe("claude", argv, env)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    held = b""
+
+    def feed(data):
+        # pyte does not know the private CSI modes Claude Code sets on each redraw (kitty
+        # keyboard `ESC[>5u`/`ESC[<u`/`ESC[?u`, `ESC[>4;2m`, `ESC[>0q`) and draws their final
+        # byte at the cursor: the stray `u` in the prompt. Drop them, holding back a
+        # sequence cut off at the end of a read.
+        nonlocal held
+        data = held + data
+        cut = re.search(rb"\x1b(\[[<>=?0-9;]*)?$", data)
+        held, data = (data[cut.start():], data[:cut.start()]) if cut else (b"", data)
+        stream.feed(PRIVATE_CSI.sub(b"", data))
 
     def pump(sec):
         end = time.time() + sec
@@ -55,7 +85,7 @@ def main():
             ready, _, _ = select.select([fd], [], [], 0.05)
             if ready:
                 try:
-                    stream.feed(os.read(fd, 65536))
+                    feed(os.read(fd, 65536))
                 except OSError:
                     return
 

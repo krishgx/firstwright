@@ -44,8 +44,8 @@ FIELDS = (
     "body",
     "pr_url",
 )
-REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-PROJECT_KEY = re.compile(r"^[A-Z]{2,6}$")  # mintask: 2 to 6 letters
+REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # always fullmatch
+PROJECT_KEY = re.compile(r"[A-Z]{2,6}")  # mintask: 2 to 6 letters; always fullmatch
 CONFIG_FILE = "config.json"
 MT_TIMEOUT = 120
 
@@ -98,14 +98,28 @@ def project_key():
             "no mintask project key is set: ask the user for their board's project key,"
             " then run `tracker_mintask.py set-project KEY`"
         )
-    return key.strip().upper()
+    return check_project_key(key)
+
+
+def check_project_key(raw):
+    key = raw.strip().upper()
+    if not PROJECT_KEY.fullmatch(key):
+        raise TrackerError(
+            f"invalid mintask project key {raw!r}: use 2 to 6 letters;"
+            " fix it with `tracker_mintask.py set-project KEY`"
+        )
+    return key
 
 
 # --- running mt --------------------------------------------------------------
 
 
-def mt(*args):
-    """Run mt with --json and return its parsed reply; any failure raises TrackerError."""
+def mt(*args, text=None):
+    """Run mt with --json and return its parsed reply; any failure raises TrackerError.
+
+    `text` (free text) goes after `--`, so mt never reads it as a flag.
+    """
+    tail = ("--", text) if text is not None else ()
     exe = shutil.which("mt")
     if exe is None:
         raise TrackerError(
@@ -113,7 +127,7 @@ def mt(*args):
         )
     try:
         proc = subprocess.run(
-            [exe, *args, "--json"],
+            [exe, *args, "--json", *tail],
             capture_output=True,
             text=True,
             timeout=MT_TIMEOUT,
@@ -136,8 +150,16 @@ def ticket_id(key, ref):
 
 
 def check_ref(value, what="ref"):
-    if not isinstance(value, str) or not REF.match(value):
-        raise TrackerError(f"invalid {what} {value!r}: use letters, digits, '.', '_' or '-'")
+    if not isinstance(value, str) or not REF.fullmatch(value):
+        raise TrackerError(
+            f"invalid {what} {value!r}: start with a letter or digit, then use letters, digits, '.', '_' or '-'"
+        )
+
+
+def check_option_value(value, what):
+    """Refuse an option value mt would read as a flag of its own."""
+    if value.startswith("-"):
+        raise TrackerError(f"invalid {what} {value!r}: it cannot start with '-'")
 
 
 # --- mapping mt replies to the contract shape ----------------------------------
@@ -250,6 +272,8 @@ def op_create(args):
 
 
 def op_ready(args):
+    if args.milestone:
+        check_option_value(args.milestone, "milestone")
     key = project_key()
     extra = ("--milestone", args.milestone) if args.milestone else ()
     tickets = mt("ready", "--project", key, *extra).get("tickets") or []
@@ -283,7 +307,7 @@ def op_note(args):
     if not text:
         raise TrackerError("the note is empty")
     key = project_key()
-    mt("note", ticket_id(key, args.ref), text)
+    mt("note", ticket_id(key, args.ref), text=text)
     t = fetch(key, args.ref)
     return t, f"noted on {t['ref']}"
 
@@ -292,6 +316,7 @@ def op_link_pr(args):
     url = args.url.strip()
     if not url or any(c.isspace() for c in url):
         raise TrackerError(f"invalid pull request URL {args.url!r}")
+    check_option_value(url, "pull request URL")
     key = project_key()
     mt("link", ticket_id(key, args.ref), "--pr", url)
     t = fetch(key, args.ref)
@@ -315,9 +340,7 @@ def op_project(args):
 
 
 def op_set_project(args):
-    key = args.key.strip().upper()
-    if not PROJECT_KEY.match(key):
-        raise TrackerError(f"invalid project key {args.key!r}: use letters and digits, starting with a letter")
+    key = check_project_key(args.key)
     folder = project_folder()
     path = folder / CONFIG_FILE
     data = {}

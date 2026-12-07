@@ -212,9 +212,10 @@ def main():
         handle.write(json.dumps(record) + "\n")
     if os.environ.get("FAKE_MT_FAIL"):
         fail("no API key for https://mintask.example (run mt login --server https://mintask.example, or set MINTASK_API_KEY)")
-    if "--json" not in argv:
+    end = argv.index("--") if "--" in argv else len(argv)  # like mt: after `--`, only positionals
+    if "--json" not in argv[:end]:
         fail("the fake only speaks --json")
-    args = [a for a in argv[1:] if a != "--json"]
+    args = [a for a in argv[1:end] if a != "--json"] + argv[end + 1:]
     state = load()
     print(json.dumps(COMMANDS[argv[0]](state, args), indent=2))
 

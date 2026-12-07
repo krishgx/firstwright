@@ -7,7 +7,8 @@ Removal actions (the `remove` dict, always with `action` and `path`):
 - `delete_file`: delete the file.
 - `delete_tree`: delete the folder and everything in it.
 - `unlink`: delete the symlink only; its target is never touched.
-- `drop_lines`: remove exactly these `lines` from the text file, keeping every other line.
+- `drop_lines`: remove exactly these `lines`, at these 0-based `indexes`, from the text file,
+  keeping every other line.
 - `drop_json_keys`: remove each key path in `keys` from the JSON file, keeping all other content.
 - `drop_hook_commands`: remove from the settings file's `hooks` every hook whose command is
   listed in `commands` (then any matcher entry or event left empty).
@@ -18,6 +19,7 @@ Paths under the Claude config folder honour CLAUDE_CONFIG_DIR; `~/.local/bin` an
 """
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +48,8 @@ class Piece:
     rel: str
     keys: tuple = field(default=())
     removal: str = ""
+    # Keys reported only when the old marketplace lists the old panel and no other plugin.
+    gated: tuple = field(default=())
 
 
 def _pieces():
@@ -83,12 +87,13 @@ def _pieces():
               removal="deletes the skill folder"),
         Piece("panel-settings", "old panel in settings.json", "json_keys", "config", "settings.json",
               keys=(("enabledPlugins", PANEL_PLUGIN), ("extraKnownMarketplaces", PANEL_MARKET)),
+              gated=(("extraKnownMarketplaces", PANEL_MARKET),),
               removal="removes only the old panel's plugin and marketplace keys"),
         Piece("panel-installed-plugin", "old panel plugin entry", "json_keys", "config",
               "plugins/installed_plugins.json", keys=(("plugins", PANEL_PLUGIN),),
               removal="removes only the old panel's entry"),
         Piece("panel-known-marketplace", "old panel marketplace registration", "json_keys", "config",
-              "plugins/known_marketplaces.json", keys=((PANEL_MARKET,),),
+              "plugins/known_marketplaces.json", keys=((PANEL_MARKET,),), gated=((PANEL_MARKET,),),
               removal="removes only the old marketplace's entry"),
         Piece("panel-mod-folder", "old panel mod folder", "dir", "config", "mods/agentfw",
               removal="deletes the folder"),
@@ -106,6 +111,11 @@ def _pieces():
 
 
 PIECES = _pieces()
+_BY_ID = {p.id: p for p in PIECES}
+ACTIONS = {"agent": "delete_file", "file": "delete_file", "dir": "delete_tree", "market": "delete_tree",
+           "skill_copy": "delete_tree", "skill_link": "unlink", "launchd": "launchd_unload_then_delete",
+           "lines": "drop_lines", "json_keys": "drop_json_keys", "hooks": "drop_hook_commands"}
+MARKER_SPAN = 3  # most lines one old marker comment may span
 
 
 # --- detection (pure reads) --------------------------------------------------
@@ -149,18 +159,29 @@ def _agent(piece, path, skip):
 
 
 def _policy_lines(path):
+    """[(index, line)] of the old marker comment and import lines.
+
+    A marker comment spans at most MARKER_SPAN lines and never a blank line; when it does
+    not close within that, only the marker line itself is taken.
+    """
     text = _read_text(path)
     if text is None:
         return []
-    found, in_marker = [], False
-    for line in text.splitlines():
-        if line.startswith(POLICY_MARKER):
-            in_marker = True
-        if in_marker:
-            found.append(line)
-            in_marker = "-->" not in line
-        elif POLICY_IMPORT.match(line):
-            found.append(line)
+    lines, found, i = text.splitlines(), [], 0
+    while i < len(lines):
+        if lines[i].startswith(POLICY_MARKER):
+            end = i
+            while ("-->" not in lines[end] and end - i < MARKER_SPAN - 1
+                   and end + 1 < len(lines) and lines[end + 1].strip()):
+                end += 1
+            if "-->" not in lines[end]:
+                end = i
+            found += [(k, lines[k]) for k in range(i, end + 1)]
+            i = end + 1
+            continue
+        if POLICY_IMPORT.match(lines[i]):
+            found.append((i, lines[i]))
+        i += 1
     return found
 
 
@@ -201,8 +222,12 @@ def _lists_only_old_panel(path):
     return names == [PANEL_PLUGIN.split("@", 1)[0]]
 
 
-def _detect(piece, path, skip):
-    """The removal data for `piece` at `path`, or None when it is not there."""
+def _detect(piece, path, skip, only_panel):
+    """The removal data for `piece` at `path`, or None when it is not there.
+
+    `only_panel`: the old marketplace lists the old panel and nothing else, so its
+    registrations (the piece's `gated` keys) may go too.
+    """
     kind = piece.kind
     if kind == "agent":
         return _agent(piece, path, skip)
@@ -219,15 +244,29 @@ def _detect(piece, path, skip):
     if kind == "launchd" and path.is_file():
         return {"action": "launchd_unload_then_delete", "label": piece.keys[0], "path": str(path)}
     if kind == "lines":
-        lines = _policy_lines(path)
-        return {"action": "drop_lines", "path": str(path), "lines": lines} if lines else None
+        found = _policy_lines(path)
+        return {"action": "drop_lines", "path": str(path), "lines": [line for _, line in found],
+                "indexes": [index for index, _ in found]} if found else None
     if kind == "json_keys":
-        keys = _json_keys(path, piece.keys)
+        keys = _json_keys(path, [k for k in piece.keys if only_panel or k not in piece.gated])
         return {"action": "drop_json_keys", "path": str(path), "keys": keys} if keys else None
     if kind == "hooks":
         commands = _hook_commands(path)
         return {"action": "drop_hook_commands", "path": str(path), "commands": commands} if commands else None
     return None
+
+
+def piece_path(piece, home=None, config=None):
+    """Where `piece` lives for this HOME and Claude config folder."""
+    home = Path(home) if home else Path.home()
+    config = Path(config) if config else slotlib.claude_config_dir()
+    return (config if piece.base == "config" else home) / piece.rel
+
+
+def resolve(piece_id):
+    """(path, removal action) of a known piece id for the current HOME and config folder, else None."""
+    piece = _BY_ID.get(piece_id) if isinstance(piece_id, str) else None
+    return (piece_path(piece), ACTIONS[piece.kind]) if piece else None
 
 
 def _ejected_paths():
@@ -244,13 +283,17 @@ def find(home=None, config=None):
     Each item: {"id", "label", "path", "removal" (plain words), "remove" (action data)}.
     `home` defaults to the HOME folder, `config` to the Claude config folder (CLAUDE_CONFIG_DIR).
     """
-    home = Path(home) if home else Path.home()
-    config = Path(config) if config else slotlib.claude_config_dir()
     skip = _ejected_paths()
+    market = _BY_ID["panel-marketplace-manifest"]
+    # The old marketplace's registrations may go when it lists only the old panel, or
+    # when its manifest is already gone (an earlier migrate step removed it), since
+    # it then serves no plugin at all.
+    manifest = piece_path(market, home, config) / "marketplace.json"
+    only_panel = not os.path.lexists(manifest) or _lists_only_old_panel(manifest)
     found = []
     for piece in PIECES:
-        path = (config if piece.base == "config" else home) / piece.rel
-        remove = _detect(piece, path, skip)
+        path = piece_path(piece, home, config)
+        remove = _detect(piece, path, skip, only_panel)
         if remove:
             found.append({"id": piece.id, "label": piece.label, "path": str(path),
                           "removal": piece.removal, "remove": remove})

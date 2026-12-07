@@ -27,6 +27,14 @@ const RUN = {
   presentation: { isFullscreen: true, columns: 120 },
 } as const
 
+const piece = (id: string, label: string, path: string) => ({ id, label, path, removal: 'deletes it' })
+const PIECES = [
+  piece('agent:fullstack-developer', 'old `fullstack-developer` agent', '/Users/x/.claude/agents/fullstack-developer.md'),
+  piece('agent:ui-designer', 'old `ui-designer` agent', '/Users/x/.claude/agents/ui-designer.md'),
+  piece('skill:founder-research', 'personal copy of the `founder-research` skill', '/Users/x/.claude/skills/founder-research'),
+  piece('cleanup-log', 'old cleanup log', '/Users/x/.claude/agentfw-cleanup.log'),
+]
+
 const check = (id: string, status: string, lines: string[], extra: object = {}) => ({ id, status, lines, ...extra })
 
 function doctor(warn = false) {
@@ -34,11 +42,12 @@ function doctor(warn = false) {
     plugin_version: '0.2.0',
     checks: [
       check('claude_version', 'ok', ['Claude Code: 2.1.337, minimum 2.1.334: ok.']),
+      check('python', 'ok', ['Python for hooks: `python3` is 3.13.14 at /Users/x/.local/share/pythons/cpython-3.13.14-macos-aarch64-none/bin/python3: ok.']),
       check('options', 'ok', ['Options (showing defaults):', '  tracker: mintask (user)', '  designer: true (default)']),
       check('slots', 'ok', ['Skill slots:', '  ui-designer design: impeccable:impeccable (default)']),
       warn
-        ? check('old_setup', 'warn', ['Hand-installed setup: WARNING: 2 pieces found.', '  agent ~/.claude/agents/fullstack-developer.md', '  hook guard.py in settings.json'])
-        : check('old_setup', 'ok', ['Hand-installed setup: none found.']),
+        ? check('old_setup', 'warn', ['Hand-installed setup: 4 pieces of the old setup found.', '  - old `fullstack-developer` agent: /Users/x/.claude/agents/fullstack-developer.md (migrate deletes the agent file)'], { pieces: PIECES })
+        : check('old_setup', 'ok', ['Hand-installed setup: none found.'], { pieces: [] }),
       check('cleanup', 'info', ['Cleanup: off.']),
     ],
   }
@@ -158,12 +167,81 @@ test('core not found says how to install it and runs no script', async ($, on) =
   await ui.unmount()
 })
 
-test('doctor warn state shows the warning and the hand-installed pieces', async ($, on) => {
+test('doctor warn state summarises the hand-installed pieces by kind, with a toggle for the list', async ($, on) => {
   const calls: string[][] = []
   const ui = await open($, on, calls, { warn: true })
   await has(ui, /1 warning/)
-  await has(ui, /Hand-installed setup: WARNING: 2 pieces found/)
-  await has(ui, /hook guard\.py in settings\.json/)
+  await has(ui, /Hand-installed setup: 4 pieces/)
+  await has(ui, /^2 old agents, 1 skill copy, 1 cleanup piece\.$/)
+  // Collapsed: neither doctor's long per-piece lines nor the piece rows show.
+  expect(await ui.find({ type: 'Text', text: /migrate deletes/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^- old `ui-designer` agent/ })).toBeUndefined()
+  expect((await ui.find({ key: 'old-pieces' }))?.text).toMatch(/Show all 4/)
+
+  await ui.press({ key: 'old-pieces' })
+  // Wide enough for every path: paths whole, in one column after the labels.
+  const rows = (await ui.findAll({ type: 'Text', text: /^- / })).map(r => r.text)
+  const w = '- personal copy of the `founder-research` skill'.length
+  expect(rows).toContain('- old `ui-designer` agent'.padEnd(w) + '  ~/.claude/agents/ui-designer.md')
+  expect(rows).toContain('- old cleanup log'.padEnd(w) + '  ~/.claude/agentfw-cleanup.log')
+  expect(new Set(rows.map(r => r.indexOf('~/'))).size).toBe(1)
+  expect((await ui.find({ key: 'old-pieces' }))?.text).toMatch(/Hide/)
+
+  await ui.press({ key: 'old-pieces' })
+  expect(await ui.find({ type: 'Text', text: /^- old `ui-designer` agent/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('piece rows fit a 48-column dock and long labels wrap, never cut', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls, { warn: true }, 48)
+  await ui.press({ key: 'old-pieces' })
+  const rows = await ui.findAll({ type: 'Text', text: /^- / })
+  expect(rows).toHaveLength(4)
+  for (const r of rows) expect(r.text.length).toBeLessThanOrEqual(48 - 5)
+  // The long skill label wraps onto an indented line instead of being cut.
+  expect(rows.some(r => r.text.includes('…'))).toBe(false)
+  const label = rows.find(r => r.text.includes('founder-research'))
+  expect(label?.text).toMatch(/^- personal copy of the `founder-research`$/)
+  expect(await ui.find({ type: 'Text', text: /^  skill$/ })).toBeDefined()
+  // Too narrow for every path whole: labels alone, never a cut path.
+  expect(rows.some(r => r.text.includes('~/'))).toBe(false)
+  await ui.unmount()
+})
+
+for (const home of ['/Users/x', '']) {
+  test(`paths show home as ~ and wrap at a slash, never mid-word (HOME ${home || 'unset'})`, async ($, on) => {
+    const calls: string[][] = []
+    const ui = await open($, on, calls, { env: home ? { HOME: home } : {} }, 48)
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    expect(texts.some(t => t.includes('/Users/x'))).toBe(false)
+    // The Python path is split after a slash, each piece whole.
+    const python = texts.findIndex(t => t.startsWith('Python for hooks'))
+    const pyLines = texts.slice(python, python + 4).join('\n')
+    expect(pyLines).toContain('~/.local/share/pythons/')
+    expect(pyLines).toMatch(/cpython-3\.13\.14-macos-aarch64-none\/\n?bin\/\n?python3: ok\./)
+    for (const t of texts.slice(python, python + 4)) expect(t.length).toBeLessThanOrEqual(48 - 5)
+    await ui.unmount()
+  })
+}
+
+test('a path segment wider than the pane is cut in the middle', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls, { eject: { ...EJECT_OK, writes: [{ path: `/p/.claude/agents/${'a'.repeat(80)}.md`, action: 'create' }] } }, 48)
+  await ui.input({ key: 'ej-name', text: 'my-dev' })
+  await ui.press({ key: 'ej-run' })
+  const cut = await ui.find({ type: 'Text', text: /^a+…a+\.md$/ })
+  expect(cut).toBeDefined()
+  expect(cut!.text.length).toBeLessThanOrEqual(48 - 5)
+  await ui.unmount()
+})
+
+test('eject form labels line up in one column with no space before the colon', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls)
+  const labels = await ui.findAll({ type: 'Text', text: /^(Agent|Into|New name):/ })
+  expect(labels.map(l => l.text)).toEqual(['Agent:    ', 'Into:     ', 'New name: '])
+  for (const k of ['ej-agent', 'ej-scope', 'ej-name']) expect((await ui.find({ key: k }))?.props.label).toBeUndefined()
   await ui.unmount()
 })
 

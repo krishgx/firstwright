@@ -43,4 +43,5 @@ If the script refuses (a piece is no longer found, or a backup name is already u
 Restore checks every piece first and changes nothing if any piece would conflict:
 - a removed file, folder or link is put back only where nothing is now, or where an identical copy already is;
 - an edited file (settings JSON, the user CLAUDE.md, the policy addendum) gets its original bytes when it is unchanged since migrate; when it changed since, only the removed keys, hooks or lines are added back, and restore refuses if any of them is present again.
+Restore also refuses a backup whose manifest is unreadable or names a piece or path migrate would not have written.
 On a refusal, show the message; the user decides how to resolve it, then run restore again.

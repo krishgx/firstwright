@@ -246,3 +246,124 @@ def test_marketplace_manifest_is_reported_only_when_it_lists_only_the_old_panel(
     data["plugins"].append({"name": "other-mod", "source": "./other-mod"})
     market.write_text(json.dumps(data))
     assert "panel-marketplace-manifest" not in ids()
+
+
+def test_marketplace_registrations_are_gated_like_the_manifest(run_script, tmp_path, old):
+    market = old.config / "mods" / ".claude-plugin" / "marketplace.json"
+    data = json.loads(market.read_text())
+    data["plugins"].append({"name": "other-mod", "source": "./other-mod"})
+    market.write_text(json.dumps(data))
+    pieces = {p["id"]: p for p in migrate(run_script, tmp_path, old, "plan", "--json").json["pieces"]}
+    assert "panel-known-marketplace" not in pieces
+    assert pieces["panel-settings"]["remove"]["keys"] == [["enabledPlugins", "agentfw@krish-mods"]]
+    assert migrate(run_script, tmp_path, old, "remove", "--backup", STAMP, "panel-settings").code == 0
+    settings = json.loads((old.config / "settings.json").read_text())
+    assert "agentfw@krish-mods" not in settings["enabledPlugins"]
+    assert list(settings["extraKnownMarketplaces"]) == ["krish-mods"]
+
+
+def test_registrations_go_after_the_old_manifest_was_removed_first(run_script, tmp_path, old):
+    assert migrate(run_script, tmp_path, old, "remove", "--backup", STAMP,
+                   "panel-marketplace-manifest").code == 0
+    pieces = {p["id"]: p for p in migrate(run_script, tmp_path, old, "plan", "--json").json["pieces"]}
+    assert ["extraKnownMarketplaces", "krish-mods"] in pieces["panel-settings"]["remove"]["keys"]
+    assert "panel-known-marketplace" in pieces
+
+
+def test_unclosed_policy_marker_never_takes_the_users_own_lines(run_script, tmp_path, old):
+    claude_md = old.config / "CLAUDE.md"
+    claude_md.write_text("<!-- agentfw:policy import\n@~/.claude/orchestration/POLICY.md\n## Mine\n- keep\n")
+    piece = next(p for p in migrate(run_script, tmp_path, old, "plan", "--json").json["pieces"]
+                 if p["id"] == "claude-md-policy-import")
+    assert piece["remove"]["lines"] == ["<!-- agentfw:policy import", "@~/.claude/orchestration/POLICY.md"]
+    assert migrate(run_script, tmp_path, old, "remove", "--backup", STAMP, "claude-md-policy-import").code == 0
+    assert claude_md.read_text() == "## Mine\n- keep\n"
+
+
+def test_drop_lines_matches_by_index_not_the_first_equal_line(run_script, tmp_path, old):
+    claude_md = old.config / "CLAUDE.md"
+    original = "-->\n## Mine\n<!-- agentfw:policy import\n-->\n@~/.claude/orchestration/POLICY.md\n"
+    claude_md.write_text(original)
+    assert migrate(run_script, tmp_path, old, "remove", "--backup", STAMP, "claude-md-policy-import").code == 0
+    assert claude_md.read_text() == "-->\n## Mine\n"
+    assert migrate(run_script, tmp_path, old, "restore", STAMP).code == 0
+    assert claude_md.read_text() == original
+
+
+def _forge(old, change):
+    path = old.backups / STAMP / "manifest.json"
+    data = json.loads(path.read_text())
+    change(data["entries"])
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("change, words", [
+    (lambda e: e[0].update(path="{home}/evil.md"), "path"),
+    (lambda e: e[0].update(id="agent:nobody"), "unknown piece"),
+    (lambda e: e[1].update(edit_path="{home}/other.json"), "path"),
+    (lambda e: e[0].update(kind="dir", action="delete_tree"), "action"),
+    (lambda e: e[0].update(backup="../../escape"), "backup slot"),
+])
+def test_restore_refuses_manifest_entries_migrate_could_not_have_written(run_script, tmp_path, old, change, words):
+    ids = ["agent:fullstack-developer", "panel-settings"]
+    assert migrate(run_script, tmp_path, old, "remove", "--backup", STAMP, *ids).code == 0
+
+    def forged(entries):
+        change(entries)
+        for e in entries:
+            for key in ("path", "edit_path"):
+                if isinstance(e.get(key), str):
+                    e[key] = e[key].replace("{home}", str(old.home))
+    _forge(old, forged)
+    current = snapshot(old.home)
+    result = migrate(run_script, tmp_path, old, "restore", STAMP)
+    assert result.code == 1 and words in result.stderr and "Traceback" not in result.stderr
+    assert snapshot(old.home) == current
+
+
+@pytest.mark.parametrize("existed", [True, False])
+def test_addendum_on_a_symlinked_policy_keeps_the_link(run_script, tmp_path, old, sandbox, existed):
+    real = old.home / "dotfiles" / "policy.md"
+    real.parent.mkdir()
+    if existed:
+        real.write_text("- mine\n")
+    policy = sandbox.user_config / "policy.md"
+    policy.parent.mkdir(parents=True, exist_ok=True)
+    policy.symlink_to(real)
+    assert migrate(run_script, tmp_path, old, "addendum", "--backup", STAMP, stdin="- extra\n").code == 0
+    assert policy.is_symlink() and real.read_text() == ("- mine\n" if existed else "") + "- extra\n"
+    assert migrate(run_script, tmp_path, old, "restore", STAMP).code == 0
+    assert policy.is_symlink() and os.readlink(policy) == str(real)
+    assert real.read_text() == "- mine\n" if existed else not real.exists()
+
+
+def test_a_failed_remove_does_not_block_a_retry_under_the_same_name(run_script, tmp_path, old):
+    locked = old.config / "hooks" / "agent-guards" / "locked"
+    locked.mkdir()
+    (locked / "x.txt").write_text("x\n")
+    locked.chmod(0o300)
+    try:
+        result = migrate(run_script, tmp_path, old, "remove", "--backup", STAMP, "guard-hook-folder")
+        assert result.code == 1
+    finally:
+        locked.chmod(0o755)
+    assert (old.config / "hooks" / "agent-guards").is_dir()
+    result = migrate(run_script, tmp_path, old, "remove", "--backup", STAMP, "guard-hook-folder")
+    assert result.code == 0, result.stderr
+    assert not (old.config / "hooks" / "agent-guards").exists()
+    assert migrate(run_script, tmp_path, old, "restore", STAMP).code == 0
+    assert (locked / "x.txt").read_text() == "x\n"
+
+
+def test_corrupt_manifest_and_non_utf8_settings_refuse_cleanly(run_script, tmp_path, old):
+    assert migrate(run_script, tmp_path, old, "remove", "--backup", STAMP, "panel-settings").code == 0
+    settings = old.config / "settings.json"
+    settings.write_bytes(b'{"theme": "\xff"}\n')
+    result = migrate(run_script, tmp_path, old, "restore", STAMP)
+    assert result.code == 1 and "UTF-8" in result.stderr and "Traceback" not in result.stderr
+
+    (old.backups / STAMP / "manifest.json").write_text("{not json")
+    for args in (["restore", STAMP], ["remove", "--backup", STAMP, "agent:ui-designer"]):
+        result = migrate(run_script, tmp_path, old, *args)
+        assert result.code == 1 and "manifest" in result.stderr and "Traceback" not in result.stderr
+    assert (old.config / "agents" / "ui-designer.md").exists()

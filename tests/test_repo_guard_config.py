@@ -38,6 +38,15 @@ def test_tester_may_run_plugin_validate_in_this_repo(run_script):
     assert outcome(result) == "allow", result.stdout
 
 
+@pytest.mark.parametrize("command", ["claude -p hi", "claude", "claude --dangerously-skip-permissions"])
+def test_tester_cannot_start_a_claude_session_in_this_repo(run_script, command):
+    repo = str(REPO_ROOT)
+    result = run_script(GUARD, payload("test-automator", "Bash", command, repo), cwd=repo,
+                        env={"CLAUDE_PROJECT_DIR": repo})
+    assert outcome(result) == "block"
+    assert "claude plugin validate" in reason(result)
+
+
 def test_tester_is_blocked_without_the_file(run_script, bare_repo):
     repo = str(bare_repo)
     result = run_script(GUARD, payload("test-automator", "Bash", VALIDATE, repo), cwd=repo,

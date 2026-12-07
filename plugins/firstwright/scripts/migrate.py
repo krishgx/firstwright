@@ -225,16 +225,16 @@ def oldsetup_commands(data):
                     yield hook.get("command")
 
 
-def drop_lines(text, lines):
-    want, kept, dropped = list(lines), [], []
-    for index, line in enumerate(text.splitlines(keepends=True)):
-        bare = line.rstrip("\r\n")
-        if bare in want:
-            want.remove(bare)
-            dropped.append([index, line])
-        else:
-            kept.append(line)
-    return "".join(kept), dropped
+def drop_lines(text, lines, indexes):
+    """Drop each line at its recorded index, only where that index still holds that exact line."""
+    if len(indexes) != len(lines) or len(set(indexes)) != len(lines):
+        raise MigrateError("the lines to drop do not match their positions")
+    all_lines, want = text.splitlines(keepends=True), dict(zip(indexes, lines, strict=True))
+    for index, bare in want.items():
+        if not 0 <= index < len(all_lines) or all_lines[index].splitlines()[0] != bare:
+            raise MigrateError(f"line {index + 1} is no longer {bare!r}; nothing was changed")
+    kept = [line for index, line in enumerate(all_lines) if index not in want]
+    return "".join(kept), [[index, all_lines[index]] for index in sorted(want)]
 
 
 def insert_lines(text, dropped):
@@ -252,9 +252,9 @@ def insert_lines(text, dropped):
 
 def _edit(action, remove, before):
     """(new bytes, dropped) for an edit action applied to `before`."""
-    text = before.decode("utf-8")
+    text = _decode(before, remove["path"])
     if action == "drop_lines":
-        new, dropped = drop_lines(text, remove["lines"])
+        new, dropped = drop_lines(text, remove["lines"], remove["indexes"])
         return new.encode("utf-8"), dropped
     try:
         data = json.loads(text)
@@ -267,8 +267,15 @@ def _edit(action, remove, before):
     return _dump(data, _json_style(text)).encode("utf-8"), dropped
 
 
+def _decode(data, path):
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MigrateError(f"{path} is not UTF-8 text ({exc}); fix or restore it by hand") from exc
+
+
 def _reinsert(action, current, dropped):
-    text = current.decode("utf-8")
+    text = _decode(current, "it")
     if action == "drop_lines":
         return insert_lines(text, dropped).encode("utf-8")
     try:
@@ -286,7 +293,27 @@ def load_manifest(bdir):
     path = bdir / MANIFEST
     if not path.exists():
         return {"version": 1, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "entries": []}
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise MigrateError(f"the backup manifest {path} is not readable JSON ({exc}); nothing was changed") from exc
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise MigrateError(f"the backup manifest {path} has no valid `entries` list; nothing was changed")
+    return data
+
+
+def slot_for(piece_id):
+    """Backup slot of a piece: named by its id, so a failed call never shifts later slots."""
+    return "pieces/" + piece_id.replace(":", "_")
+
+
+def _clear(path):
+    """Remove a stale backup slot no manifest entry lists (left by a call that failed midway)."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.unlink(path)
 
 
 def save_manifest(bdir, manifest):
@@ -303,15 +330,15 @@ def plan_remove(ids, bdir):
     if missing:
         raise MigrateError(f"not found now, so not removed: {', '.join(missing)}; nothing was changed")
     manifest = load_manifest(bdir)
-    done = {e["id"] for e in manifest["entries"]} & set(ids)
+    done = {e.get("id") for e in manifest["entries"]} & set(ids)
     if done:
         raise MigrateError(f"already in backup {bdir.name}: {', '.join(sorted(done))}; use a new backup name")
-    virtual, steps, n = {}, [], len(manifest["entries"])
+    virtual, steps = {}, []
     for piece in (p for p in found.values() if p["id"] in ids):
         remove = piece["remove"]
         action, path = remove["action"], Path(remove["path"])
         entry = {"id": piece["id"], "label": piece["label"], "path": str(path), "action": action,
-                 "remove": remove, "backup": f"pieces/{n}", "mode": _mode(path), "link_target": None,
+                 "remove": remove, "backup": slot_for(piece["id"]), "mode": _mode(path), "link_target": None,
                  "sha256_before": digest(path), "sha256_after": None}
         before = new = None
         if action == "launchd_unload_then_delete":
@@ -333,7 +360,6 @@ def plan_remove(ids, bdir):
         else:
             raise MigrateError(f"{piece['id']}: unknown removal action {action!r}")
         steps.append((entry, before, new))
-        n += 1
     return manifest, steps
 
 
@@ -342,6 +368,7 @@ def apply_remove(bdir, manifest, steps):
     for entry, before, new in steps:
         path, slot = Path(entry["path"]), bdir / entry["backup"]
         slot.parent.mkdir(parents=True, exist_ok=True)
+        _clear(slot)
         if entry["kind"] == "edit":
             write_bytes(slot, before, 0o600)
         elif entry["kind"] in ("file", "launchd"):
@@ -371,16 +398,17 @@ def apply_remove(bdir, manifest, steps):
 def plan_addendum(text, bdir):
     if not text.strip():
         raise MigrateError("no addendum text on stdin; nothing was written")
-    path = fwlib.user_config_dir() / "policy.md"
+    path = addendum_path()
+    real = Path(os.path.realpath(path))  # a symlinked policy.md is written through, so the link stays
     manifest = load_manifest(bdir)
-    before = path.read_bytes() if path.exists() else None
+    before = real.read_bytes() if real.exists() else None
     block = text if text.endswith("\n") else text + "\n"
     if before and not before.endswith(b"\n"):
         block = "\n" + block
     new = (before or b"") + block.encode("utf-8")
-    entry = {"id": ADDENDUM_ID, "label": "user policy addendum", "path": str(path), "action": "append_text",
-             "kind": "append", "backup": f"pieces/{len(manifest['entries'])}",
-             "mode": _mode(path) if before is not None else 0o644, "link_target": None,
+    entry = {"id": ADDENDUM_ID, "label": "user policy addendum", "path": str(path), "edit_path": str(real),
+             "action": "append_text", "kind": "append", "backup": f"pieces/addendum-{len(manifest['entries'])}",
+             "mode": _mode(real) if before is not None else 0o644, "link_target": None,
              "existed": before is not None, "appended": block,
              "sha256_before": _sha(before) if before is not None else None, "sha256_after": _sha(new)}
     return manifest, entry, before, new
@@ -391,10 +419,49 @@ def apply_addendum(bdir, manifest, entry, before, new):
         write_bytes(bdir / entry["backup"], before, 0o600)
     manifest["entries"].append(entry)
     save_manifest(bdir, manifest)
-    write_bytes(entry["path"], new, entry["mode"])
+    write_bytes(entry["edit_path"], new, entry["mode"])
+
+
+def addendum_path():
+    return fwlib.user_config_dir() / "policy.md"
 
 
 # --- restore ----------------------------------------------------------------
+
+KINDS = {"delete_file": "file", "delete_tree": "dir", "unlink": "symlink", "launchd_unload_then_delete": "launchd",
+         **dict.fromkeys(EDITS, "edit")}
+_ADDENDUM_SLOT = re.compile(r"pieces/addendum-\d+")
+
+
+def _untrusted(entry):
+    """Why a manifest entry is not one migrate could have written for this HOME, else None.
+
+    Restore writes only where a known piece (or the addendum) lives, so an edited or foreign
+    manifest cannot point it anywhere else.
+    """
+    if entry.get("id") == ADDENDUM_ID:
+        path = addendum_path()
+        want = {"path": str(path), "edit_path": str(Path(os.path.realpath(path))), "action": "append_text",
+                "kind": "append"}
+        slot_ok = isinstance(entry.get("backup"), str) and _ADDENDUM_SLOT.fullmatch(entry["backup"])
+    else:
+        known = oldsetup.resolve(entry.get("id"))
+        if not known:
+            return f"unknown piece id {entry.get('id')!r} in the manifest"
+        path, action = known
+        want = {"path": str(path), "action": action, "kind": KINDS[action],
+                "edit_path": str(Path(os.path.realpath(path))) if KINDS[action] == "edit" else None}
+        slot_ok = entry.get("backup") == slot_for(entry["id"])
+    for key in ("path", "edit_path"):
+        if entry.get(key) != want[key]:
+            return f"manifest {key} {entry.get(key)!r} is not where this piece lives ({want[key]})"
+    if (entry.get("action"), entry.get("kind")) != (want["action"], want["kind"]):
+        return f"manifest action {entry.get('action')!r} does not fit this piece"
+    if not slot_ok:
+        return f"bad backup slot {entry.get('backup')!r} in the manifest"
+    if not isinstance(entry.get("mode"), int) or not 0 <= entry["mode"] <= 0o7777:
+        return "bad file mode in the manifest"
+    return None
 
 
 def _restore_step(entry, bdir, virtual, origins):
@@ -415,7 +482,7 @@ def _restore_step(entry, bdir, virtual, origins):
         if kind == "launchd":
             _launchctl()
         return kind, None
-    real = Path(entry.get("edit_path", entry["path"]))
+    real = Path(entry["edit_path"])
     current = virtual[real] if real in virtual else (real.read_bytes() if real.exists() else None)
     if kind == "append" and not entry["existed"]:
         if current is None:
@@ -452,15 +519,20 @@ def plan_restore(bdir):
     if not (bdir / MANIFEST).exists():
         raise MigrateError(f"no backup named {bdir.name} (looked for {bdir / MANIFEST})")
     entries = load_manifest(bdir)["entries"]
-    virtual, steps, errors, origins = {}, [], [], {}
+    errors = [f"{e.get('id')}: {why}" for e in entries if (why := _untrusted(e))]
+    if errors:
+        raise MigrateError("restore refused, nothing was changed:\n  " + "\n  ".join(errors))
+    virtual, steps, origins = {}, [], {}
     for entry in entries:
-        if entry["kind"] in ("edit", "append") and entry["sha256_before"]:
-            origins.setdefault(Path(entry.get("edit_path", entry["path"])), entry["sha256_before"])
+        if entry["kind"] in ("edit", "append") and entry.get("sha256_before"):
+            origins.setdefault(Path(entry["edit_path"]), entry["sha256_before"])
     for entry in reversed(entries):
         try:
             steps.append((entry, *_restore_step(entry, bdir, virtual, origins)))
         except MigrateError as exc:
             errors.append(f"{entry['id']}: {exc}")
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+            errors.append(f"{entry['id']}: the manifest entry is malformed ({exc!r})")
     if errors:
         raise MigrateError("restore refused, nothing was changed:\n  " + "\n  ".join(errors))
     return steps
@@ -485,9 +557,9 @@ def apply_restore(bdir, steps):
         elif op == "symlink":
             os.symlink(entry["link_target"], path)
         elif op == "write":
-            write_bytes(entry.get("edit_path", entry["path"]), *data)
+            write_bytes(entry["edit_path"], *data)
         elif op == "delete":
-            os.unlink(path)
+            os.unlink(entry["edit_path"])
     return warnings
 
 

@@ -30,7 +30,8 @@ Then add a short plain summary with only what needs action:
   The other hooks fire only when their event happens, so "not yet this session" is normal for them.
 - Policy over the hook limit or addenda over their cap: the policy or an addendum is not injected; suggest shortening the user's or the project's `policy.md`.
 - A slot warning: the chosen skill is not installed; suggest installing it or changing the slot with `/firstwright:skills`.
-- An option marked as not valid: suggest fixing it in `/plugin`, firstwright, options.
+- An option marked as not valid: suggest fixing it with `/plugin`, Installed tab, firstwright, Configure (or `/plugin configure firstwright@firstwright`); options also appear in `/config`.
+- A role map line: the project's role map names an agent the user's role map already lists, so that project entry is ignored; a project map may only add names.
 - A tracker warning: the chosen tracker's add-on is not installed, so tickets use `none`; pass on the report's next step.
 - An ejected agent that changed upstream: the plugin's original agent was updated after the user's copy was made; suggest comparing the two files and carrying over the changes they want.
 - No automatic checks: the project has no CI workflow or git hook that runs lint, typecheck or tests; suggest adding one.

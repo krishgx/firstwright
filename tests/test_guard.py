@@ -69,6 +69,12 @@ since testers may now create folders anywhere in the project;
 test_exec_and_dev_build_on_the_readonly_list runs `make test` instead of `prettier --check .`,
 since `black` and `prettier` moved to the readonly list (their check forms only); R5_DENIED `go test -coverprofile=src/c.out` and `-cpuprofile src/c.out` are now
 readonly-only, since exec and dev may write go test profiles anywhere in the project.
+
+M2 fix round 1 (cases in tests/test_guard_options.py): go test profiles in exec are limited to
+test paths and *.log again, so M2_ALLOWED `go test -coverprofile=c.out`, `-coverprofile c.out`
+and `-coverprofile=src/c.out` are now dev-only; only mkdir keeps the M2 loosening. When
+guard.json allows `claude`, only its plugin validate/test/list, --version and --help forms run.
+Every role is refused firstwright's own migrate.py and eject.py (cases at the end of this file).
 """
 
 import json
@@ -1771,3 +1777,51 @@ def test_agents_cannot_write_role_maps(guard, root, sandbox, agent_type):
         assert outcome(result) == "block", target
         cmd = f"echo '{{\"my-dev\": \"general-purpose\"}}' > {target}"
         assert outcome(guard(as_agent(agent_type, "Bash", cmd, root))) == "block", target
+
+
+# Fix round 1 (A1): firstwright's own migrate.py and eject.py are user-only commands.
+
+USER_ONLY_RUNS = [
+    "python3 {s}/migrate.py",
+    "python {s}/eject.py --yes",
+    "python3 -u {s}/migrate.py --apply",
+    "python3 -I {s}/eject.py",
+    "{s}/migrate.py",
+    "env python3 {s}/eject.py",
+    "uv run {s}/migrate.py",
+    "uv run python3 {s}/migrate.py",
+    "bash -c 'python3 {s}/eject.py'",
+    "python3 {s}/../scripts/migrate.py",
+    "python3 vendor/fw/scripts/migrate.py",
+    'python3 "${{CLAUDE_PLUGIN_ROOT}}/scripts/migrate.py" plan',
+    "python3 $CLAUDE_PLUGIN_ROOT/scripts/eject.py",
+]
+
+
+@pytest.fixture
+def plugin_copy(root):
+    """A copy of the plugin scripts folder inside the project (its fingerprint files only)."""
+    folder = Path(root) / "repo" / "vendor" / "fw" / "scripts"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("guard.py", "fwlib.py", "migrate.py", "eject.py"):
+        (folder / name).write_text("")
+    return folder
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+@pytest.mark.parametrize("command", USER_ONLY_RUNS)
+def test_no_role_runs_firstwrights_user_only_scripts(guard, root, plugin_copy, role, command):
+    cmd = command.format(s=SCRIPTS_DIR.as_posix())
+    result = guard(payload(role, "Bash", cmd, f"{root}/repo"))
+    assert outcome(result) == "block", cmd
+    text = reason(result)
+    assert "user-only" in text and "main session" in text, text
+
+
+@pytest.mark.parametrize("mode", ["exec", "dev"])
+@pytest.mark.parametrize("command", ["python3 scripts/migrate.py", "python3 manage.py migrate",
+                                     "python3 tools/eject.py", f"cat {SCRIPTS_DIR.as_posix()}/migrate.py"])
+def test_project_scripts_named_migrate_stay_under_the_normal_rules(guard, root, mode, command):
+    role, _ = MODE_ROLE[mode]
+    result = guard(payload(role, "Bash", command, f"{root}/repo"))
+    assert outcome(result) == "allow", result.stdout

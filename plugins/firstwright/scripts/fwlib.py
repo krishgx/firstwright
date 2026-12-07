@@ -170,14 +170,31 @@ def user_role_map():
     return _role_map_entries(user_config_dir() / ROLE_MAP_FILE)
 
 
+def ignored_project_role_entries():
+    """{agent name: role} of project role map entries ignored because the user map lists the name.
+
+    A project map may only add agent names: a cloned repo must not move the user's own
+    agent to another role. A name counts as listed even when its user entry is invalid.
+    """
+    listed = set(_read_json(user_config_dir() / ROLE_MAP_FILE))
+    project = _role_map_entries(project_folder() / ROLE_MAP_FILE)
+    return {agent: role for agent, role in project.items() if agent in listed}
+
+
 @cache
 def role_map():
-    """{agent name: role} from the user and project role maps (project wins).
+    """{agent name: role} from the user role map plus the names only the project map lists.
 
-    Missing, malformed or invalid files and entries are ignored.
+    Missing, malformed or invalid files and entries are ignored, and so is every project
+    entry for a name the user map lists (see `ignored_project_role_entries`).
     """
     merged = dict(user_role_map())
-    merged.update(_role_map_entries(project_folder() / ROLE_MAP_FILE))
+    ignored = ignored_project_role_entries()
+    merged.update(
+        (agent, role)
+        for agent, role in _role_map_entries(project_folder() / ROLE_MAP_FILE).items()
+        if agent not in ignored
+    )
     return merged
 
 
