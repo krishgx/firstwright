@@ -1,2 +1,3 @@
 - Guard security re-checks verify the named findings and their direct variants; a pre-existing bypass in another part of the guard goes to a new ticket, not the fix loop.
 - To carry unfinished work into an agent worktree, create the worktree yourself (`git worktree add .claude/worktrees/<name> -b <branch>`), apply the work there (`git -C <worktree> apply <patch>`), and brief the developer with the worktree's absolute path; the guard blocks agents from `git apply`.
+- Checks that need a throwaway git repo outside the project: the orchestrator runs them in the main session; brief testers and reviewers with in-project checks only (FW-68).
