@@ -1,6 +1,6 @@
 ---
 name: doctor
-description: Check that firstwright is installed and working, covering the Claude Code version, which hooks ran this session, the policy size, skill slots and missing skills, the active options, the tracker add-on, ejected-agent drift, the project's automatic checks, leftovers of an old hand-installed setup, and what transcript cleanup would delete. Use when the user runs /firstwright:doctor, after setup, or when firstwright seems not to apply its policy, guard or agents.
+description: Check that firstwright is installed and working, covering the Claude Code version, which plugin folder this session runs, which hooks ran this session, the policy size, skill slots and missing skills, the active options, the tracker add-on, ejected-agent drift, the project's automatic checks, leftovers of an old hand-installed setup, and what transcript cleanup would delete. Use when the user runs /firstwright:doctor, after setup, or when firstwright seems not to apply its policy, guard or agents.
 ---
 
 # firstwright doctor
@@ -24,6 +24,7 @@ Add `--json` for machine-readable output (every check with its `id`, `status` of
 
 Then add a short plain summary with only what needs action:
 - Claude Code older than the minimum: the user should update Claude Code.
+- A plugin folder warning: this session started before firstwright was installed from another folder or updated, so it still runs the old copy, and the guard keeps agents out of that folder; suggest restarting Claude Code.
 - A "Python for hooks" warning: lead with it, because no hook runs until it is fixed.
   Pass on the fix from the report: install Python 3.10 or newer, and on Windows also Git for Windows, since hooks run in Git Bash there.
 - A SessionStart hook that did not fire this session: the plugin may be disabled or was enabled mid-session, so suggest restarting Claude Code.

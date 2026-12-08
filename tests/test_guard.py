@@ -1696,7 +1696,12 @@ def test_no_role_may_write_claude_configuration_from_the_shell(guard, root, clau
     result = guard(payload(role, "Bash", cmd, f"{root}/repo"))
     assert outcome(result) == "block"
     if mode == "dev":
-        assert "Claude Code's configuration" in reason(result)
+        assert config_words(command) in reason(result)
+
+
+def config_words(path):
+    """How a block names the protected configuration the template path is in."""
+    return "the firstwright plugin this session runs from" if "@PR@" in path else "Claude Code's configuration"
 
 
 CLAUDE_EDITS = [
@@ -1720,7 +1725,7 @@ def test_no_role_may_edit_claude_configuration(guard, root, claude, tool, path):
         result = guard(edit_payload(role, tool, target, f"{root}/repo"))
         assert outcome(result) == "block", (role, target)
         if role != "surgeon-reviewer":
-            assert "Claude Code's configuration" in reason(result), (role, target)
+            assert config_words(path) in reason(result), (role, target)
             assert "agents may not change their own limits" in reason(result)
 
 
@@ -2051,6 +2056,17 @@ def test_ordinary_writes_stay_allowed_without_a_plugin_data_folder(guard, root, 
         assert outcome(guard(payload("fullstack-developer", "Bash", cmd, cwd), env=env)) == "allow", cmd
     target = str(PLUGIN_ROOT / "scripts" / "guard.py")
     assert outcome(guard(edit_payload("fullstack-developer", "Write", target, cwd), env=env)) == "block"
+
+
+def test_plugin_folder_block_names_the_plugin_this_session_runs_from(guard, root, claude):
+    cwd = f"{root}/repo"
+    result = guard(edit_payload("fullstack-developer", "Write", str(PLUGIN_ROOT / "scripts" / "x.py"), cwd))
+    assert outcome(result) == "block"
+    assert "the firstwright plugin this session runs from" in reason(result)
+    assert "restart Claude Code" in reason(result)
+    result = guard(edit_payload("fullstack-developer", "Write", f"{root}/repo/.mcp.json", cwd))
+    assert outcome(result) == "block"
+    assert "Claude Code's configuration" in reason(result)
 
 
 # --- round 4A: letter case, git apply, runner global options -----------------------

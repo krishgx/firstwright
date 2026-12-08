@@ -112,6 +112,54 @@ def test_default_data_folder_id_comes_from_the_install(tmp_path):
     ]
 
 
+def test_plugin_folder_check_compares_the_session_with_the_installed_copy(tmp_path):
+    import subprocess
+
+    config = tmp_path / "cfg"
+    live = tmp_path / "live"
+    in_place = live / "plugins" / "fw"
+    cached = config / "plugins" / "cache" / "gh" / "firstwright" / "2.0.0"
+    old = tmp_path / "old-working-copy" / "fw"
+    for folder in (in_place / ".claude-plugin", live / ".claude-plugin", cached, old):
+        folder.mkdir(parents=True, exist_ok=True)
+    (in_place / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "firstwright"}))
+    (live / ".claude-plugin" / "marketplace.json").write_text(json.dumps(
+        {"name": "local", "plugins": [{"name": "firstwright", "source": "./plugins/fw"}]}))
+    (config / "plugins" / "known_marketplaces.json").write_text(json.dumps({
+        "local": {"source": {"source": "directory", "path": str(live)}, "installLocation": str(live)},
+        "gh": {"source": {"source": "github", "repo": "x/y"}}}))
+
+    def install(market, path):
+        (config / "plugins" / "installed_plugins.json").write_text(json.dumps(
+            {"version": 2, "plugins": {f"firstwright@{market}": [{"installPath": str(path)}]}}))
+
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import json, sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+        "import doctor\n"
+        "print(json.dumps(doctor.section_plugin_folder(sys.argv[2], sys.argv[1], sys.argv[3])))\n"
+    )
+
+    def check_folder(root, data="firstwright-local"):
+        out = subprocess.run([sys.executable, str(script), str(config), str(root), str(config / data)],
+                             capture_output=True, text=True, check=True).stdout
+        return json.loads(out)
+
+    install("local", config / "plugins" / "cache" / "local" / "firstwright" / "2.0.0")
+    lines, status = check_folder(in_place)  # a folder marketplace runs the plugin in place
+    assert status == "ok", lines
+    lines, status = check_folder(old)  # a session started before the install moved
+    assert status == "warn"
+    assert str(old) in lines[0] and str(in_place) in lines[0]
+    assert "restart Claude Code" in " ".join(lines)
+    install("gh", cached)
+    assert check_folder(cached)[1] == "ok"
+    assert check_folder(old)[1] == "warn"
+    lines, status = check_folder(old, data="firstwright-inline")
+    assert status == "info" and "--plugin-dir" in lines[0]
+
+
 def test_options_say_where_to_change_them(run_script, tmp_path):
     out = doctor(run_script, tmp_path, "--claude-version", "2.1.337")
     assert "/plugin, Installed tab, firstwright, Configure" in out
@@ -511,7 +559,7 @@ def test_json_lists_every_check(run_script, tmp_path):
     report = doctor_json(run_script, tmp_path, "--claude-version", "2.1.337")
     assert report["plugin_version"]
     assert [c["id"] for c in report["checks"]] == [
-        "claude_version", "python", "hooks", "policy", "slots", "options", "tracker",
+        "claude_version", "plugin_folder", "python", "hooks", "policy", "slots", "options", "tracker",
         "eject_drift", "automatic_checks", "old_setup", "cleanup"]
     for item in report["checks"]:
         assert item["status"] in {"ok", "warn", "info"} and item["lines"]

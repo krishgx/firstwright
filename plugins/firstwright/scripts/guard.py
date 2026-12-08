@@ -304,6 +304,11 @@ def protected_config(path, payload, whole=False):
 
 def block_config(what, path, found):
     root, owner = found
+    if root == str(fwlib.plugin_root()):
+        # A session keeps the plugin folder it started with, even after the install moves.
+        block(f"{what} would change '{path}', which is in the firstwright plugin this session runs "
+              f"from ('{root}'); agents may not change their own limits. Ask the user to edit it; "
+              "if firstwright has since been installed from another folder, restart Claude Code.")
     what_it_is = ("Claude Code's configuration" if owner == "claude"
                   else "firstwright's own configuration")
     block(f"{what} would change '{path}', which is {what_it_is} ('{root}'); "

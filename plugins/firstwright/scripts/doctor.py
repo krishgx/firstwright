@@ -119,6 +119,72 @@ def section_version(given):
     return [f"Claude Code: {found.group(0)}, minimum {floor}: {status}."]
 
 
+def _read_json(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _in_place(market_dir, name):
+    """Where a folder marketplace's plugin runs from: in place, at its `source` in the listing."""
+    listing = _read_json(market_dir / ".claude-plugin" / "marketplace.json")
+    for entry in listing.get("plugins") or []:
+        source = entry.get("source") if isinstance(entry, dict) else None
+        if entry.get("name") == name and isinstance(source, str):
+            return (market_dir / source).resolve()
+    return None
+
+
+def installed_folders(config, name):
+    """The folders the installed copies run from: in place for a folder marketplace, else the cache."""
+    plugins = _read_json(config / "plugins" / "installed_plugins.json").get("plugins")
+    markets = _read_json(config / "plugins" / "known_marketplaces.json")
+    found = set()
+    for plugin_id, entries in (plugins if isinstance(plugins, dict) else {}).items():
+        if not (isinstance(plugin_id, str) and plugin_id.startswith(f"{name}@") and isinstance(entries, list)):
+            continue
+        market = markets.get(plugin_id.split("@", 1)[1])
+        source = market.get("source") if isinstance(market, dict) else None
+        if isinstance(source, dict) and source.get("source") == "directory" and isinstance(source.get("path"), str):
+            folder = _in_place(Path(source["path"]), name)
+            if folder:
+                found.add(folder)
+                continue
+        for entry in entries:
+            path = entry.get("installPath") if isinstance(entry, dict) else None
+            if isinstance(path, str) and path:
+                found.add(Path(path).resolve())
+    return found
+
+
+def section_plugin_folder(root=None, config=None, data_dir=None):
+    """Whether this session runs the installed copy: (lines, status).
+
+    A session keeps the plugin folder it started with, so one started before the install
+    moved (another marketplace, a new version) still runs, and the guard still protects,
+    the old folder."""
+    import slotlib
+
+    root = Path(root or fwlib.plugin_root()).resolve()
+    config = Path(config) if config else slotlib.claude_config_dir()
+    name = _manifest(root).get("name") or "firstwright"
+    if Path(data_dir or os.environ.get("CLAUDE_PLUGIN_DATA") or "").name == f"{name}-inline":
+        return [f"Plugin folder: {root}, loaded with --plugin-dir; agents may not edit it."], INFO
+    folders = installed_folders(config, name)
+    if not folders:
+        return [f"Plugin folder: {root}; no installed copy found."], INFO
+    if root in folders:
+        return [f"Plugin folder: {root}, the installed copy: ok."], OK
+    installed = ", ".join(sorted(str(f) for f in folders))
+    return [
+        f"Plugin folder: this session runs firstwright from {root}, but the installed copy is {installed}.",
+        "  The session started before the install changed; restart Claude Code to load the installed copy.",
+        f"  Until then the guard keeps agents out of {root}.",
+    ], WARN
+
+
 PYTHON_MIN = (3, 10)
 # What scripts/launch.sh tries, in order; keep the two in step.
 PYTHON_CANDIDATES = (("python3",), ("python",), ("py", "-3"))
@@ -589,6 +655,7 @@ def main(argv=None):
 
     checks = [
         flagged("claude_version", section_version(args.claude_version), "unknown", "too old"),
+        plain("plugin_folder", *section_plugin_folder(data_dir=os.environ.get("CLAUDE_PLUGIN_DATA"))),
         flagged("python", section_python(beats), "WARNING"),
         plain("hooks", section_hooks(session, beats)),
         flagged("policy", section_policy() + section_guard() + section_role_maps(),
