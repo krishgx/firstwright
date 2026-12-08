@@ -53,10 +53,16 @@ The script works in a fixed order.
 
 It refuses, applies nothing, and keeps the worktree when any of these is true:
 - its branch is not at the worktree's HEAD, so deleting the branch could lose commits;
-- an edit does not apply cleanly to the main checkout (a conflict);
+- a path the agent changed also has uncommitted changes in the main checkout (it lists them and never touches that work);
+- an edit conflicts with the main checkout, even after a three-way merge onto its newer commits (it lists the conflicted files);
 - a new file already exists in the main checkout with different content;
-- the worktree holds a git-ignored path, such as private notes, that the diff cannot carry and that is not expected build output (`node_modules`, `.next`, `.wxt`, `dist`, `build`, `__pycache__`, `.ruff_cache`, `next-env.d.ts`, `*.log` and similar, at any depth).
+- the worktree holds a git-ignored path, such as private notes, that the diff cannot carry.
 
+Unrelated uncommitted changes in the main checkout do not block the merge.
+An edit whose context moved is merged three-way when that leaves no conflict, and it lands unstaged like any other edit.
+Expected build output (`node_modules`, `.next`, `.output`, `.temp`, `.wxt`, `dist`, `build`, `__pycache__`, `.ruff_cache`, `next-env.d.ts`, `*.log` and similar, at any depth) is fine to lose.
+A git-ignored file identical to the one in the main checkout, such as `.env.local`, is skipped and reported.
+A git-ignored `AGENTS.md` or `CLAUDE.md` that holds only the block Next.js generates is skipped and reported; any other ignored instruction file refuses.
 Symlinked new files are never copied; they are reported as `skip symlink` and the merge goes on.
 
 To resolve a refusal by hand:

@@ -500,6 +500,247 @@ def test_into_refuses_bad_targets(repo, tmp_path, git_env):
     assert kept(r)
 
 
+def test_overlap_with_uncommitted_target_work_applies_nothing(repo):
+    r = repo
+    (r.wt / "a.txt").write_text("one\nTWO\nthree\n")
+    (r.wt / "x.txt").write_text("agent x\n")
+    r.git(r.wt, "add", "-A")
+    r.git(r.wt, "commit", "-q", "-m", "agent commit")
+    (r.wt / "b.txt").write_text("agent bee\n")
+    (r.wt / "n.txt").write_text("new\n")
+    (r.main / "b.txt").write_text("user bee\n")  # the user's own uncommitted work
+    (r.main / "x.txt").write_text("user x\n")  # untracked in main
+    (r.main / "d.txt").write_text("unrelated\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "nothing applied" in proc.stderr
+    assert "uncommitted changes" in proc.stdout
+    assert "  b.txt" in proc.stdout and "  x.txt" in proc.stdout
+    assert "  d.txt" not in proc.stdout
+    assert (r.main / "b.txt").read_text() == "user bee\n"
+    assert (r.main / "x.txt").read_text() == "user x\n"
+    assert (r.main / "a.txt").read_text() == "one\ntwo\nthree\n"
+    assert not (r.main / "n.txt").exists()
+    assert kept(r)
+
+
+def test_rename_of_a_file_with_uncommitted_target_work_applies_nothing(repo):
+    r = repo
+    r.git(r.wt, "mv", "b.txt", "renamed.txt")
+    r.git(r.wt, "commit", "-q", "-m", "agent rename")
+    (r.main / "b.txt").write_text("user bee\n")  # the user's own uncommitted work
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "  b.txt" in proc.stdout
+    assert (r.main / "b.txt").read_text() == "user bee\n"
+    assert not (r.main / "renamed.txt").exists()
+    assert kept(r)
+
+
+def test_rename_merges_as_delete_and_add(repo):
+    r = repo
+    before = (r.main / "b.txt").read_text()
+    r.git(r.wt, "mv", "b.txt", "renamed.txt")
+    r.git(r.wt, "commit", "-q", "-m", "agent rename")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not (r.main / "b.txt").exists()
+    assert (r.main / "renamed.txt").read_text() == before
+
+
+def test_unrelated_uncommitted_target_work_still_merges(repo):
+    r = repo
+    (r.wt / "b.txt").write_text("changed\n")
+    (r.wt / "n.txt").write_text("new\n")
+    (r.main / "d.txt").write_text("user dee\n")
+    (r.main / "mine.txt").write_text("user file\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (r.main / "b.txt").read_text() == "changed\n"
+    assert (r.main / "d.txt").read_text() == "user dee\n"
+    assert (r.main / "mine.txt").read_text() == "user file\n"
+    assert not r.wt.exists()
+
+
+def test_into_overlap_with_uncommitted_target_work_applies_nothing(repo, tmp_path):
+    r = repo
+    into = tmp_path / "integration"
+    r.git(r.main, "worktree", "add", "-q", "-b", "integration", str(into))
+    (r.wt / "c.txt").unlink()
+    (into / "c.txt").write_text("into sea\n")
+    (into / "d.txt").write_text("unrelated\n")
+
+    proc = r.run("--into", str(into), str(r.wt))
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "  c.txt" in proc.stdout and "  d.txt" not in proc.stdout
+    assert (into / "c.txt").read_text() == "into sea\n"
+    assert kept(r)
+
+
+def test_output_and_temp_build_dirs_at_any_depth_are_fine(repo):
+    r = repo
+    app = r.wt / "apps" / "site"
+    for name in (".output", ".temp"):
+        (app / name / "server").mkdir(parents=True)
+        (app / name / "server" / "index.mjs").write_text("x\n")
+    (app / ".gitignore").write_text(".output/\n.temp/\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not (r.main / "apps" / "site" / ".output").exists()
+    assert not r.wt.exists()
+
+
+def test_ignored_file_identical_in_target_is_skipped(repo):
+    r = repo
+    (r.main / "notes").mkdir()
+    (r.main / "notes" / ".env.local").write_text("KEY=1\n")
+    (r.wt / "notes").mkdir()
+    (r.wt / "notes" / ".env.local").write_text("KEY=1\n")
+    (r.wt / "b.txt").write_text("changed\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "skip" in proc.stdout and ".env.local" in proc.stdout
+    assert (r.main / "b.txt").read_text() == "changed\n"
+    assert not r.wt.exists()
+
+
+def test_ignored_file_differing_from_target_still_refuses(repo):
+    r = repo
+    (r.main / "notes").mkdir()
+    (r.main / "notes" / ".env.local").write_text("KEY=1\n")
+    (r.wt / "notes").mkdir()
+    (r.wt / "notes" / ".env.local").write_text("KEY=2\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 1
+    assert "notes" in proc.stdout
+    assert (r.main / "notes" / ".env.local").read_text() == "KEY=1\n"
+    assert kept(r)
+
+
+NEXTJS_RULES = (
+    "<!-- BEGIN:nextjs-agent-rules -->\n"
+    "# This is NOT the Next.js you know\n\n"
+    "This version has breaking changes — APIs, conventions, and file structure may all differ"
+    " from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before"
+    " writing any code. Heed deprecation notices.\n"
+    "<!-- END:nextjs-agent-rules -->\n"
+)
+
+
+def test_generated_nextjs_agent_rules_are_skipped(repo):
+    r = repo
+    web = r.wt / "apps" / "web"
+    web.mkdir(parents=True)
+    (web / ".gitignore").write_text("AGENTS.md\nCLAUDE.md\n")
+    (web / "AGENTS.md").write_text("\n" + NEXTJS_RULES + "\n", encoding="utf-8")
+    (web / "CLAUDE.md").write_text(NEXTJS_RULES, encoding="utf-8")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.stdout.count("skip generated Next.js agent rules: apps/web/AGENTS.md") == 1
+    assert proc.stdout.count("skip generated Next.js agent rules: apps/web/CLAUDE.md") == 1
+    assert (r.main / "apps" / "web" / ".gitignore").exists()
+    assert not (r.main / "apps" / "web" / "AGENTS.md").exists()
+    assert not (r.main / "apps" / "web" / "CLAUDE.md").exists()
+    assert not r.wt.exists()
+
+
+def test_other_ignored_instruction_file_still_refuses(repo):
+    r = repo
+    (r.wt / ".gitignore").write_text("notes/\n*.log\nnode_modules/\n__pycache__/\nCLAUDE.md\n")
+    (r.wt / "CLAUDE.md").write_text(NEXTJS_RULES + "\nMy own rules.\n", encoding="utf-8")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 1
+    assert "CLAUDE.md" in proc.stdout
+    assert not (r.main / "CLAUDE.md").exists()
+    assert kept(r)
+
+
+def _diverge_for_three_way(r):
+    """main and the worktree change lines close enough to break plain context, not to conflict."""
+    lines = [f"l{i}\n" for i in range(1, 13)]
+    (r.main / "long.txt").write_text("".join(lines))
+    r.git(r.main, "add", "long.txt")
+    r.git(r.main, "commit", "-q", "-m", "long file")
+    r.git(r.wt, "merge", "-q", "--ff-only", "main")
+    main_lines, wt_lines = list(lines), list(lines)
+    main_lines[4] = "MAIN5\n"
+    wt_lines[7] = "AGENT8\n"
+    (r.main / "long.txt").write_text("".join(main_lines))
+    r.git(r.main, "commit", "-q", "-am", "main moves on")
+    (r.wt / "long.txt").write_text("".join(wt_lines))
+    merged = list(lines)
+    merged[4], merged[7] = "MAIN5\n", "AGENT8\n"
+    return "".join(main_lines), "".join(merged)
+
+
+def test_edits_that_need_a_three_way_merge_land_unstaged(repo):
+    r = repo
+    _, merged = _diverge_for_three_way(r)
+    (r.wt / "b.txt").write_text("changed\n")
+
+    dry = r.run("--dry-run", str(r.wt))
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert r.git(r.main, "status", "--porcelain") == ""
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (r.main / "long.txt").read_text() == merged
+    assert (r.main / "b.txt").read_text() == "changed\n"
+    assert sorted(r.git(r.main, "status", "--porcelain").splitlines()) == [" M b.txt", " M long.txt"]
+    assert not r.wt.exists()
+
+
+def test_three_way_conflict_applies_nothing_and_leaves_the_index_alone(repo):
+    r = repo
+    main_text, _ = _diverge_for_three_way(r)
+    (r.wt / "long.txt").write_text((r.wt / "long.txt").read_text().replace("l5\n", "AGENT5\n"))
+    (r.wt / "b.txt").write_text("changed\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "conflict" in proc.stdout and "  long.txt" in proc.stdout
+    assert (r.main / "long.txt").read_text() == main_text
+    assert r.git(r.main, "status", "--porcelain") == ""
+    assert kept(r)
+
+
+def test_failed_copy_after_three_way_apply_rolls_back_exactly(repo):
+    r = repo
+    main_text, _ = _diverge_for_three_way(r)
+    (r.main / "new").write_text("a file where the agent made a folder\n")
+    (r.wt / "new").mkdir()
+    (r.wt / "new" / "n.txt").write_text("cannot land\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert "rolled back" in proc.stderr
+    assert (r.main / "long.txt").read_text() == main_text
+    assert r.git(r.main, "status", "--porcelain") == "?? new\n"
+    assert kept(r)
+
+
 def test_usage_errors(repo, tmp_path):
     assert repo.run().returncode == 2
     missing = repo.run(str(tmp_path / "nope"))
@@ -508,3 +749,31 @@ def test_usage_errors(repo, tmp_path):
     plain.mkdir()
     not_git = repo.run(str(plain))
     assert not_git.returncode == 2 and "not inside a git worktree" in not_git.stderr
+
+
+def test_into_three_way_merge_lands_in_the_target_and_leaves_main_untouched(repo, tmp_path):
+    r = repo
+    lines = [f"l{i}\n" for i in range(1, 13)]
+    (r.main / "long.txt").write_text("".join(lines))
+    r.git(r.main, "add", "long.txt")
+    r.git(r.main, "commit", "-q", "-m", "long file")
+    into = tmp_path / "integration"
+    agent = tmp_path / "agent2"
+    r.git(r.main, "worktree", "add", "-q", "-b", "integration", str(into))
+    r.git(into, "worktree", "add", "-q", "-b", "agent2", str(agent), "integration")
+    into_lines, agent_lines = list(lines), list(lines)
+    into_lines[4], agent_lines[7] = "INTO5\n", "AGENT8\n"
+    (into / "long.txt").write_text("".join(into_lines))
+    r.git(into, "commit", "-q", "-am", "integration moves on")
+    (agent / "long.txt").write_text("".join(agent_lines))
+
+    proc = r.run("--into", str(into), str(agent))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    merged = list(lines)
+    merged[4], merged[7] = "INTO5\n", "AGENT8\n"
+    assert (into / "long.txt").read_text() == "".join(merged)
+    assert r.git(into, "status", "--porcelain") == " M long.txt\n"
+    assert (r.main / "long.txt").read_text() == "".join(lines)
+    assert r.git(r.main, "status", "--porcelain") == ""
+    assert not agent.exists()
