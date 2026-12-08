@@ -1,6 +1,6 @@
 {
   "name": "firstwright",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Orchestrated multi-agent workflow for Claude Code: a developer, reviewers, a tester and a designer with a shared policy and a tool guard.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",

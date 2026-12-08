@@ -426,6 +426,35 @@ TABLES = {
     "ln": T(f="-bdFfhiLnPrsTvw " + _HV + " --directory --force --interactive --logical "
               "--no-dereference --physical --relative --symbolic --no-target-directory "
               "--verbose", v="-St --suffix --target-directory", o="--backup"),
+    # Not on the built-in lists; read when a guard.json adds it, so a hidden or abbreviated
+    # option cannot make hard links (`--link-dest`). Its folders are checked in guard.py.
+    "rsync": T(
+        f="-vqcarRbulLkKHpEAXogDtUNOJSnWxyCzPimhs8460IFV " + _HV + " --verbose --quiet "
+          "--no-motd --checksum --archive --recursive --relative --no-implied-dirs --backup "
+          "--update --inplace --append --append-verify --dirs --old-dirs --mkpath --links "
+          "--copy-links --copy-unsafe-links --safe-links --munge-links --copy-dirlinks "
+          "--keep-dirlinks --hard-links --perms --executability --acls --xattrs --owner --group "
+          "--devices --copy-devices --write-devices --specials --times --atimes --open-noatime "
+          "--crtimes --omit-dir-times --omit-link-times --super --fake-super --sparse "
+          "--preallocate --dry-run --whole-file --one-file-system --existing --ignore-existing "
+          "--remove-source-files --delete --delete-before --delete-during --delete-delay "
+          "--delete-after --delete-excluded --ignore-missing-args --delete-missing-args "
+          "--ignore-errors --force --partial --delay-updates --prune-empty-dirs --numeric-ids "
+          "--ignore-times --size-only --fuzzy --compress --old-compress --new-compress "
+          "--cvs-exclude --from0 --protect-args --secluded-args --trust-sender --stats "
+          "--8-bit-output --human-readable --progress --itemize-changes --list-only --ipv4 "
+          "--ipv6 --blocking-io --msgs2stderr --fsync --apple-xattrs",
+        v="-BefTM@ --rsh --rsync-path --info --debug --stderr --backup-dir --suffix --chmod "
+          "--chown --usermap --groupmap --timeout --contimeout --block-size --max-delete "
+          "--max-size --min-size --max-alloc --partial-dir --temp-dir --compare-dest "
+          "--copy-dest --link-dest --compress-choice --zc --compress-level --zl "
+          "--skip-compress --checksum-choice --cc --checksum-seed --filter --exclude "
+          "--exclude-from --include --include-from --files-from --address --port --sockopts "
+          "--outbuf --out-format --log-format --log-file --log-file-format --password-file "
+          "--bwlimit --stop-after --stop-at --time-limit --write-batch --only-write-batch "
+          "--read-batch --protocol --iconv --modify-window --remote-option --copy-as "
+          "--early-input",
+        negate=True),
     "chmod": T(f="-cfhHLPRvECNiI " + _HV + " --changes --silent --quiet --verbose "
                  "--no-preserve-root --preserve-root --recursive", v="--reference",
                operand=r"-[rwxXst]+"),

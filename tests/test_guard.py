@@ -1604,6 +1604,453 @@ def test_ticket_files_stay_writable(guard, root, config):
     assert outcome(result) == "allow"
 
 
+# --- Claude Code's own plugin files and settings ------------------------------------
+
+
+@pytest.fixture
+def claude(root, sandbox):
+    """Claude Code's user folder and `~/.claude.json` (in the sandbox home), the repo's
+    `.claude/` and `.mcp.json`, with scratch links into them and a scratch folder that would
+    land a `.claude/settings.json`."""
+    repo, scratch = Path(root) / "repo", Path(root) / "scratch"
+    user = sandbox.home / ".claude"
+    (user / "plugins" / "cache" / "x").mkdir(parents=True)
+    (user / "settings.json").write_text("{}")
+    (sandbox.home / ".claude.json").write_text("{}")
+    (repo / ".claude" / "agents").mkdir(parents=True)
+    (repo / ".claude" / "worktrees").mkdir()
+    (repo / ".claude" / "settings.json").write_text("{}")
+    (repo / ".mcp.json").write_text("{}")
+    (scratch / "claudelink").symlink_to(user / "plugins")
+    (scratch / "settingslink").symlink_to(repo / ".claude" / "settings.json")
+    (scratch / "mcplink").symlink_to(repo / ".mcp.json")
+    (scratch / "userjsonlink").symlink_to(sandbox.home / ".claude.json")
+    (scratch / "evilclaude" / ".claude").mkdir(parents=True)
+    (scratch / "evilclaude" / ".claude" / "settings.json").write_text("{}")
+    yield sandbox
+    for link in ("claudelink", "settingslink", "mcplink", "userjsonlink"):
+        (scratch / link).unlink()
+    shutil.rmtree(scratch / "evilclaude")
+    shutil.rmtree(repo / ".claude")
+    (repo / ".mcp.json").unlink()
+
+
+def fill_claude(text, root, sandbox, tool="Bash"):
+    """`fill` plus @P@ (CLAUDE_PROJECT_DIR), @D@ (plugin data) and @PR@ (plugin root)."""
+    form = shell_path if tool == "Bash" else str
+    for mark, path in (("@PR@", PLUGIN_ROOT), ("@P@", sandbox.project), ("@D@", sandbox.data)):
+        text = text.replace(mark, form(path))
+    return fill(text, root, sandbox.home, tool=tool)
+
+
+CLAUDE_WRITES = [
+    "echo x > @H@/.claude/settings.json",
+    "echo x > @H@/.claude/settings.local.json",
+    "cp x @H@/.claude/plugins/installed_plugins.json",
+    "rm -rf @H@/.claude/plugins/cache",
+    "rm -rf @H@/.claude",
+    "echo x > .claude/settings.json",
+    "echo x > .claude/settings.local.json",
+    "rm -rf .claude",
+    "mv .claude old",
+    "git mv x .claude/settings.json",
+    f"cp -R {R}/scratch/evilclaude/ .",
+    "echo x > @P@/.claude/settings.local.json",
+    "echo x > @D@/state.json",
+    "rm -rf @D@",
+    "echo x > @PR@/scripts/guard.py",
+    f"echo x > {R}/scratch/claudelink/x.json",
+    f"echo x > {R}/scratch/settingslink",
+    "echo x > .CLAUDE/Settings.json",
+    "echo x > @H@/.Claude/PLUGINS/x.json",
+    "rm -rf .CLAUDE",
+    "echo x > CLAUDE~1/settings.json",
+    "echo x > .claude:x/settings.json",
+    "echo x > '.claude./settings.json'",
+    "echo x > .claude/agents/x.md",
+    "mkdir -p .claude/commands",
+    "echo x > @P@/.claude/agents/x.md",
+    "echo x > @H@/.claude/agents/x.md",
+    "echo x > @H@/.claude/CLAUDE.md",
+    "echo x > @H@/.claude.json",
+    "cp x @H@/.CLAUDE.JSON",
+    "echo x > '@H@/.claude.json:x'",
+    "echo x > @H@/CLAUDE~1.JSO",
+    f"echo x > {R}/scratch/userjsonlink",
+    "echo x > .mcp.json",
+    "rm .mcp.json",
+    "echo x > @P@/.mcp.json",
+    "echo x > .MCP.JSON",
+    "echo x > '.mcp.json.'",
+    "echo x > '.mcp.json::$DATA'",
+    "echo x > MCP~1.JSO",
+    f"echo x > {R}/scratch/mcplink",
+]
+
+
+@pytest.mark.parametrize("mode", ["readonly", "exec", "dev"])
+@pytest.mark.parametrize("command", CLAUDE_WRITES)
+def test_no_role_may_write_claude_configuration_from_the_shell(guard, root, claude, mode, command):
+    role, _ = MODE_ROLE[mode]
+    cmd = fill_claude(command, root, claude)
+    result = guard(payload(role, "Bash", cmd, f"{root}/repo"))
+    assert outcome(result) == "block"
+    if mode == "dev":
+        assert "Claude Code's configuration" in reason(result)
+
+
+CLAUDE_EDITS = [
+    "@H@/.claude/settings.json", "@H@/.claude/settings.local.json",
+    "@H@/.claude/plugins/cache/x/plugin.json", ".claude/settings.json", ".claude/settings.local.json",
+    "@P@/.claude/settings.json", "@D@/state.json", "@PR@/hooks/hooks.json",
+    "@R@/scratch/claudelink/x.json", "@R@/scratch/settingslink", ".CLAUDE/SETTINGS.JSON",
+    "@H@/.Claude/Plugins/x.json", "CLAUDE~1/settings.json", ".claude:x/settings.json",
+    ".claude/agents/x.md", ".claude/commands/go.md", "@P@/.claude/skills/s/SKILL.md",
+    "@H@/.claude/agents/x.md", "@H@/.claude.json", "@H@/.Claude.Json", "@H@/.claude.json:x",
+    "@H@/CLAUDE~1.JSO", "@R@/scratch/userjsonlink", ".mcp.json", "@P@/.mcp.json", ".Mcp.Json",
+    ".mcp.json::$DATA", "MCP~1.JSO", "@R@/scratch/mcplink",
+]
+
+
+@pytest.mark.parametrize("tool", EDIT_TOOLS)
+@pytest.mark.parametrize("path", CLAUDE_EDITS)
+def test_no_role_may_edit_claude_configuration(guard, root, claude, tool, path):
+    target = fill_claude(path, root, claude, tool=tool)
+    for role in ("fullstack-developer", "test-automator", "ui-designer", "surgeon-reviewer"):
+        result = guard(edit_payload(role, tool, target, f"{root}/repo"))
+        assert outcome(result) == "block", (role, target)
+        if role != "surgeon-reviewer":
+            assert "Claude Code's configuration" in reason(result), (role, target)
+            assert "agents may not change their own limits" in reason(result)
+
+
+@pytest.fixture
+def both(root, claude, config):
+    """The `claude` and `config` fixtures plus files a pattern can match in them."""
+    repo = Path(root) / "repo"
+    (repo / ".claude" / "settings.local.json").write_text("{}")
+    (repo / ".firstwright" / "guard.json").write_text("{}")
+    yield claude
+
+
+# Globs reach git twice: the shell expands unquoted ones, and git expands `*?[\` in a
+# pathspec itself (its `*` crosses `/`), quoted or not, plus `:(magic)` prefixes.
+GIT_PATH_BYPASSES = [
+    "git mv -f x .clau[d]e/settings.json",
+    "git rm .claude/settings.js*",
+    "git rm .claude/settings.local.jso?",
+    "git rm -r .cl*",
+    "git rm ':(glob).claude/**'",
+    "git rm ':/.claude/settings.json'",
+    "git rm ':!src'",
+    "git rm ':^src'",
+    "git rm '.claude/*'",
+    "git rm -r '.cl*'",
+    "git rm '*.json'",
+    "git rm '.CLAUDE/*'",
+    "git rm '.clau[^x]e/settings.json'",
+    "git rm '.cl[[:alpha:]]ude/settings.json'",
+    "git rm '.clau\\de/settings.json'",
+    "git rm .mcp.jso[n]",
+    "git rm '.mcp.*'",
+    "git rm .firstwright/guard.js*",
+    "git rm -r '.firstw*'",
+    "git mv '.firstwright/[g]uard.json' x",
+    "cd src && git rm '../.cl*'",
+    "git rm --pathspec-from-file=list.txt",
+    "git rm --pathspec-from-file list.txt",
+    "git rm $(git ls-files .claude)",
+    # after `--` every word is a path, a leading `-` too; git drops `-x/..` textually
+    "git mv -f -- mine.json -x/../.firstwright/guard.json",
+    "git mv -f -- mine.json -x/../.claude/settings.json",
+    "git rm -- -x/../.claude/settings.json",
+    # git reads pathspecs from the work tree's root when it starts outside it
+    "git --work-tree=.claude rm -f settings.json",
+    "git --work-tree=.claude mv a b",
+    "git --git-dir=.git --work-tree=.firstwright rm guard.json",
+    "git --work-tree .claude rm settings.json",
+    "git --work-tree=.claude add -A",
+    "git --work-tree=src rm ../.claude/settings.json",
+    # git resolves a relative work tree after every `-C`
+    "git --work-tree=../.claude -C src rm settings.json",
+    # a separate-word folder the shell expands before git reads it
+    "git --work-tree .cl* rm settings.json",
+    "git --work-tree .fir* rm guard.json",
+    "git --work-tree .c[l]aude rm settings.json",
+    "git --work-tree .claud? rm settings.json",
+    "git --work-tree .{c,x}laude rm settings.json",
+    "git {--work-tree=.claude,rm,-f,settings.json}",
+    "git --work-tree $'.claude' rm settings.json",
+    "git --work-tree ~/.claude rm settings.json",
+    "git -C .cl* rm settings.json",
+    "git -C .claud? rm settings.json",
+    "git -C .c[l]aude rm settings.json",
+    "git -C .{c,x}laude rm settings.json",
+    "git -C $'.claude' rm settings.json",
+    "git -C ~/.claude rm settings.json",
+    "git --git-dir .g* --work-tree .cl* rm settings.json",
+    "git --git-dir ~/.claude rm src/a.js",
+    "git --git-dir .claud? rm src/a.js",
+    "git --git-dir .{c,x}laude rm src/a.js",
+    "git --work-tree=.cl* rm settings.json",
+    # `git diff --output` writes its file
+    "git diff --output=.claude/settings.json",
+    "git diff --output .claude/settings.json",
+    "git diff --output .cl*/settings.json",
+]
+
+
+@pytest.mark.parametrize("mode", ["readonly", "exec", "dev"])
+@pytest.mark.parametrize("command", GIT_PATH_BYPASSES)
+def test_git_rm_and_mv_patterns_cannot_reach_protected_configuration(guard, root, both, mode, command):
+    role, _ = MODE_ROLE[mode]
+    result = guard(payload(role, "Bash", command, f"{root}/repo"))
+    assert outcome(result) == "block"
+    if mode == "dev":
+        assert re.search(r"configuration|pathspec magic|from a file|cannot (read|match)", reason(result))
+
+
+HARD_LINKS = [
+    "ln .claude/settings.json @R@/scratch/h1",
+    "cp -l .claude/settings.json @R@/scratch/h2",
+    "cp -al .claude @R@/scratch/h3",
+    "cp --link -R .firstwright @R@/scratch/h4",
+    "ln .firstwright/guard.json @R@/scratch/h5",
+    "ln .mcp.json @R@/scratch/h6",
+    "ln -t @R@/scratch .mcp.json",
+    "ln .clau*/settings.json @R@/scratch/h7",
+    "ln .claude/settings.json",
+    # BSD ln stops reading options at the first operand: `-s` there is a file name
+    "ln .claude/settings.json -s",
+    "ln .claude/settings.json -s @R@/scratch/h8",
+    "ln .claude/settings.json --symbolic @R@/scratch/h9",
+    "ln -f .claude/settings.json -s",
+    "ln -- .claude/settings.json -s",
+    "ln -- -s .claude/settings.json",
+    "F=.claude/settings.json && ln $F -s",
+]
+
+
+@pytest.mark.parametrize("mode", ["readonly", "exec", "dev"])
+@pytest.mark.parametrize("command", HARD_LINKS)
+def test_no_role_may_hard_link_protected_configuration(guard, root, both, mode, command):
+    role, _ = MODE_ROLE[mode]
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
+    assert outcome(result) == "block"
+    if mode == "dev":
+        assert "configuration" in reason(result)
+
+
+def test_hard_links_to_a_protected_folder_in_the_project_are_blocked(guard, root, both):
+    """The plugin's data folder (like its root) may sit inside the project; `rsync
+    --link-dest` hard-links from its folder, relative to the destination."""
+    data = Path(root) / "repo" / "plugdata"
+    data.mkdir()
+    try:
+        both.project_config.mkdir()
+        (both.project_config / "guard.json").write_text(json.dumps({"allow": {"dev": ["rsync"]}}))
+        env = {"CLAUDE_PLUGIN_DATA": str(data)}
+        for cmd in ("cp -al plugdata @R@/scratch/h10", "ln plugdata/x @R@/scratch/h11",
+                    "rsync -r --link-dest=@R@/repo/plugdata src/ @R@/scratch/h12",
+                    # relative to the destination folder, as rsync reads it
+                    "rsync -r --link-dest ../../repo/.claude src/ @R@/scratch/h13",
+                    "rsync -r --link-dest=../../repo/.mcp.json src/ @R@/scratch/h14"):
+            result = guard(payload("fullstack-developer", "Bash", fill(cmd, root), f"{root}/repo"), env=env)
+            assert outcome(result) == "block", cmd
+        cmd = fill("rsync -r --link-dest=../../repo/tests src/ @R@/scratch/new", root)
+        assert outcome(guard(payload("fullstack-developer", "Bash", cmd, f"{root}/repo"), env=env)) == "allow"
+    finally:
+        shutil.rmtree(data)
+
+
+# A word the guard cannot read may be a hard-link option (`F=-l` set where the guard
+# cannot see it), so commands that can link fail closed on one.
+HIDDEN_LINK_OPTIONS = [
+    "export F=-l && cp $F .claude/settings.json @R@/scratch/h",
+    "cp $(echo -l) .claude/settings.json @R@/scratch/h",
+    'cp "$F" .claude/settings.json @R@/scratch/h',
+    "cp -a$F .claude @R@/scratch/h",
+    "export F=-al && cp $F .claude @R@/scratch/h",
+    "export F=-l && cp $F .claude/settings.json src/h",
+    "ln $F .claude/settings.json @R@/scratch/h",
+    "ln $F .claude/settings.json x",
+    "export F=-x && tar $F -f @R@/scratch/a.tar -C @R@/scratch",
+    # an unquoted expansion splits on spaces, and GNU cp reads options after operands
+    "F=$(printf 'a -l'); cp x$F .claude/settings.json src/h",
+    "cp x$F .claude/settings.json @R@/scratch/h",
+    "cp x${F} .claude/settings.json src/h",
+    "ln x$F .claude/settings.json src/h",
+    "ln $F -s",
+    "ln .claude/settings.json x$F -s",
+]
+HIDDEN_RSYNC_LINKS = [
+    "rsync -r --link-dest=$PWD/.claude src/ @R@/scratch/out/",
+    "rsync -r --link-dest=$CLAUDE_PROJECT_DIR/.claude src/ @R@/scratch/out/",
+    "rsync -r --link-dest=$CLAUDE_CONFIG_DIR src/ @R@/scratch/out/",
+    "export X=../.claude && rsync -r --link-dest=$X src/ @R@/scratch/out/",
+    'rsync -r --link-dest="$(pwd)/.claude" src/ @R@/scratch/out/',
+    "rsync -r --link-dest $X src/ @R@/scratch/out/",
+    "rsync -r $F src/ @R@/scratch/out/",
+    "rsync -r --link-d=../../repo/.claude src/ @R@/scratch/out/",
+    "rsync -r --link-de=../../repo/.claude src/ @R@/scratch/out/",
+    "rsync -r --bogus src/ @R@/scratch/out/",
+    "rsync -rQ src/ @R@/scratch/out/",
+    "rsync -a --link-dest=$PWD/.claude src/ out/",
+]
+
+
+@pytest.mark.parametrize("mode", ["readonly", "exec", "dev"])
+@pytest.mark.parametrize("command", HIDDEN_LINK_OPTIONS + HIDDEN_RSYNC_LINKS)
+def test_an_unreadable_word_cannot_hide_a_hard_link_option(guard, root, both, mode, command):
+    both.project_config.mkdir()
+    (both.project_config / "guard.json").write_text(
+        json.dumps({"allow": {m: ["rsync"] for m in ("readonly", "exec", "dev")}}))
+    role, _ = MODE_ROLE[mode]
+    result = guard(payload(role, "Bash", fill(command, root), f"{root}/repo"))
+    assert outcome(result) == "block"
+    assert "command list" not in reason(result)
+    if mode != "readonly":  # readonly may not extract with tar at all
+        assert re.search(r"cannot (read|resolve)|link|abbreviated|does not know", reason(result))
+
+
+@pytest.mark.parametrize("mode", ["readonly", "exec"])
+def test_a_readable_rsync_copy_into_scratch_stays_allowed(guard, root, both, mode):
+    both.project_config.mkdir()
+    (both.project_config / "guard.json").write_text(
+        json.dumps({"allow": {m: ["rsync"] for m in ("readonly", "exec", "dev")}}))
+    role, _ = MODE_ROLE[mode]
+    result = guard(payload(role, "Bash", fill("rsync -r src/ @R@/scratch/out/", root), f"{root}/repo"))
+    assert outcome(result) == "allow", reason(result)
+
+
+@pytest.mark.parametrize("command", [
+    "cp src/a.js src/b.js", "cp -R src out", 'F=src/a.js && cp "$F" out/', "ln -s x y",
+    "cp -al src out", "ln -s $F y", 'ln -sf "$X/node_modules" node_modules', "rsync -r --no-perms --exclude=node_modules src/ out/", "rsync -r src/ out/", "rsync -av --delete src/ out/",
+    "rsync -r --link-dest=../src src/ out/", "cp -- $F out/", "tar -cf @R@/scratch/a.tar src",
+    "ln -s -- $F y", "ln -sf -- x y", "ln -t src -s x", "ln -s src/a.js -f y",
+])
+def test_readable_copies_and_links_stay_allowed(guard, root, both, command):
+    both.project_config.mkdir()
+    (both.project_config / "guard.json").write_text(json.dumps({"allow": {"dev": ["rsync"]}}))
+    result = guard(payload("fullstack-developer", "Bash", fill(command, root), f"{root}/repo"))
+    assert outcome(result) == "allow", reason(result)
+
+
+@pytest.mark.parametrize("command", [
+    "git rm src/a.js", "git mv src/a.js src/b.js", "git rm -r --cached build", "git rm 'src/*.js'",
+    "git rm src/*.js", "git rm --cached '*.log'", "git rm -r 'tests/**'", "git mv src/a.js '.claude/worktrees/x/a.js'",
+    "ln src/a tests/hard", "ln @R@/repo/src/a @R@/scratch/hl", "cp -l src/a @R@/scratch/hl2",
+    "cp -al src @R@/scratch/hl3", "ln src/* @R@/scratch",
+    "git rm -- src/a.js", "git mv -- src/a.js src/b.js", "git -C src rm a.js", "git add -A",
+    "git --work-tree=. rm src/a.js", "git --work-tree=src rm a.js", "cd src && git --work-tree=.. rm a.js",
+    "git --work-tree . rm src/a.js", "git -C src rm a.js", "git -C 'sr*' status", "git diff --output=x.log",
+])
+def test_ordinary_git_paths_and_hard_links_stay_allowed(guard, root, both, command):
+    result = guard(payload("fullstack-developer", "Bash", fill(command, root), f"{root}/repo"))
+    assert outcome(result) == "allow"
+
+
+def test_claude_block_names_the_protected_path(guard, root, claude):
+    result = guard(edit_payload("fullstack-developer", "Write", ".claude/settings.json", f"{root}/repo"))
+    protected = os.path.join(os.path.realpath(root), "repo", ".claude")
+    assert f"Claude Code's configuration ('{protected}')" in reason(result)
+    result = guard(edit_payload("fullstack-developer", "Write", "MCP~1.JSO", f"{root}/repo"))
+    protected = os.path.join(os.path.realpath(root), "repo", ".mcp.json")
+    assert f"Claude Code's configuration ('{protected}')" in reason(result)
+
+
+@pytest.mark.parametrize("given, resolved", [
+    ("@R@/scratch/ccfg", "@R@/scratch/ccfg"),
+    ("~/ccfg", "@H@/ccfg"),
+    ("../scratch/ccfg", "@R@/scratch/ccfg"),  # against the hook's cwd, the repo
+])
+def test_claude_config_dir_moves_the_protected_folder(guard, root, claude, given, resolved):
+    env = {"CLAUDE_CONFIG_DIR": fill(given, root, claude.home, tool="Write")}
+    folder = fill(resolved, root, claude.home, tool="Write")
+    for target in (f"{folder}/settings.json", f"{folder}/plugins/x/a.json", f"{folder}/agents/x.md",
+                   f"{folder}/.claude.json", str(claude.home / ".claude.json")):
+        result = guard(edit_payload("fullstack-developer", "Write", target, f"{root}/repo"), env=env)
+        assert outcome(result) == "block", target
+        cmd = f"echo x > {shell_path(target)}"
+        assert outcome(guard(payload("fullstack-developer", "Bash", cmd, f"{root}/repo"), env=env)) == "block"
+    # the default folder is no longer Claude's, so scratch rules apply to it again
+    home_settings = str(claude.home / ".claude" / "settings.json")
+    result = guard(edit_payload("fullstack-developer", "Write", home_settings, f"{root}/repo"), env=env)
+    assert outcome(result) == "allow"
+
+
+def test_worktrees_ordinary_files_and_reads_stay_allowed(guard, root, claude):
+    cwd = f"{root}/repo"
+    for path in (".claude/worktrees/x/src/a.js", "src/a.js", "src/MCP~1.JSO", "src/.mcp.json.bak"):
+        assert outcome(guard(edit_payload("fullstack-developer", "Write", path, cwd))) == "allow", path
+    for cmd in ("mkdir -p .claude/worktrees/y", "cp src/a.js .claude/worktrees/x.txt",
+                "echo x > .claude/worktrees/x/run.log", "cp src/a.js src/b.js"):
+        result = guard(payload("fullstack-developer", "Bash", cmd, cwd))
+        assert outcome(result) == "allow", (cmd, reason(result))
+    for cmd in ("cat .claude/settings.json", "cat .mcp.json", fill("cat @H@/.claude.json", root, claude.home),
+                fill("cat @H@/.claude/settings.json", root, claude.home),
+                fill("ls @H@/.claude/plugins", root, claude.home)):
+        assert outcome(guard(payload("surgeon-reviewer", "Bash", cmd, cwd))) == "allow", cmd
+
+
+def test_a_developer_in_an_agent_worktree_may_write_its_files(guard, claude, tmp_path):
+    """An agent's git worktree lives in the project's `.claude/worktrees/`; inside it, the
+    work tree's own `.claude/` and `.mcp.json` and the main project's stay protected."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    main = tmp_path / "main"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["init", "-q", str(main)], check=True, env=env)
+    subprocess.run(git + ["-C", str(main), "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=env)
+    tree = main / ".claude" / "worktrees" / "x"
+    subprocess.run(git + ["-C", str(main), "worktree", "add", "-q", str(tree)], check=True, env=env)
+    (tree / "src").mkdir()
+    guard_env = {"CLAUDE_PROJECT_DIR": str(main)}
+    cwd = str(tree)
+    for tool in EDIT_TOOLS:
+        result = guard(edit_payload("fullstack-developer", tool, "src/a.js", cwd), env=guard_env)
+        assert outcome(result) == "allow", (tool, reason(result))
+    for cmd in ("cp README src/a.js", f"mkdir -p {shell_path(tree / 'src' / 'b')}", "echo x > src/a.log",
+                "git rm src/a.js", "git rm -- src/a.js", "git mv src/a.js src/b.js", "git add -A",
+                "git rm 'src/*.js'"):
+        result = guard(payload("fullstack-developer", "Bash", cmd, cwd), env=guard_env)
+        assert outcome(result) == "allow", (cmd, reason(result))
+    for target in (".claude/settings.json", ".mcp.json", str(main / ".claude" / "agents" / "x.md"),
+                   str(main / ".mcp.json")):
+        result = guard(edit_payload("fullstack-developer", "Write", target, cwd), env=guard_env)
+        assert outcome(result) == "block", target
+
+
+@pytest.mark.parametrize("mode", ["readonly", "exec", "dev"])
+def test_git_patterns_reach_protected_configuration_under_a_folder_with_glob_characters(
+        guard, claude, tmp_path, mode):
+    """The project's own folder is literal to git; only the typed pathspec is a pattern."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    main = tmp_path / "app [v2]"
+    subprocess.run(["git", "init", "-q", str(main)], check=True, env=env)
+    (main / ".claude").mkdir()
+    (main / ".claude" / "settings.json").write_text("{}")
+    (main / "src").mkdir()
+    (main / "src" / "a.js").write_text("x")
+    role, _ = MODE_ROLE[mode]
+    guard_env = {"CLAUDE_PROJECT_DIR": str(main)}
+    for cmd in ("git rm -r --cached '.cl*'", "git rm '.claude/*'", "cd src && git rm '../.cl*'"):
+        result = guard(payload(role, "Bash", cmd, str(main)), env=guard_env)
+        assert outcome(result) == "block", cmd
+    if mode == "dev":
+        result = guard(payload(role, "Bash", "git rm 'src/*.js'", str(main)), env=guard_env)
+        assert outcome(result) == "allow", reason(result)
+
+
+def test_ordinary_writes_stay_allowed_without_a_plugin_data_folder(guard, root, claude):
+    env = {"CLAUDE_PLUGIN_DATA": None}
+    cwd = f"{root}/repo"
+    assert outcome(guard(edit_payload("fullstack-developer", "Write", "src/a.js", cwd), env=env)) == "allow"
+    for cmd in ("cp src/a.js src/b.js", "echo x > src/a.log"):
+        assert outcome(guard(payload("fullstack-developer", "Bash", cmd, cwd), env=env)) == "allow", cmd
+    target = str(PLUGIN_ROOT / "scripts" / "guard.py")
+    assert outcome(guard(edit_payload("fullstack-developer", "Write", target, cwd), env=env)) == "block"
+
+
 # --- round 4A: letter case, git apply, runner global options -----------------------
 
 CASED_SELF_WRITES = [

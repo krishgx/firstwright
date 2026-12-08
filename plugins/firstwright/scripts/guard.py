@@ -46,8 +46,14 @@ a parse error) is blocked.
 
 Self-protection: no role may write firstwright's own configuration (the project's
 `.firstwright/` except `.firstwright/tickets/`, and the user's firstwright config
-folder) with any tool, by its given or link-resolved path, so an agent cannot widen its
-own limits.
+folder) or Claude Code's configuration (the Claude config folder, the user's
+`~/.claude.json`, this plugin's root and data folder, and the project's `.claude/` except
+`.claude/worktrees/` and its `.mcp.json`) with any tool, by its given, folder-resolved or
+link-resolved path, in any letter case or Windows alias, nor remove a folder holding
+them, nor hard-link them (`ln`, `cp -l`, `rsync --link-dest`), so an agent cannot widen
+its own limits. `git rm` and `git mv` paths are checked literally, by every shell glob
+match and as git's own pathspec patterns (which git expands even when quoted); pathspec
+magic (`:(glob)`, `:/`, `:!`), `--pathspec-from-file` and unreadable paths are refused.
 
 Write targets: a glob is checked against every file it matches (hidden ones included)
 and may never name `.git`. A link made earlier in the same command line (`ln`, `cp -R`,
@@ -76,10 +82,12 @@ import re
 import shutil
 import subprocess
 import sys
+from typing import NamedTuple
 
 import fwlib
 import guard_options
 import shellparse
+import slotlib
 from shellparse import Word
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
@@ -159,10 +167,12 @@ def workspace_rel(path, payload):
 
 
 # Windows reads a path part without its trailing dots and spaces (`.git.` is `.git`), reads
-# `name:stream` as a stream of `name`, and may give `.git` or `.firstwright` an 8.3 short
-# name (`GIT~1`, `FIRSTW~1`). Parts are compared in that form on every system.
+# `name:stream` as a stream of `name`, and may give `.git`, `.firstwright` or `.claude` an
+# 8.3 short name (`GIT~1`, `FIRSTW~1`, `CLAUDE~1`). Parts are compared in that form on
+# every system.
 GIT_NAMES = (".git",)
 CONFIG_NAMES = (".firstwright", "firstwright")
+CLAUDE_NAMES = (".claude",)
 _SHORT_NAME = re.compile(r"\.?([^~.]+)~[0-9]+(\.[^.]*)?")
 
 
@@ -226,40 +236,77 @@ def edit_paths(tool, inp):
     return paths
 
 
+class Protected(NamedTuple):
+    """A protected folder or file and whose it is: `firstwright` or `claude` (Claude Code)."""
+
+    root: str
+    owner: str
+
+
+# Claude Code's protected single files, also matched through a Windows alias of the last
+# part (`.mcp.json::$DATA`, `MCP~1.JSO`) in the folder that holds them.
+CLAUDE_FILES = (".mcp.json", ".claude.json")
+
+
 def _config_roots(payload):
-    """(folder, sub-folder agents may write or None) for firstwright's own configuration."""
+    """(folder or file, sub-folder agents may write or None, owner) for every configuration
+    no role may write: firstwright's own, and Claude Code's: its config folder, the user's
+    `~/.claude.json`, this plugin's root and data folder, and in each project root its
+    `.claude/` (except `.claude/worktrees/`, where agent worktrees live) and `.mcp.json`."""
     project = [os.path.join(workspace(payload), ".firstwright"), str(fwlib.project_folder())]
-    return [(p, "tickets") for p in project] + [(str(fwlib.user_config_dir()), None)]
+    own = [(p, "tickets") for p in project] + [(str(fwlib.user_config_dir()), None)]
+    claude = [(str(slotlib.claude_config_dir()), None),
+              (os.path.join(os.path.expanduser("~"), ".claude.json"), None),
+              (str(fwlib.plugin_root()), None)]
+    if fwlib.data_dir():
+        claude.append((str(fwlib.data_dir()), None))
+    for folder in (workspace(payload), str(fwlib.project_dir())):
+        claude += [(os.path.join(folder, ".claude"), "worktrees"),
+                   (os.path.join(folder, ".mcp.json"), None)]
+    return [(p, keep, "firstwright") for p, keep in own] + [(p, keep, "claude") for p, keep in claude]
 
 
 def protected_config(path, payload, whole=False):
-    """The firstwright config folder the absolute path is in (by its given, folder-resolved
-    and real path), else None; with `whole`, also when the path holds such a folder.
+    """The protected configuration (see _config_roots) the absolute path is in (by its
+    given, folder-resolved and real path), as a Protected, else None; with `whole`, also
+    when the path holds such a folder or file.
 
     Paths compare casefolded and without trailing dots and spaces per part: on
     case-insensitive volumes (APFS, NTFS) `.FIRSTWRIGHT` is the same folder, as `.firstwright.`
     is on Windows, and on other systems refusing them costs nothing. A part that could name
-    the config only through a Windows alias (`FIRSTW~1`, `.firstwright:x`) counts too."""
+    `.firstwright` or `.claude` only through a Windows alias (`FIRSTW~1`, `.claude:x`) counts
+    too, as does a last part that could name a protected file of CLAUDE_FILES in its folder
+    (`.mcp.json::$DATA`, `MCP~1.JSO`)."""
     roots = _config_roots(payload)
     parts = re.split(r"[\\/]", os.path.splitdrive(os.path.normpath(path))[1])
     if any(_win_alias(part, CONFIG_NAMES) for part in parts):
-        return roots[0][0]
+        return Protected(roots[0][0], "firstwright")
+    if any(_win_alias(part, CLAUDE_NAMES) for part in parts):
+        return Protected(str(slotlib.claude_config_dir()), "claude")
+    for name in CLAUDE_FILES:
+        if _win_alias(parts[-1], (name,)):
+            found = protected_config(os.path.join(os.path.dirname(os.path.normpath(path)), name), payload)
+            if found:
+                return found
     forms = {os.path.normpath(path), _canon(os.path.normpath(path)), os.path.realpath(path)}
     forms = {_win_form(form) for form in forms}
-    for root, keep in roots:
+    for root, keep, owner in roots:
         for r in {_win_form(os.path.normpath(root)), _win_form(os.path.realpath(root))}:
             for form in forms:
                 if fwlib._within(form, r):
                     if keep and fwlib._within(form, os.path.join(r, keep)):
                         continue
-                    return root
+                    return Protected(root, owner)
                 if whole and fwlib._within(r, form):
-                    return root
+                    return Protected(root, owner)
     return None
 
 
-def block_config(what, path, root):
-    block(f"{what} would change '{path}', which is firstwright's own configuration ('{root}'); "
+def block_config(what, path, found):
+    root, owner = found
+    what_it_is = ("Claude Code's configuration" if owner == "claude"
+                  else "firstwright's own configuration")
+    block(f"{what} would change '{path}', which is {what_it_is} ('{root}'); "
           "agents may not change their own limits. Ask the user to edit it.")
 
 
@@ -696,10 +743,36 @@ DEV_FILES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
 
 GLOB_CHARS = re.compile(r"[*?]|\[[^\]]+\]")
 MAX_GLOB_MATCHES = 10000
+# Characters that make a git pathspec a pattern git matches itself, quoted or not (a
+# backslash, its escape, too where it is not the path separator).
+GIT_WILD = re.compile(r"[*?[]")
+# A pattern character, or one made literal as `[*]`, `[?]` or `[[]`.
+_WILD_OR_ESCAPED = re.compile(r"\[[*?[]\]|[*?[]")
+
+
+def _glob_escape(path):
+    """`path` with its pattern characters made literal (the drive left as is)."""
+    drive, rest = os.path.splitdrive(path)
+    return drive + re.sub(r"([*?[])", r"[\1]", rest)
+
+
+def _glob_unescape(pattern):
+    return re.sub(r"\[([*?[])\]", r"\1", pattern)
+
+
+def _first_wild(pattern):
+    """Where the first pattern character not made literal by _glob_escape is, else None."""
+    for match in _WILD_OR_ESCAPED.finditer(pattern):
+        if len(match.group()) == 1:
+            return match.start()
+    return None
 # Options that make cp, rsync and tar create links in what they write.
 CP_LINKS = {"-s", "-l", "--symbolic-link", "--link"}
 CP_TREE = {"-R", "-r", "-a", "-d", "-P", "--recursive", "--archive", "--no-dereference"}
 RSYNC_LINKS = {"-a", "-l", "--archive", "--links", "--link-dest"}
+# Commands an option can make create hard links: a word the guard cannot read where an
+# option may stand could be that option, so read_table fails closed on one.
+LINK_COMMANDS = {"cp", "ln", "link", "rsync", "tar"}
 
 # Git subcommands that take `--output`: a substitution in their arguments could print it,
 # so only substitutions that print commit ids (merge-base, plain rev-list) may reach them.
@@ -841,6 +914,32 @@ def split_args(args, scope, values=()):
                 opts.append((name, None))
         i += 1
     return opts, ops
+
+
+def ln_symbolic(args, scope):
+    """True when `ln` surely makes symbolic links: `-s` or `--symbolic` comes before the
+    first operand and before `--`. BSD ln (and GNU's with POSIXLY_CORRECT) stops reading
+    options at the first operand, so a later `-s` is a file name and the link is hard."""
+    i = 0
+    while i < len(args):
+        text = scope.text(args[i])
+        if text is None or text in ("--", "-") or not text.startswith("-"):
+            return False
+        if text.startswith("--"):
+            name = text.partition("=")[0]
+            if name == "--symbolic":
+                return True
+            if name in ("--target-directory", "--suffix") and "=" not in text:
+                i += 1
+        else:
+            for j, letter in enumerate(text[1:], 1):
+                if letter == "s":
+                    return True
+                if letter in "tS":
+                    i += 0 if text[j + 1:] else 1
+                    break
+        i += 1
+    return False
 
 
 def tar_words(args, scope):
@@ -1700,6 +1799,9 @@ class Checker:
         longs = {k[2:] for k in known if k.startswith("--")}
         opts, ops = [], []
         i, only = 0, False
+        # `ln -s` makes only symbolic links (judged by their real path where used), so a
+        # word it cannot read there cannot turn on a hard link.
+        links = base in LINK_COMMANDS and not (base == "ln" and ln_symbolic(args, scope))
 
         def unknown(text):
             block(f"the guard does not know the `{base}` option `{text}`, so it cannot tell whether "
@@ -1716,11 +1818,14 @@ class Checker:
             word = args[i]
             text = scope.text(word)
             if text is None:
+                # A literal start does not help a command that makes links: the guard does
+                # not track quotes, and an unquoted expansion (`x$F`) splits into more words.
                 lead = word.segs[0] if word.segs else ("", "")
-                if table["risky"] and not only and not (
-                        lead[0] == "lit" and lead[1] and not lead[1].startswith("-")):
+                if (links or (table["risky"] and not (
+                        lead[0] == "lit" and lead[1] and not lead[1].startswith("-")))) and not only:
                     block(f"the guard cannot read an argument of `{base}` (`{word.raw}`), which could "
-                          "be an option that writes files or runs programs; write it out literally.")
+                          "be an option that writes files, makes hard links or runs programs; write "
+                          "it out literally, or put it after `--`.")
                 ops.append(word)
                 i += 1
                 continue
@@ -1908,7 +2013,7 @@ class Checker:
                 dests += [os.path.join(root, n) if n else root for n in names_made]
             # A symbolic link is judged by its real path wherever it is used later, so dev may
             # point one anywhere; a hard link is the file itself, so it must be the project's.
-            if self.mode == "dev" and not names & {"-s", "--symbolic"}:
+            if self.mode == "dev" and not ln_symbolic(args, scope):
                 for word in sources:
                     self.hard_link_source(base, word, cwd, scope)
         elif base == "cp":
@@ -1933,7 +2038,11 @@ class Checker:
         elif base in ("rsync", "ditto", "tar", "unzip"):
             trees = [w for w, kind in self.write_targets(base, args, scope) if kind == "tree"]
             if base == "rsync":
-                makes = bool({n for n, _ in split_args(args, scope, FILE_LAST["rsync"])[0]} & RSYNC_LINKS)
+                opts, ops = split_args(args, scope, FILE_LAST["rsync"])
+                makes = bool({n for n, _ in opts} & RSYNC_LINKS)
+                if self.mode == "dev":
+                    for word in [v for n, v in opts if n == "--link-dest"]:
+                        self.link_dest(word, ops, cwd, scope)
             elif base in ("tar", "unzip"):
                 makes = bool(trees)  # extracting
             if makes or base == "ditto":  # ditto keeps links; it is only tracked
@@ -2009,12 +2118,32 @@ class Checker:
                 block_config(f"`{what}`", path, root)
 
     def hard_link_source(self, base, word, cwd, scope):
-        text = scope.text(word)
+        """A hard link is the file itself: its source (every match of a glob, and anything
+        inside a folder) must be in the project and not protected configuration."""
+        text = scope.text(word) if word is not None else None
         if text is None:
-            block(f"`{base}` hard-links '{word.raw}', which the guard cannot resolve.")
-        if workspace_rel(self.resolve(text, cwd, f"`{base}` links"), self.payload) is None:
-            block(f"`{base}` would hard-link '{text}', which is outside the project's work tree or "
-                  "inside `.git`; writing to the link would change that file.")
+            block(f"`{base}` hard-links '{word.raw if word is not None else ''}', which the guard "
+                  "cannot resolve.")
+        path = self.resolve(text, cwd, f"`{base}` links")
+        for found in (self.expand(path, f"`{base}`") if word.glob else []) + [path]:
+            root = protected_config(found, self.payload, whole=True)
+            if root:
+                block_config(f"`{base}` (a hard link)", text if found == path else found, root)
+            if workspace_rel(found, self.payload) is None:
+                block(f"`{base}` would hard-link '{text}', which is outside the project's work tree or "
+                      "inside `.git`; writing to the link would change that file.")
+
+    def link_dest(self, word, ops, cwd, scope):
+        """`rsync --link-dest=DIR` hard-links from DIR, which is relative to the destination."""
+        text = scope.text(word) if word is not None else None
+        dest = scope.text(ops[-1]) if ops else None
+        if text is not None and not os.path.isabs(fwlib.native_path(text)):
+            if not dest:
+                block("`rsync --link-dest` gets a relative folder and a destination the guard cannot "
+                      "read; write both out literally.")
+            text = os.path.join(self.resolve(dest, cwd, "`rsync`"), fwlib.native_path(text))
+            word = Word.literal_word(text)
+        self.hard_link_source("rsync --link-dest", word, cwd, scope)
 
     def run_file(self, word, kind, cwd, scope, what):
         """A file run as code: a shell's script, `source`, a command named by its path.
@@ -2544,6 +2673,7 @@ class Checker:
 
     def git(self, args, cwd, scope):
         where = self.git_folder(cwd)
+        tree_word = None
         i = 0
         while i < len(args):
             text = scope.text(args[i])
@@ -2557,13 +2687,23 @@ class Checker:
             name, eq, value = text.partition("=") if text.startswith("--") else (text, "", "")
             if name in GIT_GLOBAL_WITH_VALUE:
                 word = Word.literal_word(value) if eq else (args[i + 1] if i + 1 < len(args) else None)
-                if name in GIT_LOCATIONS:
-                    where = self.git_location(name, word, where, scope)
+                # The shell expands an unquoted glob before git reads it (`--work-tree .cl*`).
+                if args[i].glob or (word is not None and word.glob):
+                    block(f"`git {name}` gets a folder with an unquoted glob, which the shell expands "
+                          "first and the guard cannot match exactly; name the folder literally.")
+                if name == "--work-tree":
+                    # git resolves it after every `-C` has moved it
+                    tree_word = word
+                elif name in GIT_LOCATIONS:
+                    path = self.git_location(name, word, where, scope)
+                    where = path if name == "-C" else where
                 i += 1 if eq else 2
                 continue
             if not text.startswith("-"):
                 break
             i += 1
+        if tree_word is not None:
+            where = self.git_work_tree(tree_word, where, scope)
         if i >= len(args):
             return
         sub = scope.text(args[i])
@@ -2591,12 +2731,7 @@ class Checker:
                 elif k + 1 < len(rest):
                     self.target(rest[k + 1], "content", cwd, scope, "git --output")
         if sub in ("rm", "mv"):
-            for text in texts:
-                if text and not text.startswith("-"):
-                    path = os.path.normpath(os.path.join(where, fwlib.native_path(text)))
-                    root = protected_config(path, self.payload, whole=True)
-                    if root:
-                        block_config(f"`git {sub}`", text, root)
+            self.git_paths(sub, rest, where, scope)
         if sub == "apply" and (None in texts or not _apply_reads_only(texts)):
             block("`git apply` may run only as `--check`, `--stat`, `--numstat` or `--summary` "
                   "(the patch's paths could change any file, firstwright's config included); "
@@ -2606,6 +2741,82 @@ class Checker:
         if listing and (None in texts or not listing(texts)):
             block(f"`git {sub}` is allowed only in its read-only listing form for this role; "
                   "the orchestrator owns git.")
+
+    def git_paths(self, sub, words, where, scope):
+        """`git rm` and `git mv` paths may not reach protected configuration: by the literal
+        path, by every match of a shell glob, nor by git's own pathspec patterns (`*?[\\`,
+        quoted or not, where `*` also crosses `/`); pathspec magic and paths read from a
+        file are refused, as is any path the guard cannot read."""
+        paths_only = False
+        for word in words:
+            text = scope.text(word)
+            if text is None:
+                block(f"`git {sub}` gets a path the guard cannot read (`{word.raw}`); write it out "
+                      "literally.")
+            if not paths_only and text == "--":
+                # after `--` every word is a path, one starting with `-` too
+                paths_only = True
+                continue
+            if not paths_only and text.startswith("--"):
+                name = text[2:].partition("=")[0]
+                if name and "pathspec-from-file".startswith(name):
+                    block(f"`git {sub} {text}` reads its paths from a file the guard cannot check; "
+                          "name the paths in the command.")
+                continue
+            if not paths_only and text.startswith("-"):
+                continue
+            if text.startswith(":"):
+                block(f"`git {sub} {text}` uses pathspec magic, which the guard cannot check; name "
+                      "the paths plainly.")
+            path = os.path.normpath(os.path.join(where, fwlib.native_path(text)))
+            for found in (self.expand(path, f"`git {sub}`") if word.glob else []) + [path]:
+                root = protected_config(found, self.payload, whole=True)
+                if root:
+                    block_config(f"`git {sub}`", text if found == path else found, root)
+            if GIT_WILD.search(text) or ("\\" in text and os.sep == "/"):
+                root = self.pathspec_reaches(sub, text, where)
+                if root:
+                    block_config(f"`git {sub}` (the pathspec pattern)", text, root)
+
+    def pathspec_reaches(self, sub, text, where):
+        """The protected configuration a git pathspec pattern (typed `text`, read from the
+        folder `where`) can match, checked against every existing file and folder in it,
+        else None. Only the typed text is a pattern: `where` is literal to git, even with
+        `*?[` in it. git's `*` crosses `/`; case is ignored (`--icase-pathspecs`,
+        case-insensitive volumes)."""
+        if ("\\" in text and os.sep == "/") or "[:" in text:
+            block(f"`git {sub} {text}` uses an escape or character class in its pattern, which the "
+                  "guard cannot match; name the paths plainly.")
+        # git drops `..` textually, so a `..` may cancel a part of `where` or of the pattern.
+        pattern = os.path.normpath(os.path.join(_glob_escape(where), fwlib.native_path(text)))
+        start = _first_wild(pattern)
+        if start is None:
+            return None
+        cut = pattern.rfind(os.sep, 0, start)
+        folder, tail = _glob_unescape(pattern[:cut]) or os.sep, pattern[cut + 1:]
+        patterns = {os.path.join(_glob_escape(f), tail).casefold().replace("[^", "[!")
+                    for f in (folder, os.path.realpath(folder))}
+        for root, keep, owner in _config_roots(self.payload):
+            for r in {os.path.normpath(root), os.path.realpath(root)}:
+                for pattern in patterns:
+                    fixed = _glob_unescape(pattern[:_first_wild(pattern)])
+                    folded = r.casefold()
+                    if not (folded.startswith(fixed) or fixed.startswith(folded + os.sep)):
+                        continue
+                    if any(fnmatch.fnmatchcase(p.casefold(), pattern) for p in self.tree(r, keep, sub)):
+                        return Protected(root, owner)
+        return None
+
+    def tree(self, top, keep, sub):
+        """`top` and every file and folder under it, except its `keep` sub-folder."""
+        found = [top]
+        for folder, dirs, files in os.walk(top):
+            if folder == top and keep in dirs:
+                dirs.remove(keep)
+            found += [os.path.join(folder, n) for n in dirs + files]
+            if len(found) > MAX_GLOB_MATCHES:
+                block(f"`git {sub}` uses a pattern over too many files to check; name the paths instead.")
+        return found
 
     def git_folder(self, cwd):
         """The folder git starts in; it must be inside the project's work tree."""
@@ -2619,7 +2830,7 @@ class Checker:
         return cwd
 
     def git_location(self, name, word, where, scope):
-        """The folder after `-C`; `--git-dir` and `--work-tree` are checked the same way."""
+        """The folder given to `-C`, `--git-dir` or `--work-tree`, which must be in the project."""
         text = scope.text(word) if word is not None else None
         if not text:
             block(f"the guard cannot read the folder given to `git {name}`; write it out literally.")
@@ -2628,7 +2839,19 @@ class Checker:
             block(f"`git {name} {text}` points git outside the project's work tree, where a repo's "
                   "own configuration could run programs; the orchestrator owns git.")
         self.use(path)
-        return path if name == "-C" else where
+        return path
+
+    def git_work_tree(self, word, where, scope):
+        """The folder git reads pathspecs from with `--work-tree`: the work tree's root when
+        git starts outside it, else `where`. A work tree in protected configuration is
+        refused outright, since every subcommand (`add -A` too) works on its files."""
+        tree = self.git_location("--work-tree", word, where, scope)
+        found = protected_config(tree, self.payload)
+        if found:
+            block_config("`git --work-tree`", tree, found)
+        if fwlib._within(os.path.realpath(where), os.path.realpath(tree)):
+            return where
+        return tree
 
     def in_project(self, path):
         return fwlib._within(os.path.realpath(path), self.root)

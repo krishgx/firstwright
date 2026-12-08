@@ -215,6 +215,7 @@ Run `/firstwright:doctor` at any time to check all of it.
 No.
 It stops honest out-of-role actions and common mistakes, such as a reviewer "quickly fixing" a bug or a developer committing on its own.
 It reads each shell command the way the shell does, including substitutions, subshells and `bash -c` strings, and checks every command against the role's list.
+No agent may change firstwright's own configuration or Claude Code's: the Claude config folder (`~/.claude/` or `CLAUDE_CONFIG_DIR`), `~/.claude.json`, and the project's `.claude/` and `.mcp.json`, so an agent cannot widen its own limits; reading them stays allowed, and agent worktrees in `.claude/worktrees/` stay writable.
 It is defense in depth on top of each agent's tool allowlist and instructions, not a barrier against an agent hunting for bypasses.
 
 </details>

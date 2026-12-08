@@ -51,8 +51,10 @@ def _entry(choices, scope, role, slot):
 
 
 def claude_config_dir():
+    """The Claude config folder: CLAUDE_CONFIG_DIR (`~` expanded, made absolute), else
+    `~/.claude`."""
     env = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(env) if env else Path.home() / ".claude"
+    return Path(os.path.abspath(os.path.expanduser(env))) if env else Path.home() / ".claude"
 
 
 LISTING_MARK = b'"skill_listing"'
