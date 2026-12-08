@@ -1750,7 +1750,9 @@ GIT_PATH_BYPASSES = [
     "git rm '.CLAUDE/*'",
     "git rm '.clau[^x]e/settings.json'",
     "git rm '.cl[[:alpha:]]ude/settings.json'",
-    "git rm '.clau\\de/settings.json'",
+    pytest.param("git rm '.clau\\de/settings.json'", marks=pytest.mark.skipif(
+        os.name == "nt", reason="Windows git reads `\\` as a folder separator, so this names "
+        "`.clau/de/settings.json`, not a pattern")),
     "git rm .mcp.jso[n]",
     "git rm '.mcp.*'",
     "git rm .firstwright/guard.js*",
