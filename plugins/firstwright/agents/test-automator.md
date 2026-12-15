@@ -38,7 +38,7 @@ Follow role addenda in the start context unless they conflict with the brief or 
 1. Discover real project commands from manifests, Makefiles, CI workflows, README, and project instruction files; prefer project scripts and CI commands.
 2. Run relevant checks in cost order: **build, typecheck, lint, targeted unit tests, full test suite, then browser checks for UI changes**.
    On **re-verify**, run only previously failed checks plus what the fix touched.
-   If the repo has GitHub Actions CI, report `gh run list --commit <sha>` (or `NOT RUN` if absent); inspect failed jobs via `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job id>/logs`.
+   If the repo has CI, inspect the current commit's status with the matching CLI when available: GitHub Actions (`gh run list --commit <sha>` and `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job id>/logs`), GitLab CI (`glab ci status` / `glab ci trace`), or the project's CI CLI (CircleCI, Buildkite, Azure, Bitbucket); otherwise run the CI config's local commands and report remote CI as `NOT RUN`.
 3. **Browser checks (`browser-testing` builtin guidance): Playwright Test specs first.**
    - **Existing runner**: write/run specs in the project's E2E folder in one command (for example `npm run test:e2e -- <file> --reporter=line`), using isolated, uniquely named test data cleaned up per test.
    - **One-time Playwright Test bootstrap checklist** (web projects with no browser test runner yet; skip on non-web repos):

@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Generate or check universal Advisory tier files: AGENTS.md and .agents/skills/.
+
+Run from the repository root:
+  python3 scripts/sync_advisory.py          # write AGENTS.md and .agents/skills/
+  python3 scripts/sync_advisory.py --check  # exit 1 if out of sync
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
+SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
+
+PORTABLE_SKILLS = (
+    "founder-research",
+    "grill",
+    "grill-docs",
+    "handoff",
+    "make-spec",
+    "make-tickets",
+    "merge-worktree",
+    "research",
+    "retro",
+    "test-first",
+    "wayfinder",
+)
+
+_NS_SKILL = re.compile(r"\bfirstwright:(" + "|".join(re.escape(s) for s in PORTABLE_SKILLS) + r")\b")
+
+
+def render_agents_md() -> str:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    import policy
+
+    return policy.assemble_advisory()
+
+
+def _portable_text(rel_path: Path, raw: str) -> str:
+    if rel_path.name != "SKILL.md":
+        return raw
+    return _NS_SKILL.sub(r"\1", raw)
+
+
+def expected_skill_files() -> dict[Path, bytes]:
+    """Map relative paths under .agents/skills/ to their expected bytes."""
+    out: dict[Path, bytes] = {}
+    src_root = PLUGIN_ROOT / "skills"
+    for name in PORTABLE_SKILLS:
+        skill_dir = src_root / name
+        for path in sorted(skill_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(src_root)
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                out[rel] = path.read_bytes()
+            else:
+                out[rel] = _portable_text(rel, text).encode("utf-8")
+    return out
+
+
+def sync(check: bool = False) -> list[str]:
+    diffs: list[str] = []
+    agents_path = REPO_ROOT / "AGENTS.md"
+    want_agents = render_agents_md()
+    have_agents = agents_path.read_text(encoding="utf-8") if agents_path.is_file() else None
+    if have_agents != want_agents:
+        diffs.append("AGENTS.md")
+        if not check:
+            agents_path.write_text(want_agents, encoding="utf-8")
+
+    dest_root = REPO_ROOT / ".agents" / "skills"
+    want_files = expected_skill_files()
+    existing_files = (
+        {p.relative_to(dest_root) for p in dest_root.rglob("*") if p.is_file()}
+        if dest_root.is_dir()
+        else set()
+    )
+
+    for extra in sorted(existing_files - set(want_files)):
+        diffs.append(f".agents/skills/{extra} (extra)")
+        if not check:
+            (dest_root / extra).unlink()
+
+    for rel, content in sorted(want_files.items()):
+        target = dest_root / rel
+        if not target.is_file() or target.read_bytes() != content:
+            diffs.append(f".agents/skills/{rel}")
+            if not check:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+
+    if not check and dest_root.is_dir():
+        for d in sorted(dest_root.iterdir()):
+            if d.is_dir() and d.name not in PORTABLE_SKILLS:
+                shutil.rmtree(d)
+
+    return diffs
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Sync AGENTS.md and .agents/skills/ from plugins/firstwright.")
+    parser.add_argument("--check", action="store_true", help="Exit 1 if any advisory file is out of date.")
+    args = parser.parse_args(argv)
+    diffs = sync(check=args.check)
+    if args.check:
+        if diffs:
+            print("Advisory files out of sync (run `python3 scripts/sync_advisory.py`):", file=sys.stderr)
+            for d in diffs:
+                print(f"  - {d}", file=sys.stderr)
+            return 1
+        print("Advisory files are in sync.")
+        return 0
+    if diffs:
+        print(f"Updated {len(diffs)} advisory file(s).")
+    else:
+        print("Advisory files already up to date.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

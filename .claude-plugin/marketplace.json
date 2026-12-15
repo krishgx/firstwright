@@ -16,6 +16,11 @@
       "description": "firstwright add-on: track tickets on a mintask board."
     },
     {
+      "name": "firstwright-github",
+      "source": "./plugins/firstwright-github",
+      "description": "firstwright add-on: track tickets in GitHub Issues through the gh CLI."
+    },
+    {
       "name": "firstwright-panel",
       "source": "./plugins/firstwright-panel",
       "description": "firstwright add-on: a /firstwright pane for options, workflow defaults, skill slots, and doctor."

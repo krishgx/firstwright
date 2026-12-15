@@ -17,7 +17,7 @@ Then publish them to the project's tracker as one milestone ticket with its slic
 Use it for every step below.
 If that value is empty or still reads as a placeholder, the tracker is `none`.
 
-Talk to the tracker only through the five operations in `${CLAUDE_PLUGIN_ROOT}/trackers/contract.md`: create a milestone, list the ready frontier, move a ticket, add a note, link a pull request.
+Talk to the tracker only through the six operations in `${CLAUDE_PLUGIN_ROOT}/trackers/contract.md`: create a milestone, list the ready frontier, list the backlog, move a ticket, add a note, link a pull request.
 Read that file before step 5 for the exact ticket shape.
 
 - **`none`**: run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" <command>` from the project folder.

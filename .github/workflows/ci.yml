@@ -25,6 +25,8 @@ jobs:
         run: claude plugin validate --strict plugins/firstwright
       - name: Validate the mintask add-on
         run: claude plugin validate --strict plugins/firstwright-mintask
+      - name: Validate the github add-on
+        run: claude plugin validate --strict plugins/firstwright-github
       - name: Validate the panel add-on
         run: claude plugin validate --strict plugins/firstwright-panel
       - name: Validate the marketplace

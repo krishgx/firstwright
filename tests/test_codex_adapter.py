@@ -1,0 +1,276 @@
+"""Unit, payload double-run, crash fail-closed, and lifecycle tests for adapters/codex."""
+
+import io
+import json
+import subprocess
+import sys
+
+import pytest
+
+from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR
+
+ADAPTER_DIR = REPO_ROOT / "adapters" / "codex"
+sys.path.insert(0, str(ADAPTER_DIR))
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import codex_guard  # noqa: E402
+import codex_hooks  # noqa: E402
+import install as codex_install  # noqa: E402
+
+import guard_core  # noqa: E402
+
+
+@pytest.fixture()
+def git_workspace(tmp_path):
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
+    (ws / "src").mkdir()
+    (ws / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (ws / "tests").mkdir()
+    (ws / "tests" / "test_app.py").write_text("assert True\n", encoding="utf-8")
+    return ws
+
+
+def _run_guard_cli(payload_text: str):
+    return subprocess.run(
+        [sys.executable, str(ADAPTER_DIR / "codex_guard.py")],
+        input=payload_text,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_install_generates_valid_codex_agents_and_hooks(tmp_path):
+    target = tmp_path / "proj"
+    target.mkdir()
+    written = codex_install.install(target / ".codex", write_agents_md=True)
+    names = {p.name for p in written}
+    assert {
+        "fw-fullstack-developer.toml",
+        "fw-surgeon-reviewer.toml",
+        "fw-test-automator.toml",
+        "fw-ui-designer.toml",
+        "fw-security-reviewer.toml",
+        "hooks.json",
+        "AGENTS.md",
+    } == names
+
+    # Check TOML structure and exact name match
+    for role in json.loads((PLUGIN_ROOT / "roles.json").read_text())["roles"]:
+        toml_text = (target / ".codex" / "agents" / f"fw-{role}.toml").read_text(encoding="utf-8")
+        assert f'name = "fw-{role}"' in toml_text
+        assert "description = " in toml_text
+        assert "developer_instructions = \"\"\"" in toml_text
+        if sys.version_info >= (3, 11):
+            import tomllib
+
+            parsed = tomllib.loads(toml_text)
+            assert parsed["name"] == f"fw-{role}"
+            assert parsed["developer_instructions"].strip()
+
+    hooks = json.loads((target / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    assert set(hooks) == {"SessionStart", "PreToolUse", "SubagentStart", "SubagentStop"}
+
+    # Optional role filtering
+    target2 = tmp_path / "proj2"
+    target2.mkdir()
+    written2 = codex_install.install(target2 / ".codex", include_designer=False, include_security=False)
+    names2 = {p.name for p in written2}
+    assert "fw-ui-designer.toml" not in names2
+    assert "fw-security-reviewer.toml" not in names2
+    assert "fw-fullstack-developer.toml" in names2
+
+
+def test_guard_blocks_and_allows_codex_tools(git_workspace):
+    ws = str(git_workspace)
+
+    # Main session (no agent_type) passes immediately
+    ok, _ = codex_guard.evaluate_payload(json.dumps({
+        "session_id": "s1",
+        "cwd": ws,
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m ok"},
+    }))
+    assert ok is True
+
+    # Reviewer cannot write via Bash
+    ok, reason = codex_guard.evaluate_payload(json.dumps({
+        "session_id": "s1",
+        "agent_id": "a1",
+        "agent_type": "fw-surgeon-reviewer",
+        "cwd": ws,
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "echo oops > src/app.py"},
+    }))
+    assert ok is False
+    assert "BLOCKED" in reason
+
+    # Reviewer CAN read via Bash
+    ok, _ = codex_guard.evaluate_payload(json.dumps({
+        "session_id": "s1",
+        "agent_id": "a1",
+        "agent_type": "fw-surgeon-reviewer",
+        "cwd": ws,
+        "hook_event_name": "PreToolUse",
+        "tool_name": "exec_command",
+        "tool_input": {"cmd": "git diff --stat"},
+    }))
+    assert ok is True
+
+    # Test automator apply_patch: allowed on tests/, blocked on src/
+    patch_test = "*** Begin Patch\n*** Update File: tests/test_app.py\n@@\n+assert 1 == 1\n*** End Patch"
+    ok, _ = codex_guard.evaluate_payload(json.dumps({
+        "session_id": "s1",
+        "agent_id": "a2",
+        "agent_type": "fw-test-automator",
+        "cwd": ws,
+        "tool_name": "apply_patch",
+        "tool_input": {"command": patch_test},
+    }))
+    assert ok is True
+
+    patch_src = "*** Begin Patch\n*** Update File: src/app.py\n@@\n+x = 2\n*** End Patch"
+    ok, reason = codex_guard.evaluate_payload(json.dumps({
+        "session_id": "s1",
+        "agent_id": "a2",
+        "agent_type": "fw-test-automator",
+        "cwd": ws,
+        "tool_name": "apply_patch",
+        "tool_input": {"command": patch_src},
+    }))
+    assert ok is False
+    assert "test files" in reason
+
+    # Developer blocked from git commit and bare interactive bash (write_stdin mitigation)
+    ok, reason = codex_guard.evaluate_payload(json.dumps({
+        "session_id": "s1",
+        "agent_id": "a3",
+        "agent_type": "fw-fullstack-developer",
+        "cwd": ws,
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m nope"},
+    }))
+    assert ok is False
+    assert "git commit" in reason
+
+    ok, reason = codex_guard.evaluate_payload(json.dumps({
+        "session_id": "s1",
+        "agent_id": "a3",
+        "agent_type": "fw-fullstack-developer",
+        "cwd": ws,
+        "tool_name": "exec_command",
+        "tool_input": {"cmd": "bash"},
+    }))
+    assert ok is False
+    assert "interactive shells" in reason
+
+
+def test_double_run_idempotency_and_never_emits_ask(git_workspace):
+    payload = json.dumps({
+        "session_id": "s1",
+        "agent_id": "a1",
+        "agent_type": "fw-surgeon-reviewer",
+        "cwd": str(git_workspace),
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "rm src/app.py"},
+    })
+    r1 = _run_guard_cli(payload)
+    r2 = _run_guard_cli(payload)
+    assert r1.returncode == 0 and r2.returncode == 0
+    assert r1.stdout == r2.stdout
+    out = json.loads(r1.stdout)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert '"ask"' not in r1.stdout
+
+
+def test_crash_and_malformed_json_fail_closed_with_exit_zero(monkeypatch, git_workspace):
+    # Malformed JSON that claims a subagent must fail closed with exit 0 + deny JSON (Codex fails open on exit 1)
+    bad = _run_guard_cli('{"agent_type": "fw-surgeon-reviewer", "tool_input": {broken')
+    assert bad.returncode == 0
+    out = json.loads(bad.stdout)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    # Unexpected runtime exception inside guard_core.decide must also fail closed with exit 0 + deny JSON
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("simulated guard crash")
+
+    monkeypatch.setattr(guard_core, "decide", boom)
+    buf = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", buf)
+    payload = json.dumps({
+        "session_id": "s1",
+        "agent_id": "a1",
+        "agent_type": "fw-fullstack-developer",
+        "cwd": str(git_workspace),
+        "tool_name": "Bash",
+        "tool_input": {"command": "pytest"},
+    })
+    rc = codex_guard.main(io.StringIO(payload))
+    assert rc == 0
+    crashed = json.loads(buf.getvalue())
+    assert crashed["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "failed closed" in crashed["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_codex_session_start_and_tracker_sync_lifecycle(tmp_path, monkeypatch):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / ".firstwright").mkdir()
+    (proj / ".firstwright" / "taste.md").write_text("Prefer short functions.\n", encoding="utf-8")
+    (proj / ".firstwright" / "handoff.md").write_text("Next: run M1-1.\n", encoding="utf-8")
+
+    # Seed markdown tracker ticket M1-1
+    tracker_none = SCRIPTS_DIR / "tracker_none.py"
+    imp = {
+        "tickets": [
+            {"ref": "M1", "kind": "milestone", "title": "Init", "milestone": "M1", "sort_order": 0},
+            {"ref": "M1-1", "kind": "task", "title": "Build API", "milestone": "M1", "parent": "M1", "sort_order": 1},
+        ]
+    }
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(proj))
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(PLUGIN_ROOT))
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_TRACKER", "none")
+    subprocess.run(
+        [sys.executable, str(tracker_none), "create", "-"],
+        input=json.dumps(imp),
+        text=True,
+        cwd=str(proj),
+        check=True,
+    )
+
+    # SessionStart injects compact context under Codex token cap
+    out = codex_hooks.handle_event("session-start", {"cwd": str(proj)})
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert len(ctx) <= codex_hooks.CODEX_CONTEXT_CAP
+    assert "Full (OpenAI Codex adapter)" in ctx
+    assert "Prefer short functions." in ctx
+    assert "Next: run M1-1." in ctx
+
+    # SubagentStart -> moves M1-1 to in_progress
+    codex_hooks.handle_event("subagent-start", {
+        "cwd": str(proj),
+        "agent_id": "codex-a1",
+        "agent_type": "fw-fullstack-developer",
+        "prompt": "Implement ticket M1-1",
+    })
+    shown = json.loads(
+        subprocess.run([sys.executable, str(tracker_none), "show", "M1-1", "--json"], capture_output=True, text=True, cwd=str(proj), check=True).stdout
+    )
+    assert shown["status"] == "in_progress"
+
+    # SubagentStop -> records dated note
+    codex_hooks.handle_event("subagent-stop", {
+        "cwd": str(proj),
+        "agent_id": "codex-a1",
+        "agent_type": "fw-fullstack-developer",
+        "last_assistant_message": "VERDICT: PASS",
+    })
+    shown2 = json.loads(
+        subprocess.run([sys.executable, str(tracker_none), "show", "M1-1", "--json"], capture_output=True, text=True, cwd=str(proj), check=True).stdout
+    )
+    assert any("fullstack-developer finished" in n for n in shown2["notes"])

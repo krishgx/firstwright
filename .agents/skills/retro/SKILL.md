@@ -1,0 +1,59 @@
+---
+name: retro
+description: Retrospective after a milestone, to improve the agent setup (policy and role addenda, taste.md, config.json, skill slots, project checks) for future runs, and to draft upstream issues for problems in firstwright itself.
+---
+
+You are suggesting targeted improvements to the agents' **environment**, so future runs go better.
+You change only the user's own files listed under "Targets".
+Never edit Claude Code's own config folder or the firstwright plugin's own files.
+
+## Hard rules
+
+- **Rule of two + real cost**: propose a rule or change only when the same problem occurred at least twice with real cost (wasted turns, broken checks, or user rework). Never add rules for one-off slips.
+- **3-item cap (0 is good)**: rank at most **3** high-impact items. Reporting 0 items after a smooth milestone is a good outcome.
+- **Check or delete before adding**: prefer deleting a stale rule or adding a deterministic project check (lint, typecheck, test, CI) over adding prompt text.
+- **No guard-loophole retros**: firstwright's guard is an honest-mistake seatbelt, not a security sandbox. Never propose adversarial shell-parser or guard-loophole patches; recommend Claude `/sandbox` for untrusted repos.
+- **No silent taste edits**: preferences graduate into `taste.md` or `.firstwright/config.json` only after 2 to 3 consistent sessions and explicit user confirmation via `AskUserQuestion` (or numbered options outside Claude Code).
+
+## Steps
+
+1. If a `writing-for-agents` skill is installed, load it via `Skill` and follow it; otherwise follow "Writing rules" below.
+2. Inspect the named session (or current session) plus its agent reports.
+   In Claude Code, transcripts live at `~/.claude/projects/<slug>/<session-id>.jsonl`, where `<slug>` replaces every character outside `A-Za-z0-9` with `-` (`[^A-Za-z0-9]` -> `-`).
+   Subagent transcripts live at `~/.claude/projects/<slug>/<session-id>/subagents/agent-*.jsonl`.
+   Search transcripts selectively (errors, retries, failed checks, review findings, turn caps); never read whole transcripts. Transcripts are read-only.
+3. Filter candidates through the hard rules above (rule of two + real cost; prefer checks or deletions; no guard loopholes).
+   Also check if any user preference or workflow choice repeated consistently across 2 to 3 sessions and should graduate to `taste.md` (<= 1,500 chars) or `.firstwright/config.json` (deterministic switches like `worktrees` or `keep_main_clean`).
+4. Present at most 3 ranked items (or report 0 items and finish).
+   Each item states: what went wrong (with evidence), proposed change (delete/check/edit), and target file (or "upstream issue").
+5. Use `AskUserQuestion` (or numbered options outside Claude Code) to ask which items to apply, including any proposed `taste.md` / `config.json` update. Apply only approved items.
+6. Before editing an existing file, back it up next to itself as `<file>.bak-<YYYY-MM-DD>`. Create missing override files and folders as needed.
+7. For chosen upstream items, show the drafted issue (title, trimmed evidence, proposed change, optional workaround); file it only if the user asks.
+8. Report what changed, checks run, drafted issues, and skipped items. When override files changed, suggest `/firstwright:doctor`.
+
+## Categories
+
+- **Automated checks**: an error a lint rule, typecheck, test, hook, or CI job could catch deterministically.
+- **Instruction bloat / no-ops**: lines in addenda or project instruction files that can be deleted or moved to a check.
+- **Navigation**: recurring wasted searches fixed by a short pointer in the project instruction file or a role addendum.
+- **Coding standards (judgment only)**: recurring reviewer misses that are genuine judgment calls (put on `roles/surgeon-reviewer.md`, not the implementer); mechanical rules belong in lint/CI.
+- **Tool economy & skill choice**: repeated expensive calls, wrong slot choices, or missing read-only access.
+- **Learned taste (2 to 3 sessions)**: repeated user style/workflow preferences ready for `taste.md` (<= 1,500 chars) or `.firstwright/config.json`.
+
+## Targets
+
+User overrides live in `~/.config/firstwright/` (all projects) and project overrides in `.firstwright/` (this project, wins on conflict):
+
+- **Policy / role addenda**: `policy.md` or `roles/<role>.md`.
+- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment) and `config.json` (deterministic switches like `worktrees`, `keep_main_clean`).
+- **Slot choices**: `skills.json` (change via `/firstwright:skills`, never by hand).
+- **Project instruction files & checks**: project instruction files (navigation pointers only), lint config, hooks, and CI.
+
+## Writing rules
+
+Used when no `writing-for-agents` skill is installed:
+- Every line must change agent behavior; cut restatement and filler.
+- Keep always-loaded files tiny; put situational guidance behind pointers.
+- End each step on a verifiable condition.
+
+Adapted from the retro skill by Matt Pocock (MIT, see LICENSE).

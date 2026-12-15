@@ -29,6 +29,22 @@ NONE_LINE = (
     " per milestone in `.firstwright/tickets/` and lists the ready frontier."
 )
 
+ADVISORY_TRACKER_LINE = (
+    "Tickets: by default, `make-tickets` writes one Markdown file per milestone in"
+    " `.firstwright/tickets/` and lists the ready frontier (or uses a configured"
+    " tracker adapter such as `mintask` or `github`)."
+)
+
+ADVISORY_APPENDIX = """## Advisory mode (portable)
+
+| Role | Does | Edits | Turn cap |
+|---|---|---|---|
+{{advisory_roles}}
+
+- Structured decisions (approvals, PR merge, `worktrees: ask`, retro, `taste.md`): present 2 to 4 numbered options in plain text (recommended first) and wait for the user's choice.
+- Workflow skills live in `.agents/skills/` (installable across tools with `npx skills add krishgx/firstwright`).
+- Support level: **Advisory** (instructions and skills only; no runtime role guard unless paired with a Full adapter such as Claude Code or Codex)."""
+
 
 def tracker_skill(tracker):
     return f"firstwright-{tracker}:tracker"
@@ -128,6 +144,31 @@ def assemble(installed=None):
         .replace("{{roles}}", _role_table(roles, text))
         .replace("{{tracker}}", _tracker_text(installed))
     )
+
+
+def _advisory_role_table(roles, text):
+    rows = []
+    for key, _role in roles:
+        label, does, edits, cap = text.get(key, [key, "", "", ""])
+        rows.append(f"| {label} | {does} | {edits} | {cap} |")
+    return "\n".join(rows)
+
+
+def assemble_advisory():
+    """Tool-neutral AGENTS.md policy with numbered-list prompt fallback."""
+    roles = list(fwlib.load_roles()["roles"].items())
+    text = _role_text()
+    core = (_policy_dir() / "core.md").read_text(encoding="utf-8").strip()
+    lines = []
+    for line in core.splitlines():
+        match = _CONDITION.match(line)
+        lines.append(line[match.end():] if match else line)
+    body = "\n".join(lines) + "\n\n" + ADVISORY_APPENDIX
+    return (
+        body.replace("{{role_names}}", _join_names([text.get(k, [k])[0] for k, _ in roles]))
+        .replace("{{tracker}}", ADVISORY_TRACKER_LINE)
+        .replace("{{advisory_roles}}", _advisory_role_table(roles, text))
+    ) + "\n"
 
 
 def _warn(message):

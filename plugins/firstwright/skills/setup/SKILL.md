@@ -20,7 +20,7 @@ Summarize the core plugin options and their defaults:
 
 | Option | What it does | Default |
 |---|---|---|
-| `tracker` | Where tickets live: `none` writes Markdown files in `.firstwright/tickets/`; `mintask` tracks tickets on a mintask board via the `firstwright-mintask` add-on. | `none` |
+| `tracker` | Where tickets live: `none` writes Markdown files in `.firstwright/tickets/`; `mintask` tracks tickets on a mintask board via `firstwright-mintask`; `github` tracks tickets in GitHub Issues via `firstwright-github` (`gh`). | `none` |
 | `designer` | Enables `firstwright:ui-designer` for meaningful UI work. | on |
 | `security_reviewer` | Enables `firstwright:security-reviewer` for auth, secrets, payments, permissions, and dependency changes. | on |
 | `model` | `defaults` (per-agent model) or `session` (every agent uses your main session model). | `defaults` |
@@ -28,6 +28,7 @@ Summarize the core plugin options and their defaults:
 
 - Change plugin options via `/plugin configure firstwright@firstwright` (or `/plugin` -> Installed -> firstwright -> Configure; also visible in `/config`), then restart Claude Code.
 - If the user picks `mintask`, remind them to install `/plugin install firstwright-mintask@firstwright` and log in with the `mt` CLI (the `firstwright-mintask:tracker` skill asks once for the board project key on first publish).
+- If the user picks `github`, remind them to install `/plugin install firstwright-github@firstwright` and log in with `gh auth login` (uses the current repo's GitHub remote by default, or pin `owner/repo` via `tracker_github.py set-repo`).
 - Also remind them to turn on marketplace auto-update under `/plugin` -> Marketplaces -> firstwright if they want automatic updates.
 
 ## 3. Workflow defaults and `.worktreeinclude`

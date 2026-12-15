@@ -1,6 +1,6 @@
 {
   "name": "firstwright",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Orchestrated multi-agent workflow for Claude Code: a developer, reviewers, a tester and a designer with a shared policy and a tool guard.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",
@@ -12,7 +12,7 @@
     "tracker": {
       "type": "string",
       "title": "Ticket tracker",
-      "description": "Where work is tracked: none (a Markdown file) or mintask (needs the firstwright-mintask add-on).",
+      "description": "Where work is tracked: none (a Markdown file), mintask (needs firstwright-mintask), or github (needs firstwright-github).",
       "default": "none"
     },
     "designer": {

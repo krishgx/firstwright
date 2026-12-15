@@ -58,12 +58,13 @@ def _check_claude(override):
             raw = ""
     m = re.search(r"(\d+)\.(\d+)\.(\d+)", raw or "")
     need = _fmt(MIN_CLAUDE)
+    support = "Support level: Full (Claude Code). Gaps: Desktop SSH/WSL may omit plugin hooks; `claude -p --bare` skips all hooks. Other tools: Codex Full adapter, or Advisory via AGENTS.md + .agents/skills/."
     if not m:
-        return WARN, [f"Claude Code: version unknown (minimum {need}). Run `claude --version`."]
+        return WARN, [f"Claude Code: version unknown (minimum {need}). Run `claude --version`.", support]
     ver = tuple(int(x) for x in m.groups())
     if ver < MIN_CLAUDE:
-        return WARN, [f"Claude Code: {_fmt(ver)}, minimum {need}: too old. Update Claude Code."]
-    return OK, [f"Claude Code: {_fmt(ver)}, minimum {need}: ok."]
+        return WARN, [f"Claude Code: {_fmt(ver)}, minimum {need}: too old. Update Claude Code.", support]
+    return OK, [f"Claude Code: {_fmt(ver)}, minimum {need}: ok.", support]
 
 
 def _check_python():

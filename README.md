@@ -11,7 +11,7 @@
 [![Claude Code 2.1.334+](https://img.shields.io/badge/Claude%20Code-2.1.334%2B-d97757?style=flat-square)](https://docs.claude.com/en/docs/claude-code)
 [![Python stdlib only](https://img.shields.io/badge/python-stdlib%20only-3776ab?style=flat-square&logo=python&logoColor=white)](#requirements)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [The team](#the-team) · [Skills](#workflow-skills) · [Options](#options) · [Make it yours](#make-it-yours) · [FAQ](#faq)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [The team](#the-team) · [Skills](#workflow-skills) · [Options](#options) · [Support matrix](#support-matrix) · [Make it yours](#make-it-yours) · [FAQ](#faq)
 
 <code>/plugin marketplace add krishgx/firstwright</code>
 
@@ -65,10 +65,22 @@ Setup explains each option, saves your choices and runs the doctor to confirm ev
 
 ```text
 /plugin install firstwright-mintask@firstwright   # track tickets on a mintask board
+/plugin install firstwright-github@firstwright    # track tickets in GitHub Issues via gh
 /plugin install firstwright-panel@firstwright     # a /firstwright pane for options, workflow defaults, skill slots, and doctor
 ```
 
 Each add-on installs the core for you.
+
+### Other coding agents (Codex and Universal Advisory)
+
+- **OpenAI Codex (Full adapter):** run the Codex setup adapter (`python3 adapters/codex/install.py`) to install generated `.codex/agents/*.toml` role definitions and `.codex/hooks.json` backed by `guard_core.py` and `tracker_sync.py`.
+- **Every other tool (Advisory tier):** copy `AGENTS.md` into your project and install the portable workflow skills from `.agents/skills/`:
+
+```bash
+npx skills add krishgx/firstwright
+```
+
+Advisory mode gives you the full workflow instructions and skills across tools that read `AGENTS.md` and `.agents/skills/`, without claiming a runtime role guard.
 
 ### Try it
 
@@ -140,7 +152,7 @@ They also show in `/config`.
 
 | Option | Default | Choices |
 |---|---|---|
-| `tracker` | `none` | `none` keeps one Markdown file per milestone in `.firstwright/tickets/`; `mintask` needs the mintask add-on. |
+| `tracker` | `none` | `none` keeps one Markdown file per milestone in `.firstwright/tickets/`; `mintask` needs `firstwright-mintask`; `github` needs `firstwright-github`. |
 | `designer` | `true` | Include the `ui-designer` agent. |
 | `security_reviewer` | `true` | Include the `security-reviewer` agent. |
 | `model` | `defaults` | `defaults`: each agent uses its own model. `session`: every agent uses the main session's model. |
@@ -148,6 +160,23 @@ They also show in `/config`.
 
 Transcript retention uses Claude Code's native `cleanupPeriodDays` setting (configured in `/firstwright:setup`).
 Workflow defaults (`worktrees: auto | ask`, `keep_main_clean`) live in `.firstwright/config.json` (editable in `/firstwright:setup` or the `/firstwright` panel).
+
+## Support matrix
+
+Support levels: **Full** = blocks shell, edit, and write before they run, knows which role is acting, and loads policy each session; **Partial** = blocks actions with missing role identity or surface caveats; **Advisory** = workflow instructions (`AGENTS.md`) and skills (`.agents/skills/`) with no runtime blocker.
+
+| Category | Target | Support level | Notes and known gaps |
+|---|---|---|---|
+| **Claude Code** | CLI, tmux, JetBrains, VS Code, Desktop local, Agent SDK (default) | **Full** | Reference runtime: hooks, `agent_type`, plugins, `AskUserQuestion`, and `/firstwright` panel. SDK hosts passing `settingSources: []` skip plugins. |
+| | Web (`claude.ai/code`) and Cloud | **Full (manual upload)** | Add the marketplace at `claude.ai/customize/plugins`; user `SessionStart` hooks do not run. |
+| | Headless (`claude -p`) and CI | **Full (watch)** | Works today without `--bare`; `--bare` skips all hooks. |
+| | Desktop SSH and Desktop WSL | **Partial / None** | Desktop SSH sometimes omits plugin hooks; Desktop WSL does not load plugins. Use the CLI inside SSH/WSL2 instead. |
+| **Other agent tools** | OpenAI Codex (`codex`) | **Full** | Live-verified `agent_type` in `PreToolUse` via `adapters/codex/`. Hooks require trust after updates; `write_stdin` skips hooks; plugins cannot ship agents so setup writes `.codex/agents/*.toml`. |
+| | OpenCode (`opencode` v2+) | **Advisory** (Full-ready) | Live-verified `tool.execute.before` carries `agent` and fails closed; reads `AGENTS.md` and `.agents/skills/`. No TS adapter shipped yet. |
+| | Antigravity (`agy`), Grok Build (`grok`), Copilot CLI | **Advisory** | Live spikes recorded in `notes/research/harness-support.md`. All read `AGENTS.md` and `.agents/skills/`; no runtime adapter shipped yet. |
+| | Windsurf, Cline, Roo Code, Kiro, Aider, Goose, others | **Advisory** | Install skills via `npx skills add krishgx/firstwright` and use `AGENTS.md`. |
+| **Operating systems** | macOS (incl. stock Python 3.9), Linux, WSL2 | **Full** | Native Windows shells are unsupported (use WSL2). |
+| **Trackers** | `none` (Markdown), `mintask`, `github` (`gh`) | **Full** | All implement the 6-op `trackers/contract.md` and plug into script-driven `tracker_sync.py`. |
 
 ## Make it yours
 
@@ -169,6 +198,12 @@ firstwright is opinionated, but every opinion has an override that survives plug
 Tracks tickets on a [mintask](https://mintask.vercel.app) board through the `mt` CLI.
 Set `tracker` to `mintask`; the first publish asks once for the board's project key and saves it in the project's `.firstwright/config.json`.
 See [its README](plugins/firstwright-mintask/README.md).
+
+### firstwright-github
+
+Tracks tickets in GitHub Issues through the `gh` CLI (GitHub Milestones, sub-issues via `--parent`, dependencies via `--add-blocked-by`, hidden `<!-- fw-ref: ... -->` markers, comments, and `fw:*` status labels + open/closed state).
+Set `tracker` to `github`; it uses the current repository's GitHub remote by default or an explicit `owner/repo` in `.firstwright/config.json`.
+See [its README](plugins/firstwright-github/README.md).
 
 ### firstwright-panel
 
@@ -268,7 +303,9 @@ Bump `version` in a plugin's `plugin.json` for every change users should get; Cl
 |---|---|
 | `plugins/firstwright` | The core: policy, agents, skills, hooks and scripts. |
 | `plugins/firstwright-mintask` | The mintask tracker add-on. |
+| `plugins/firstwright-github` | The GitHub Issues tracker add-on (`gh`). |
 | `plugins/firstwright-panel` | The `/firstwright` pane. |
+| `adapters/codex` | The OpenAI Codex Full runtime adapter. |
 | `tests`, `scripts`, `tools` | The test suite, the smoke runner and a terminal driver for panel screenshots. |
 
 Bug reports and pull requests are welcome: [open an issue](https://github.com/krishgx/firstwright/issues).

@@ -14,7 +14,7 @@ ROLES = json.loads((PLUGIN_ROOT / "roles.json").read_text())
 MANIFEST = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())
 MARKETPLACE = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text())
 REPOSITORY = "https://github.com/krishgx/firstwright"
-ADDONS = ("firstwright-mintask", "firstwright-panel")
+ADDONS = ("firstwright-mintask", "firstwright-github", "firstwright-panel")
 
 
 def plugin_manifest(name):
@@ -71,11 +71,12 @@ def hook_script(hook):
 # --- marketplace and manifests -----------------------------------------------
 
 
-def test_marketplace_lists_core_and_both_addons_from_local_folders():
+def test_marketplace_lists_core_and_all_addons_from_local_folders():
     sources = {p["name"]: p["source"] for p in MARKETPLACE["plugins"]}
     assert sources == {
         "firstwright": "./plugins/firstwright",
         "firstwright-mintask": "./plugins/firstwright-mintask",
+        "firstwright-github": "./plugins/firstwright-github",
         "firstwright-panel": "./plugins/firstwright-panel",
     }
 
