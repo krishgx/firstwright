@@ -13,6 +13,7 @@ Add `--json` to any command for JSON output in the shape of `contract.md`.
 | --- | --- |
 | Create a milestone | `create FILE` (or `create -` to read the import JSON from stdin); add `--dry-run` to check without writing |
 | List the ready frontier | `ready`, or `ready --milestone M3` |
+| List the backlog | `backlog`, or `backlog --milestone M3` |
 | Move a ticket | `move M3-2 in_progress` |
 | Add a note | `note M3-2 "Picked the cache design."` |
 | Link a pull request | `link-pr M3-2 https://github.com/owner/repo/pull/7` |
@@ -74,5 +75,5 @@ Rules the script relies on:
   It is what `ready` reads to work out the frontier.
 - The milestone comes from the file name, so moving a ticket to another milestone means moving its section to that file.
 - Everything after the field lines is the body, up to a final `**Notes**` line followed only by `- ` note items.
-- Text before the first ticket heading is ignored.
+- Text before the first ticket heading is preserved on write.
 - Every ref must be unique across all milestone files.

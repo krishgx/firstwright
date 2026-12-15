@@ -180,7 +180,7 @@ def test_git_ignored_path_inside_build_only_folder_is_caught(repo):
     proc = r.run(str(r.wt))
 
     assert proc.returncode == 1
-    assert "src" in proc.stdout
+    assert "src/notes/plan.md" in proc.stdout
     assert kept(r)
 
 
@@ -205,7 +205,7 @@ def test_allowed_build_output_is_fine(repo):
     assert not r.wt.exists()
 
 
-def test_symlink_is_skipped_and_reported(repo):
+def test_untracked_symlink_is_refused_and_kept(repo):
     r = repo
     try:
         os.symlink(r.wt / "b.txt", r.wt / "link.txt")
@@ -215,10 +215,12 @@ def test_symlink_is_skipped_and_reported(repo):
 
     proc = r.run(str(r.wt))
 
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "skip symlink: link.txt" in proc.stdout
+    assert proc.returncode == 1
+    assert "symlink" in proc.stdout and "link.txt" in proc.stdout
     assert not os.path.lexists(r.main / "link.txt")
-    assert (r.main / "n.txt").read_text() == "new\n"
+    assert not (r.main / "n.txt").exists()
+    assert os.path.islink(r.wt / "link.txt")
+    assert kept(r)
 
 
 def test_dry_run_changes_nothing(repo):
@@ -336,9 +338,7 @@ def test_monorepo_build_output_at_any_depth_is_fine(repo):
     (web / ".gitignore").write_text(".next/\nnext-env.d.ts\n")
     (ext / ".wxt" / "types").mkdir(parents=True)
     (ext / ".wxt" / "types" / "imports.d.ts").write_text("x\n")
-    (ext / ".impeccable").mkdir()
-    (ext / ".impeccable" / "state.json").write_text("{}\n")
-    (ext / ".gitignore").write_text(".wxt/\n.impeccable/\n")
+    (ext / ".gitignore").write_text(".wxt/\n")
     (web / "page.tsx").write_text("export default 1\n")
 
     proc = r.run(str(r.wt))
@@ -349,6 +349,19 @@ def test_monorepo_build_output_at_any_depth_is_fine(repo):
     assert not (r.main / "packages" / "web" / "next-env.d.ts").exists()
     assert not (r.main / "apps" / "ext" / ".wxt").exists()
     assert not r.wt.exists()
+
+
+def test_impeccable_ignored_folder_is_refused(repo):
+    r = repo
+    (r.wt / ".impeccable").mkdir()
+    (r.wt / ".impeccable" / "design.md").write_text("keep me\n")
+    (r.wt / ".gitignore").write_text(".impeccable/\n")
+
+    proc = r.run(str(r.wt))
+
+    assert proc.returncode == 1
+    assert ".impeccable/design.md" in proc.stdout
+    assert kept(r)
 
 
 def test_locked_worktree_is_unlocked_and_removed_after_merge(repo):

@@ -229,7 +229,7 @@ def drop_lines(text, lines, indexes):
     """Drop each line at its recorded index, only where that index still holds that exact line."""
     if len(indexes) != len(lines) or len(set(indexes)) != len(lines):
         raise MigrateError("the lines to drop do not match their positions")
-    all_lines, want = text.splitlines(keepends=True), dict(zip(indexes, lines, strict=True))
+    all_lines, want = text.splitlines(keepends=True), dict(zip(indexes, lines))
     for index, bare in want.items():
         if not 0 <= index < len(all_lines) or all_lines[index].splitlines()[0] != bare:
             raise MigrateError(f"line {index + 1} is no longer {bare!r}; nothing was changed")

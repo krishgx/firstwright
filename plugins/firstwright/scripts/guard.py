@@ -2402,7 +2402,7 @@ class Checker:
     def find(self, args, cmd, cwd, scope, level):
         texts = [scope.text(a) for a in args]
         starts = []
-        for word, text in zip(args, texts, strict=True):
+        for word, text in zip(args, texts):
             if text is not None and (text.startswith("-") or text in ("(", "!", ")")):
                 break
             starts.append(word)

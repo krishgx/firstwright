@@ -67,13 +67,19 @@ def test_exactly_the_five_agents():
 @pytest.mark.parametrize("name", AGENT_NAMES)
 def test_frontmatter(name):
     _, fields, _ = load(name)
-    for key in ("name", "description", "tools", "model"):
+    for key in ("name", "description", "tools", "model", "maxTurns"):
         assert fields.get(key), f"{name}: missing {key}"
     assert fields["name"] == name
     assert "hooks" not in fields
     assert fields["model"] in MODELS
     role = next(r for r in ROLES.values() if r["agent"] == f"firstwright:{name}")
     assert fields["model"] == role["model"]
+    tools = {t.strip() for t in fields["tools"].split(",") if t.strip()}
+    if role["slots"]:
+        assert "Skill" in tools, f"{name}: has slots in roles.json but lacks Skill tool"
+    turns = int(fields["maxTurns"])
+    min_turns = 35 if "reviewer" in name else 55
+    assert turns >= min_turns, f"{name}: maxTurns {turns} < {min_turns}"
 
 
 @pytest.mark.parametrize("name", AGENT_NAMES)
@@ -121,59 +127,33 @@ def test_tester_prefers_playwright_test_and_reports_missing_tooling():
     assert "only a fallback" in body
     assert "one MCP tester at a time" in body
     assert "missing tooling" in body and "npm init playwright@latest" in body
+    assert "playwright.config.ts" in body
+    assert "check_port.py" in body
 
 
 PERSONAL = re.compile(r"/Users/|krish|\beza\b|`mt\b|\bmt (?:ready|show|move|note|import)\b", re.IGNORECASE)
 
-# Retro rules (M2): one key phrase per rule, per agent file.
-FINAL_REPORT = ("last call, alone", "after every tool result")
-CALL_BUDGET = ("`status: partial`", "hard cap is counted in turns")
-SCREENSHOTS = ("scroll the page", "wait for animations to finish")
-WEAK_TESTS = ("degenerate results", "realistic seed data")
-RETRO_RULES = {
-    "fullstack-developer": FINAL_REPORT + CALL_BUDGET + SCREENSHOTS + (
-        "about 30 tool calls",
-        "keep the test prompt as a user would write it",
-    ),
-    "test-automator": FINAL_REPORT + CALL_BUDGET + SCREENSHOTS + WEAK_TESTS + (
-        "about 30 tool calls",
-        "outside the milestone's files",
-        "in the foreground with the exit code printed",
-        "background only for servers",
-        "dev server the brief names",
-        "sign in once",
-        "no pipe in between",
-        "hint the behaviour under test",
-    ),
-    "surgeon-reviewer": FINAL_REPORT + CALL_BUDGET + WEAK_TESTS + (
-        "about 18 tool calls",
-        "hardcoded host, port or container name",
-        "stays on opus",
-        "tool budget",
-        "hinted tests",
-        "existing tests",
-    ),
-    "security-reviewer": FINAL_REPORT + CALL_BUDGET + (
-        "about 18 tool calls",
-        "threat model",
-        "outside threat model",
-        "without changing the verdict",
-        "existing tests",
-        "under the system temp folder",
-    ),
-    "ui-designer": FINAL_REPORT + SCREENSHOTS + (
-        "written decisions are fixed",
-        "decisions to confirm",
-    ),
-}
-
 
 @pytest.mark.parametrize("name", AGENT_NAMES)
-def test_retro_rules(name):
+def test_structural_agent_contracts(name):
     _, _, body = load(name)
-    flat = " ".join(body.lower().split())
-    missing = [p for p in RETRO_RULES[name] if p not in flat]
-    assert missing == [], f"{name}: missing retro rules {missing}"
+    lower = body.lower()
+    assert "## report format" in lower or "## spec format" in lower
+    assert "status: partial" in lower
+    assert "inline scripts are blocked" not in lower
+
+
+def test_security_reviewer_threat_model_and_loosened_settings():
+    _, _, body = load("security-reviewer")
+    assert "OUTSIDE THREAT MODEL" in body
+    assert "threat model" in body.lower()
+    assert "loosened security settings" in body.lower()
+
+
+def test_developer_uses_port_check_and_early_write():
+    _, _, body = load("fullstack-developer")
+    assert "check_port.py" in body
+    assert "early" in body.lower()
 
 
 @pytest.mark.parametrize("name", AGENT_NAMES)

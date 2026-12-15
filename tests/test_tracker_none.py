@@ -186,6 +186,41 @@ def test_backlog_tickets_are_not_ready(tracker):
     assert ready_refs(tracker) == []
 
 
+def test_backlog_lists_backlog_tickets_and_supports_milestone_filter(tracker):
+    create(
+        tracker,
+        MILESTONE,
+        ticket("M3-1", sort_order=1, status="backlog", priority="high"),
+        ticket("M3-2", sort_order=2, status="todo"),
+    )
+    create(
+        tracker,
+        dict(MILESTONE, ref="M4", milestone="M4", title="Other"),
+        ticket("M4-1", milestone="M4", parent="M4", sort_order=1, status="backlog"),
+    )
+    all_out = tracker("backlog", "--json")
+    assert all_out.returncode == 0, all_out.stderr
+    assert [t["ref"] for t in json.loads(all_out.stdout)] == ["M3-1", "M4-1"]
+
+    m3_out = tracker("backlog", "--milestone", "M3")
+    assert m3_out.returncode == 0, m3_out.stderr
+    assert "M3-1" in m3_out.stdout and "M4-1" not in m3_out.stdout
+
+
+def test_preamble_before_first_heading_is_preserved_on_save(tracker, sandbox):
+    create(tracker, MILESTONE, ticket("M3-1", sort_order=1))
+    path = milestone_file(sandbox)
+    original = path.read_text(encoding="utf-8")
+    preamble_note = "Custom project notes before the first ticket."
+    path.write_text(preamble_note + "\n\n" + original, encoding="utf-8")
+
+    result = tracker("move", "M3-1", "in_progress")
+    assert result.returncode == 0, result.stderr
+    updated = path.read_text(encoding="utf-8")
+    assert updated.startswith(preamble_note + "\n\n")
+    assert "- Status: in_progress" in updated
+
+
 def test_ready_text_output_and_milestone_filter(tracker, chain):
     create(
         tracker,

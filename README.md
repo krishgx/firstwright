@@ -92,24 +92,24 @@ A large or multi-session piece of work gets the full flow, with a handoff note s
    `grill` or `grill-docs` settles open decisions, `make-spec` writes the build spec with test seams and acceptance checks, and `make-tickets` publishes it as one milestone of tracer-bullet tickets with blocking edges.
 3. **Agents build in frontier order.**
    Each ticket starts as soon as its blockers are in review or done.
-   Independent pieces can run in parallel git worktrees, but only after you approve the worktree plan, and `merge-worktree` proves every change landed before it removes one.
+   The orchestrator plans parallel git worktrees (either automatically or after asking you, depending on your `worktrees` preference), and `merge-worktree` proves every change landed before it removes one.
 4. **Review and test run once per milestone, on the combined diff.**
    Findings go to one fresh developer as a single list, with at most two fix rounds before anything left over is reported with evidence.
 5. **You get a plain report and the final say.**
    The report names which agents ran, every check with its result and the review verdict.
-   After you approve, the orchestrator offers a `retro` to improve the setup, then writes a `handoff` note.
+   After you approve (with branch-aware commit, push, PR and merge options), the orchestrator checks the backlog, offers a `retro` to improve the setup, and writes `.firstwright/handoff.md`.
 
-Throughout, the orchestrator never pushes, merges, deploys or runs a destructive command without asking you first, and it commits only when you say so.
+Throughout, the orchestrator never commits, pushes, opens a PR, merges, deploys or runs a destructive command without asking you first.
 
 ## The team
 
 | Agent | Model | Does | Can edit | Turn cap |
 |---|---|---|---|---|
-| `fullstack-developer` | Opus | Implements briefs and fixes, test-first | Code; no git or deploy | 40 |
-| `surgeon-reviewer` | Opus | Reviews the diff, including security basics; gives a ship verdict | Nothing | 25 |
-| `test-automator` | Sonnet | Build, typecheck, lint, full suite, browser checks | Test files only | 40 |
-| `ui-designer` (optional) | Opus | UI spec and design direction for meaningful UI work | Design docs only | 40 |
-| `security-reviewer` (optional) | Sonnet | A separate pass for auth, sessions, secrets, payments and dependency changes | Nothing | 25 |
+| `fullstack-developer` | Opus | Implements briefs and fixes, test-first | Code; no git or deploy | 55 |
+| `surgeon-reviewer` | Opus | Reviews the diff, including security basics; gives a ship verdict | Nothing | 35 |
+| `test-automator` | Sonnet | Build, typecheck, lint, full suite, browser checks | Test files only | 55 |
+| `ui-designer` (optional) | Opus | UI spec and design direction for meaningful UI work | Design docs only | 55 |
+| `security-reviewer` (optional) | Sonnet | A separate pass for auth, sessions, secrets, payments and dependency changes | Nothing | 35 |
 
 Set `model` to `session` and every agent uses your main session's model instead.
 
@@ -129,7 +129,7 @@ Every skill runs as `/firstwright:<name>`, or the orchestrator calls it at the r
 | `test-first` | Red, green, refactor at the spec's agreed test seams. |
 | `merge-worktree` | Merges an agent's worktree, proves every file matches, then removes the worktree and its branch. |
 | `retro` | After a milestone, improves the setup (addenda, skill slots, instruction files, checks) for next time. |
-| `handoff` | Writes the note a fresh session needs to continue the work. |
+| `handoff` | Writes `.firstwright/handoff.md` so a fresh session picks up cleanly (archiving prior copies). |
 | `setup`, `doctor` | Walk through the options; check that every piece is installed and every hook fires. |
 | `skills`, `eject`, `migrate` | Change agent skill slots; take ownership of an agent; move off an older hand-installed setup. |
 
@@ -192,16 +192,16 @@ Skill slots  Enter on a slot to change it at user or project level
     design           impeccable:impeccable
 Doctor
   ✔ Claude Code: 2.1.337, minimum 2.1.334: ok.
-  ✔ Python for hooks: the launcher picks `python3`, Python 3.12.6: ok.
+  ✔ Python for hooks: `python3`, Python 3.12.6: ok.
 ```
 
 See [its README](plugins/firstwright-panel/README.md).
 
 ## Requirements
 
+- macOS, Linux, or Windows via WSL2 (native Windows shells are not supported).
 - Claude Code 2.1.334 or newer.
-- Python 3.10 or newer, as `python3`, `python` or the `py` launcher; the hooks use only the standard library.
-- On Windows, Git for Windows (hooks and the Bash tool run in Git Bash).
+- Python 3.9 or newer as `python3` (stock macOS Python 3.9 works; hooks use only the standard library).
 - git, for worktrees and diff review.
 - For the mintask add-on: the mintask CLI, installed and logged in.
 
@@ -213,10 +213,10 @@ Run `/firstwright:doctor` at any time to check all of it.
 <summary><strong>Is the guard a sandbox?</strong></summary>
 
 No.
-It stops honest out-of-role actions and common mistakes, such as a reviewer "quickly fixing" a bug or a developer committing on its own.
-It reads each shell command the way the shell does, including substitutions, subshells and `bash -c` strings, and checks every command against the role's list.
-No agent may change firstwright's own configuration or Claude Code's: the Claude config folder (`~/.claude/` or `CLAUDE_CONFIG_DIR`), `~/.claude.json`, and the project's `.claude/` and `.mcp.json`, so an agent cannot widen its own limits; reading them stays allowed, and agent worktrees in `.claude/worktrees/` stay writable.
-It is defense in depth on top of each agent's tool allowlist and instructions, not a barrier against an agent hunting for bypasses.
+firstwright trusts the repository you run it in.
+The guard is an honest-mistake seatbelt that stops out-of-role actions and common slips, such as a reviewer "quickly fixing" a bug or a developer committing on its own.
+No agent may change firstwright's own configuration or Claude Code's: the Claude config folder (`~/.claude/` or `CLAUDE_CONFIG_DIR`), `~/.claude.json`, and the project's `.claude/` and `.mcp.json`, while agent worktrees stay writable.
+For untrusted repositories or protection against adversarial prompt injection, use Claude Code's native `/sandbox` and permission controls.
 
 </details>
 
@@ -263,6 +263,8 @@ python3 scripts/smoke.py                     # real-Claude smoke tests, on deman
 ```
 
 For quick local tries without installing, start Claude Code with `--plugin-dir plugins/firstwright`.
+If you install a local folder as a Claude Code marketplace, Claude runs that marketplace in place from whatever branch and working tree are checked out there.
+Keep a separate clone for your installed day-to-day marketplace so editing this repository does not break your live Claude sessions.
 Bump `version` in a plugin's `plugin.json` for every change users should get; Claude Code only updates on a new version.
 
 | Folder | Holds |

@@ -32,6 +32,7 @@ The board's project key is `mintask.project` in the firstwright config; the proj
 | Create a milestone (dry run) | `create FILE --dry-run` | `mt import FILE --dry-run --json` |
 | Create a milestone | `create FILE` | `mt import FILE --dry-run --json`, then `mt import FILE --json` |
 | List the ready frontier | `ready [--milestone M]` | `mt ready --project KEY [--milestone M] --json` |
+| List the backlog | `backlog [--milestone M]` | `mt list --project KEY --json` (filtered to `backlog`) |
 | Move a ticket | `move REF STATUS` | `mt move KEY:REF STATUS --json` |
 | Add a note | `note REF "TEXT"` | `mt note KEY:REF TEXT --json` |
 | Link a pull request | `link-pr REF URL` | `mt link KEY:REF --pr URL --json` |

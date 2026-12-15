@@ -9,6 +9,7 @@ project's `.firstwright/config.json` wins over the user's
 Usage:
   tracker_mintask.py create [FILE|-] [--dry-run] [--json]
   tracker_mintask.py ready [--milestone M] [--json]
+  tracker_mintask.py backlog [--milestone M] [--json]
   tracker_mintask.py move REF STATUS [--json]
   tracker_mintask.py note REF TEXT [--json]
   tracker_mintask.py link-pr REF URL [--json]
@@ -295,6 +296,29 @@ def op_ready(args):
     return ready, "\n".join(text_line(t) for t in ready) or "no tickets are ready"
 
 
+def op_backlog(args):
+    if args.milestone:
+        check_option_value(args.milestone, "milestone")
+    key = project_key()
+    tickets = mt("list", "--project", key).get("tickets") or []
+    refs = ref_map(tickets)
+    items = [
+        public(t, refs)
+        for t in tickets
+        if t.get("status") == "backlog"
+        and (not args.milestone or t.get("milestone") == args.milestone)
+    ]
+    items.sort(
+        key=lambda t: (
+            natural_key(t["milestone"] or ""),
+            t["sort_order"] is None,
+            t["sort_order"] or 0,
+            natural_key(t["ref"]),
+        )
+    )
+    return items, "\n".join(text_line(t) for t in items) or "no tickets in backlog"
+
+
 def op_move(args):
     if args.status not in STATUSES:
         raise TrackerError(f"unknown status {args.status!r} (use one of: {', '.join(STATUSES)})")
@@ -384,6 +408,8 @@ def parser():
     c.add_argument("file", nargs="?", default="-", help="import JSON file, or - for stdin")
     c.add_argument("--dry-run", action="store_true", help="check and report without writing")
     c = command("ready", op_ready, "list tickets whose blockers are all in review or done")
+    c.add_argument("--milestone", help="only this milestone")
+    c = command("backlog", op_backlog, "list tickets currently in backlog")
     c.add_argument("--milestone", help="only this milestone")
     c = command("move", op_move, "set a ticket's status")
     c.add_argument("ref")

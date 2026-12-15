@@ -5,7 +5,7 @@
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py39"
 # Tests import conftest and the plugin scripts as top-level modules; listing
 # their folders lets import sorting treat them as first-party.
 src = [".", "tests", "plugins/firstwright/scripts"]
@@ -18,7 +18,7 @@ select = [
     "I",                         # import order
     "B",                         # bugbear
     "C4",                        # comprehensions
-    "UP",                        # pyupgrade (for the py310 target)
+    "UP",                        # pyupgrade (for the py39 target)
     "SIM",                       # simplifications
     "RET501", "RET504",          # needless return None / assign-then-return
     "RUF",                       # ruff-specific, including unused noqa

@@ -74,6 +74,9 @@ def allowed_text_removed(path, text):
     if rel(path) == "policy/roles.md":
         keys = "|".join(re.escape(k) for k in ROLES)
         return re.sub(rf"^- (?:{keys}) \|", "-", text, flags=re.MULTILINE)
+    if rel(path) == "policy/core.md":
+        # policy/core.md is intentionally tool-neutral (no Claude-specific `firstwright:` prefix).
+        return ""
     name = own_name(path)
     match = re.match(r"---\n(.*?)\n---\n", text, re.DOTALL)
     if name is None or not match:

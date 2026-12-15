@@ -13,10 +13,6 @@ import tempfile
 import time
 from pathlib import Path
 
-# First: stops a hook script started on a Python older than 3.10 (see hookgate.py). Nothing
-# above or in the hook scripts' own imports before fwlib may need 3.10.
-import hookgate  # noqa: F401
-
 cache = functools.cache
 
 PLUGIN_PREFIX = "firstwright:"

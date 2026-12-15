@@ -59,7 +59,7 @@ def bare_references(text, names):
     found = []
     spans = re.findall(r"`([^`\n]+)`", text)
     for name in sorted(names):
-        bare = re.compile(r"(?<![\w:-])" + re.escape(name) + r"(?![\w-])")
+        bare = re.compile(r"(?<![\w:/.-])" + re.escape(name) + r"(?![\w/.-])")
         haystacks = [text] if "-" in name else spans
         if any(bare.search(h) for h in haystacks):
             found.append(name)

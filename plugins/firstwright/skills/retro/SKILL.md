@@ -1,80 +1,59 @@
 ---
 name: retro
-description: Retrospective after a milestone, to improve the agent setup (policy and role addenda, skill slots, project instruction files, checks) for future runs, and to draft upstream issues for problems in firstwright itself.
+description: Retrospective after a milestone, to improve the agent setup (policy and role addenda, taste.md, config.json, skill slots, project checks) for future runs, and to draft upstream issues for problems in firstwright itself.
 ---
 
-You are suggesting improvements to the agents' **environment**, so future runs go better.
+You are suggesting targeted improvements to the agents' **environment**, so future runs go better.
 You change only the user's own files listed under "Targets".
-You never edit Claude Code's own config folder (its settings, agents, skills and plugins) and never edit the firstwright plugin's own files.
+Never edit Claude Code's own config folder or the firstwright plugin's own files.
+
+## Hard rules
+
+- **Rule of two + real cost**: propose a rule or change only when the same problem occurred at least twice with real cost (wasted turns, broken checks, or user rework). Never add rules for one-off slips.
+- **3-item cap (0 is good)**: rank at most **3** high-impact items. Reporting 0 items after a smooth milestone is a good outcome.
+- **Check or delete before adding**: prefer deleting a stale rule or adding a deterministic project check (lint, typecheck, test, CI) over adding prompt text.
+- **No guard-loophole retros**: firstwright's guard is an honest-mistake seatbelt, not a security sandbox. Never propose adversarial shell-parser or guard-loophole patches; recommend Claude `/sandbox` for untrusted repos.
+- **No silent taste edits**: preferences graduate into `taste.md` or `.firstwright/config.json` only after 2 to 3 consistent sessions and explicit user confirmation via `AskUserQuestion` (or numbered options outside Claude Code).
 
 ## Steps
 
-1. If a `writing-for-agents` skill is installed, call the Skill tool for it and follow it for every change you propose or make.
-   If it is not installed, say so in one line and follow "Writing rules" below instead.
-2. Read the session the user names, or the current one by default, plus its agent reports.
-   In Claude Code, transcripts are at `~/.claude/projects/<slug>/<session-id>.jsonl`, where the slug is the project path with every `/` replaced by `-`.
-   Its subagent transcripts are at `~/.claude/projects/<slug>/<session-id>/subagents/agent-*.jsonl`.
-   Read them with targeted searches (errors, retries, failed checks, review findings, long tool outputs), not whole.
-   These transcripts are read only.
-3. Find candidates in the categories below, each backed by evidence from a transcript.
-4. Show one ranked list, most impact first.
-   Each item gives: what went wrong (with the transcript evidence), the proposed change, and the target (a file from "Targets", or "upstream issue").
-5. Ask the user which items to apply, and apply only those.
-6. Before changing an existing file, copy it next to itself as `<file>.bak-<YYYY-MM-DD>`.
-   Create a missing override file and its folder when needed.
-7. For each chosen upstream item, show the drafted issue (see "Upstream issues") for the user to file; do not file it yourself unless the user asks.
-8. Report what changed, the checks you ran with their results, the issues drafted, and the items left unapplied.
-   When override files changed, suggest running `/firstwright:doctor` to confirm the overrides load.
+1. If a `writing-for-agents` skill is installed, load it via `Skill` and follow it; otherwise follow "Writing rules" below.
+2. Inspect the named session (or current session) plus its agent reports.
+   In Claude Code, transcripts live at `~/.claude/projects/<slug>/<session-id>.jsonl`, where `<slug>` replaces every character outside `A-Za-z0-9` with `-` (`[^A-Za-z0-9]` -> `-`).
+   Subagent transcripts live at `~/.claude/projects/<slug>/<session-id>/subagents/agent-*.jsonl`.
+   Search transcripts selectively (errors, retries, failed checks, review findings, turn caps); never read whole transcripts. Transcripts are read-only.
+3. Filter candidates through the hard rules above (rule of two + real cost; prefer checks or deletions; no guard loopholes).
+   Also check if any user preference or workflow choice repeated consistently across 2 to 3 sessions and should graduate to `taste.md` (<= 1,500 chars) or `.firstwright/config.json` (deterministic switches like `worktrees` or `keep_main_clean`).
+4. Present at most 3 ranked items (or report 0 items and finish).
+   Each item states: what went wrong (with evidence), proposed change (delete/check/edit), and target file (or "upstream issue").
+5. Use `AskUserQuestion` (or numbered options outside Claude Code) to ask which items to apply, including any proposed `taste.md` / `config.json` update. Apply only approved items.
+6. Before editing an existing file, back it up next to itself as `<file>.bak-<YYYY-MM-DD>`. Create missing override files and folders as needed.
+7. For chosen upstream items, show the drafted issue (title, trimmed evidence, proposed change, optional workaround); file it only if the user asks.
+8. Report what changed, checks run, drafted issues, and skipped items. When override files changed, suggest `/firstwright:doctor`.
 
 ## Categories
 
-- **Navigation**: the agent took long to find a file or fact, or missed a hidden link between files.
-  A navigation pointer in a project instruction file or a role addendum may fix it.
-- **Automated checks**: an error a lint rule, type check, test or hook could have caught.
-  Read the project's own check scripts and CI first: a check that exists but is unwired or broken is the finding.
-  A repo with no guardrail (no pre-commit hook and no CI job running lint, typecheck and tests) is itself a finding.
-- **Coding standards**: the reviewer missed a mistake.
-  Classify it first: a **mechanical** violation (a fixed pattern, a banned API, an import shape, a file location) gets a deterministic check in the project's lint or CI, or an upstream issue when only the firstwright guard could enforce it.
-  Only judgement calls become a reviewer rule in the reviewer's role addendum (`roles/surgeon-reviewer.md`) or the project's standards file.
-- **Instruction-file bloat**: rules in a policy addendum, role addendum or project instruction file that belong in a check, a skill or the reviewer instead.
-- **Tool economy**: an expensive tool call, a re-read file, a check run more often than the policy allows, or a token-heavy CLI or MCP output.
-- **No-ops**: lines in an addendum or instruction file that change nothing about how the agent behaves.
-- **Skill choice**: an agent loaded a skill that did not fit, or lacked one that would have helped; the fix is a different slot choice.
-- **Information access**: a crucial fact the agent could not reach (server logs, read-only access to a service).
+- **Automated checks**: an error a lint rule, typecheck, test, hook, or CI job could catch deterministically.
+- **Instruction bloat / no-ops**: lines in addenda or project instruction files that can be deleted or moved to a check.
+- **Navigation**: recurring wasted searches fixed by a short pointer in the project instruction file or a role addendum.
+- **Coding standards (judgment only)**: recurring reviewer misses that are genuine judgment calls (put on `roles/surgeon-reviewer.md`, not the implementer); mechanical rules belong in lint/CI.
+- **Tool economy & skill choice**: repeated expensive calls, wrong slot choices, or missing read-only access.
+- **Learned taste (2 to 3 sessions)**: repeated user style/workflow preferences ready for `taste.md` (<= 1,500 chars) or `.firstwright/config.json`.
 
 ## Targets
 
-firstwright reads overrides from two folders: the user folder `~/.config/firstwright/` (every project) and the project folder `.firstwright/` (this project only).
-Put a change in the project folder when it is about this project, and in the user folder when it holds everywhere.
+User overrides live in `~/.config/firstwright/` (all projects) and project overrides in `.firstwright/` (this project, wins on conflict):
 
-- **Policy addenda**: `policy.md` in either folder, added to the orchestration policy at session start.
-- **Role addenda**: `roles/<role>.md` in either folder, given to one agent when it starts; `<role>` is the agent's short name, such as `roles/fullstack-developer.md`.
-- **Slot choices**: `skills.json` in either folder, which picks the skills each agent loads (the project file wins per slot).
-  Change it with `/firstwright:skills`, never by hand.
-- **Project instruction files**: the project's CLAUDE.md or AGENTS.md, used sparingly, mostly for navigation pointers.
-- **Project checks**: the project's lint config, hooks and CI.
-
-## Upstream issues
-
-A problem in firstwright itself (an agent's base instructions, the guard, the base policy, a workflow skill, a hook or script) is not fixed locally.
-Draft an issue for the firstwright repository instead, with:
-- **Title**: the problem in one line.
-- **What happened**: the evidence, with transcript excerpts trimmed of private content (paths, names, secrets, client code).
-- **Proposed change**: what to change and where in the plugin.
-- **Workaround**: the override that covers it until a fix ships, if any, and apply it only if the user chose it.
-
-## Implementer and reviewer
-
-The implementing agent carries the most context pressure: it explores, writes code and debugs.
-The reviewer gets only a diff, so it has room to spare.
-Put coding standards on the reviewer, not on the implementer.
+- **Policy / role addenda**: `policy.md` or `roles/<role>.md`.
+- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment) and `config.json` (deterministic switches like `worktrees`, `keep_main_clean`).
+- **Slot choices**: `skills.json` (change via `/firstwright:skills`, never by hand).
+- **Project instruction files & checks**: project instruction files (navigation pointers only), lint config, hooks, and CI.
 
 ## Writing rules
 
-Used only when no `writing-for-agents` skill is installed.
-- Every line must change what the agent does; cut restatement and filler.
-- Put each rule where it fires: always-loaded files hold only what every run needs, and the rest goes behind a pointer whose wording says when to reach it.
-- Keep a concept's rule, reason and caveats together under one heading.
-- End each step on a condition the agent can check, so it can tell done from not done.
+Used when no `writing-for-agents` skill is installed:
+- Every line must change agent behavior; cut restatement and filler.
+- Keep always-loaded files tiny; put situational guidance behind pointers.
+- End each step on a verifiable condition.
 
 Adapted from the retro skill by Matt Pocock (MIT, see LICENSE).

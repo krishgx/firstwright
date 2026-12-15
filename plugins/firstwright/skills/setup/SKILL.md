@@ -1,65 +1,60 @@
 ---
 name: setup
-description: Walk the user through firstwright's options (tracker, optional agents, agent models, guard mode, transcript cleanup), how they are saved, auto-updates and skill slots, then check the install with the doctor. Use when the user runs /firstwright:setup, has just installed or updated firstwright, or asks how to configure it.
+description: Walk the user through firstwright's setup using structured choices: Python 3.9+, plugin options, workflow defaults (worktrees auto/ask, keep_main_clean), .worktreeinclude for .env files, Claude Code cleanupPeriodDays and context settings, skill slots, and doctor verification. Use when the user runs /firstwright:setup, has just installed or updated firstwright, or asks how to configure it.
 ---
 
 # firstwright setup
 
-Guide the user through the choices below, one short step at a time.
-Never edit Claude Code settings files yourself; the user saves every choice through Claude Code's own screens.
+Guide the user through the steps below using `AskUserQuestion` (2 to 4 crisp options, recommended first) at every choice point.
+Never edit Claude Code's own settings files silently; save firstwright workflow defaults only in `.firstwright/config.json` or `~/.config/firstwright/config.json` after confirmation, and give exact copyable snippets for Claude Code settings.
 
-## 0. Python
+## 1. Platform and Python 3.9+
 
-Every firstwright hook starts through a small launcher that runs the first Python 3.10 or newer it finds as `python3`, `python` or `py -3`, and remembers its choice until the PATH changes.
-Without one, no policy or agent setup applies and the guard blocks every subagent's shell and file actions (the main session keeps working), so install Python 3.10 or newer if the doctor reports none.
-macOS and Linux usually have it already.
-On Windows, walk the user through this:
-1. Install Git for Windows, since hooks run in its Git Bash (Claude Code's Bash tool needs it too).
-2. Install Python 3.10 or newer from python.org; it provides `python` and the `py` launcher.
-3. Restart Claude Code.
+firstwright supports macOS, Linux, and Windows via WSL2, and runs hooks directly via `python3` (Python 3.9 or newer, stdlib only; stock macOS Python 3.9 works).
+Native Windows shells are not supported; recommend WSL2 on Windows.
+The doctor (step 6) confirms `python3` is available and >= 3.9.
 
-The doctor (step 5) names the Python the launcher picked and why it skipped any others.
+## 2. Plugin options
 
-## 1. Options
-
-Explain each option in one or two plain lines, with its default:
+Summarize the core plugin options and their defaults:
 
 | Option | What it does | Default |
 |---|---|---|
-| `tracker` | Where tickets are kept. `none` writes one Markdown file per milestone in `.firstwright/tickets/`. `mintask` keeps them on a mintask board and needs the `firstwright-mintask` add-on (see below). | `none` |
-| `designer` | Includes the `firstwright:ui-designer` agent in the workflow. | on |
-| `security_reviewer` | Includes the `firstwright:security-reviewer` agent for auth, secrets, payments and dependency changes. | on |
-| `model` | `defaults`: each agent uses its own model. `session`: every agent uses the main session's model. | `defaults` |
-| `guard` | `enforce`: blocks actions an agent's role does not allow. `warn`: reports them without blocking. | `enforce` |
-| `cleanup` | Deletes finished firstwright agent transcripts older than `cleanup_days`, at most once a day at session start. Main sessions and other agents are never touched. | off |
-| `cleanup_days` | Age in days after which cleanup deletes a finished agent transcript (at least 1). | 7 |
+| `tracker` | Where tickets live: `none` writes Markdown files in `.firstwright/tickets/`; `mintask` tracks tickets on a mintask board via the `firstwright-mintask` add-on. | `none` |
+| `designer` | Enables `firstwright:ui-designer` for meaningful UI work. | on |
+| `security_reviewer` | Enables `firstwright:security-reviewer` for auth, secrets, payments, permissions, and dependency changes. | on |
+| `model` | `defaults` (per-agent model) or `session` (every agent uses your main session model). | `defaults` |
+| `guard` | `enforce` (blocks out-of-role actions) or `warn` (logs without blocking). | `enforce` |
 
-Ask which ones the user wants to change; the defaults suit most people.
+- Change plugin options via `/plugin configure firstwright@firstwright` (or `/plugin` -> Installed -> firstwright -> Configure; also visible in `/config`), then restart Claude Code.
+- If the user picks `mintask`, remind them to install `/plugin install firstwright-mintask@firstwright` and log in with the `mt` CLI (the `firstwright-mintask:tracker` skill asks once for the board project key on first publish).
+- Also remind them to turn on marketplace auto-update under `/plugin` -> Marketplaces -> firstwright if they want automatic updates.
 
-**The `mintask` tracker.**
-It needs the mintask CLI installed and logged in, plus the add-on plugin: `/plugin install firstwright-mintask@firstwright`, which also keeps the core installed.
-The add-on brings the `firstwright-mintask:tracker` skill, which `firstwright:make-tickets` loads by name.
-The first time tickets are published, it asks once for the board's project key and saves it as `mintask.project` in the project's `.firstwright/config.json`.
-If `tracker` is `mintask` but the add-on is missing, session start and the doctor warn in one line and tickets fall back to `none`.
+## 3. Workflow defaults and `.worktreeinclude`
 
-## 2. How options are saved
+Use `AskUserQuestion` to set workflow defaults (saved to `.firstwright/config.json` for this repo or `~/.config/firstwright/config.json` globally):
 
-Options are plugin settings.
-To change them, the user opens `/plugin`, goes to the installed plugins, picks firstwright and edits its options there.
-The new values apply from the next session start, so suggest restarting Claude Code after changing them.
+1. **Worktree handling (`worktrees`)**: explain that the main orchestrator always plans worktrees and work distribution; ask whether the user prefers:
+   - `auto` (Recommended): create planned worktrees automatically without pausing each time.
+   - `ask`: show the brief worktree plan and confirm once before creating worktrees.
+2. **Main checkout isolation (`keep_main_clean`)**:
+   - `false` (Recommended): let the main checkout run one slice while extra parallel slices use worktrees.
+   - `true`: keep the main checkout untouched and run every developer in a worktree.
+3. **`.worktreeinclude` check**: inspect the repo root for `.env`, `.env.local`, or similar git-ignored env files.
+   If any exist and `.worktreeinclude` is missing, offer via `AskUserQuestion` to create `.worktreeinclude` listing those files so parallel worktrees receive them automatically.
 
-## 3. Updates
+## 4. Claude Code cleanup and context hygiene
 
-Claude Code updates official marketplaces automatically, but third-party marketplaces such as firstwright's start with auto-update off.
-To turn it on, the user opens `/plugin`, goes to the marketplaces, picks the firstwright marketplace and enables auto-update.
-Without it, the user updates by hand from the same screen.
-After an update, firstwright shows a one-time notice at the next session start.
+Use `AskUserQuestion` to guide three optional Claude Code native settings (provide exact settings JSON / env vars so the user can apply or approve them):
 
-## 4. Skill slots
+1. **Native transcript cleanup (`cleanupPeriodDays`)**: Claude Code natively deletes old session and subagent transcripts after `cleanupPeriodDays` (default 30 days). Offer common choices: `30 days (default)`, `14 days`, `7 days`, or `Skip`.
+2. **Auto-compact threshold (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`)**: recommend setting `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75` (or `80`) so compaction happens cleanly before context gets cramped.
+3. **Optional `statusLine` context %**: mention that enabling a Claude Code `statusLine` showing `context_window.used_percentage` makes `/compact` (60%-75% mid-milestone) vs `/clear` (75%+ or milestone boundary) decisions instant.
 
-Some agents load a chosen skill for a slot, for example the designer's `design` slot.
-Point the user to `/firstwright:skills` to see and change them.
+## 5. Skill slots
 
-## 5. Check the install
+Point the user to `/firstwright:skills` (or `/firstwright` if `firstwright-panel` is installed) to view and clip skills onto agent slots (`test-first` slot, `motion` slot, `browser-testing` slot, `design` slot).
 
-Finish by running the `firstwright:doctor` skill and summarizing its result.
+## 6. Verify with doctor
+
+Finish by running `firstwright:doctor` and summarizing any warning in plain words.

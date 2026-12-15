@@ -1,15 +1,13 @@
 ---
 name: handoff
-description: Write or update the project's handoff note so a fresh session can pick up the work.
+description: Write or update the project's fixed handoff note at .firstwright/handoff.md so a fresh session can pick up the work.
 argument-hint: "What will the next session be used for?"
 ---
 
-Write a handoff note that sums up the current session so a fresh agent can continue the work.
+Write a handoff note that sums up the current session so a fresh agent can continue the work without guessing paths.
 
-Save it in the project's private notes folder: the project's `notes/` folder when it exists, as `notes/<topic>-handoff.md`.
-When the project has no such folder, ask the user once where private notes go and suggest a git-ignored folder.
-When a handoff note for the same topic exists, update it instead of making a new one.
-Keep it out of temporary folders and out of any public folder (such as a public `docs/`).
+Always save the active handoff note at `.firstwright/handoff.md` in the project root (never invent custom file names or save it in temporary or public `docs/` folders).
+If `.firstwright/handoff.md` already exists from an earlier milestone or session, archive the previous copy first to `.firstwright/handoffs/YYYY-MM-DD-<milestone>.md` (use `session` if no milestone applies; append `-2`, `-3`, etc. if that archive file already exists), then write the fresh `.firstwright/handoff.md`.
 
 Use these sections: State, Decisions, Open findings, Next step, Suggested skills.
 

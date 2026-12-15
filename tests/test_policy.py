@@ -7,7 +7,7 @@ import pytest
 
 from conftest import PLUGIN_ROOT
 
-POLICY_BUDGET = 8_500
+POLICY_BUDGET = 5_500
 HOOK_LIMIT = 9_500
 SOURCES = ("startup", "resume", "clear", "compact")
 PERSONAL = ("eza", "krish", "/Users/", "mt ready", "CLAUDE.md", "reporting format", "agentfw")
@@ -35,9 +35,9 @@ def test_default_policy_fits_the_budget(run_script):
     assert_within_budget(context(run_script("policy.py", payload())))
 
 
-def test_budget_check_fails_at_9000_characters():
+def test_budget_check_fails_over_budget():
     with pytest.raises(AssertionError):
-        assert_within_budget("x" * 9_000)
+        assert_within_budget("x" * (POLICY_BUDGET + 1))
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -61,11 +61,16 @@ def test_policy_has_no_personal_content(run_script):
 def test_policy_uses_scoped_names_and_merge_worktree_skill(run_script):
     text = context(run_script("policy.py", payload()))
     assert "firstwright:merge-worktree" in text
+    assert "firstwright:<skill>" in text
     for agent in ("fullstack-developer", "surgeon-reviewer", "test-automator", "ui-designer", "security-reviewer"):
         assert f"`firstwright:{agent}`" in text
-    for skill in ("grill", "grill-docs", "make-spec", "make-tickets", "test-first", "retro", "handoff"):
-        assert f"firstwright:{skill}" in text
     assert "{{" not in text and "{if " not in text
+
+
+def test_core_policy_stays_tool_neutral():
+    core = (PLUGIN_ROOT / "policy" / "core.md").read_text(encoding="utf-8")
+    for claude_only in ("firstwright:", "AskUserQuestion", "/clear", "/compact"):
+        assert claude_only not in core, f"core.md must stay tool-neutral (found {claude_only!r})"
 
 
 def test_policy_names_the_none_tracker(run_script):
@@ -141,42 +146,31 @@ def test_resume_ignores_the_previous_runs_skill_listing(run_script, sandbox, tmp
     assert ("systemMessage" in result.json) is warns
 
 
-CORE_RULES = (
-    "two briefs: build, then a fresh browser check and fix",
-    "orchestrator owns long-running servers",
-    "project instruction file",
-    "share one server",
-    "looping server",
-    "free ports (checked on 127.0.0.1)",
-    "migration number ranges",
-    "Real-device checks come right after the build",
-    "against the spec or the running app",
-    "states the threat model",
-    "only verify the named findings",
-    "at most five acceptance items",
-    "three in a fix brief",
-    "a real-session run (smoke, screenshots) is its own brief",
-    "ask that agent for its report before briefing anyone else",
-    "status question gets an answer and options and changes nothing",
-    "list the PR checks and name missing lint, typecheck or tests",
-    "one worktree per developer only when the user wants the main checkout untouched",
-    "`prototype` skill",
-    "about 30 tool calls",
-)
-CLAUDE_RULES = (
-    "absolute paths to git-ignored instruction files",
-    "Scratchpad scripts cannot import project packages",
+STRUCTURAL_CHECKS = (
+    "## Workflow",
+    "## Hard limits",
+    "## Claude Code",
+    "check_port.py",
+    ".firstwright/handoff.md",
+    "worktrees: auto",
+    "keep_main_clean",
+    "backlog",
+    "threat model",
+    "AskUserQuestion",
+    "/compact",
+    "/clear",
 )
 
 
-@pytest.mark.parametrize("phrase", CORE_RULES + CLAUDE_RULES)
-def test_policy_carries_each_rule(run_script, phrase):
-    assert phrase in context(run_script("policy.py", payload()))
+def test_policy_carries_structural_requirements(run_script):
+    text = context(run_script("policy.py", payload()))
+    missing = [item for item in STRUCTURAL_CHECKS if item not in text]
+    assert missing == [], f"policy missing structural items: {missing}"
 
 
 def test_developer_brief_size_matches_the_agent_file(run_script):
     text = context(run_script("policy.py", payload()))
-    assert "25 turns" not in text
+    assert "~30 tool calls" in text
     agent = (PLUGIN_ROOT / "agents" / "fullstack-developer.md").read_text(encoding="utf-8")
     assert "about 30 tool calls" in agent
 

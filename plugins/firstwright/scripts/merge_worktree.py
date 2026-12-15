@@ -15,7 +15,8 @@ Order, exactly:
      ignored file identical in main and a generated Next.js AGENTS.md or CLAUDE.md are
      fine to lose.
   2. Apply the edits (committed and uncommitted, deletions and binary included)
-     and copy the new files. Symlinked new files are skipped and reported.
+     and copy the new files. Symlinked new files are refused so nothing is lost when
+     the worktree is removed.
   3. Prove the worktree did not change meanwhile and every edit and new file landed.
      On any failure in steps 2 and 3 the edits and copies are rolled back.
   4. Remove the worktree and its branch, unlocking the worktree first if it is locked
@@ -43,7 +44,7 @@ OK, REFUSED, USAGE, FAILED = 0, 1, 2, 3
 ALLOWED_IGNORED_DIRS = {
     "node_modules", ".next", ".turbo", ".cache", "dist", "build", "out", "coverage",
     "target", "__pycache__", ".pytest_cache", "test-results", "playwright-report",
-    "blob-report", ".wxt", ".impeccable", ".ruff_cache", ".mypy_cache", ".output", ".temp",
+    "blob-report", ".wxt", ".ruff_cache", ".mypy_cache", ".output", ".temp",
 }
 ALLOWED_IGNORED_SUFFIXES = (".tsbuildinfo", ".log")
 ALLOWED_IGNORED_NAMES = {".DS_Store", "next-env.d.ts"}
@@ -309,7 +310,8 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked):
     for f in untracked:
         src = wt / f
         if src.is_symlink():
-            print(f"skip symlink: {f}")
+            print(f"New path is a symlink (recreate it by hand or remove it, then rerun): {f}")
+            bad = True
             continue
         if not src.is_file():
             print(f"New path is not a regular file (nested repository?), copy it by hand: {f}")
@@ -348,9 +350,8 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked):
             elif identical(wt / rel, main / rel):
                 print(f"skip ignored file identical in main: {rel}")
             else:
-                print(f"Git-ignored path the agent may have made (copy it by hand or delete it, then rerun): {f}")
+                print(f"Git-ignored path the agent may have made (copy it by hand or delete it, then rerun): {rel}")
                 bad = True
-                break
     if bad:
         raise Stop(REFUSED, "nothing applied; resolve the items above by hand (see the firstwright:merge-worktree skill)")
     if dry_run:

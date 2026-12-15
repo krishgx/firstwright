@@ -403,11 +403,35 @@ def test_mt_failing_changes_nothing(tracker, mt):
 # --- skills ------------------------------------------------------------------
 
 
+def test_backlog_lists_backlog_tickets_and_milestone_filter(tracker, mt):
+    create(
+        tracker,
+        MILESTONE,
+        ticket("M3-1", sort_order=1, status="backlog", priority="high"),
+        ticket("M3-2", sort_order=2, status="todo"),
+    )
+    create(
+        tracker,
+        dict(MILESTONE, ref="M4", milestone="M4", title="Other"),
+        ticket("M4-1", milestone="M4", parent="M4", sort_order=1, status="backlog"),
+    )
+    mt.log.unlink()
+
+    all_out = tracker("backlog", "--json")
+    assert all_out.returncode == 0, all_out.stderr
+    assert [t["ref"] for t in json.loads(all_out.stdout)] == ["M3-1", "M4-1"]
+
+    m3_out = tracker("backlog", "--milestone", "M3")
+    assert m3_out.returncode == 0, m3_out.stderr
+    assert "M3-1" in m3_out.stdout and "M4-1" not in m3_out.stdout
+    assert mt.writes() == []
+
+
 def test_tracker_skill_names_the_script_and_every_operation():
     text = SKILL.read_text(encoding="utf-8")
     assert text.startswith("---\nname: tracker\n")
     assert "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_mintask.py" in text
-    for command in ("create", "ready", "move", "note", "link-pr", "show", "set-project"):
+    for command in ("create", "ready", "backlog", "move", "note", "link-pr", "show", "set-project"):
         assert command in text
     assert "—" not in text and "/Users/" not in text
 

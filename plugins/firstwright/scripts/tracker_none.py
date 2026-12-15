@@ -7,6 +7,7 @@ format is described in `trackers/none.md`; the operations follow
 Usage:
   tracker_none.py create [FILE|-] [--dry-run] [--json]
   tracker_none.py ready [--milestone M] [--json]
+  tracker_none.py backlog [--milestone M] [--json]
   tracker_none.py move REF STATUS [--json]
   tracker_none.py note REF TEXT [--json]
   tracker_none.py link-pr REF URL [--json]
@@ -157,8 +158,13 @@ def check_date(value, ref):
 # --- file format -------------------------------------------------------------
 
 
-def render(tickets):
-    out = [HEADER, ""]
+def render(tickets, preamble=None):
+    if preamble is None:
+        out = [HEADER, ""]
+    elif preamble:
+        out = [preamble, ""]
+    else:
+        out = []
     for t in tickets:
         level = "#" if t["kind"] == "milestone" else "##"
         out += [f"{level} {t['ref']}: {t['title']}", ""]
@@ -179,8 +185,8 @@ def render(tickets):
     return "\n".join(out)
 
 
-def parse(text, milestone, path):
-    """Read a milestone file back into tickets."""
+def parse_file(text, milestone, path):
+    """Read a milestone file back into (preamble, tickets)."""
     lines = text.splitlines()
     starts = []
     for i, line in enumerate(lines):
@@ -192,11 +198,23 @@ def parse(text, milestone, path):
             j += 1
         if j < len(lines) and lines[j].lower().startswith("- kind:"):
             starts.append((i, match))
+    if starts:
+        pre_lines = lines[: starts[0][0]]
+        while pre_lines and not pre_lines[-1].strip():
+            pre_lines.pop()
+        preamble = "\n".join(pre_lines)
+    else:
+        preamble = text.rstrip("\n")
     tickets = []
     for n, (i, match) in enumerate(starts):
         end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
         tickets.append(parse_section(match, lines[i + 1 : end], milestone, path))
-    return tickets
+    return preamble, tickets
+
+
+def parse(text, milestone, path):
+    """Read a milestone file back into tickets."""
+    return parse_file(text, milestone, path)[1]
 
 
 def parse_section(match, lines, milestone, path):
@@ -265,11 +283,14 @@ class Store:
 
     def __init__(self):
         self.files = {}  # milestone -> list of tickets, in file order
+        self.preambles = {}  # milestone -> text before first ticket heading
         folder = tickets_dir()
         if folder.is_dir():
             for path in sorted(folder.glob("*.md"), key=lambda p: natural_key(p.stem)):
                 text = path.read_text(encoding="utf-8")
-                self.files[path.stem] = parse(text, path.stem, path)
+                preamble, tickets = parse_file(text, path.stem, path)
+                self.preambles[path.stem] = preamble
+                self.files[path.stem] = tickets
         self.by_ref = {}
         for milestone, tickets in self.files.items():
             for t in tickets:
@@ -289,7 +310,7 @@ class Store:
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=f".{milestone}.", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(render(self.files[milestone]))
+                handle.write(render(self.files[milestone], self.preambles.get(milestone)))
             os.replace(tmp, target)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
@@ -365,7 +386,7 @@ def op_ready(args):
             if t["kind"] == "milestone" or t["status"] != "todo":
                 continue
             blockers = [store.by_ref.get(ref) for ref in t["blocked_by"]]
-            for ref, blocker in zip(t["blocked_by"], blockers, strict=True):
+            for ref, blocker in zip(t["blocked_by"], blockers):
                 if blocker is None:
                     raise TrackerError(f"{t['ref']} is blocked by unknown ticket {ref}")
             if all(b["status"] in CLEARED for b in blockers):
@@ -383,6 +404,32 @@ def op_ready(args):
         for t in ready
     )
     return [public(t) for t in ready], text or "no tickets are ready"
+
+
+def op_backlog(args):
+    store = Store()
+    if args.milestone is not None and args.milestone not in store.files:
+        raise TrackerError(f"unknown milestone {args.milestone}")
+    items = []
+    for milestone, tickets in store.files.items():
+        if args.milestone is not None and milestone != args.milestone:
+            continue
+        for t in tickets:
+            if t["status"] == "backlog":
+                items.append(t)
+    items.sort(
+        key=lambda t: (
+            natural_key(t["milestone"]),
+            t["sort_order"] is None,
+            t["sort_order"] or 0,
+            natural_key(t["ref"]),
+        )
+    )
+    text = "\n".join(
+        f"{t['ref']}  {t['title']}" + (f"  [{t['priority']}]" if t["priority"] else "")
+        for t in items
+    )
+    return [public(t) for t in items], text or "no tickets in backlog"
 
 
 def update(ref, change):
@@ -442,6 +489,8 @@ def parser():
     c.add_argument("file", nargs="?", default="-", help="import JSON file, or - for stdin")
     c.add_argument("--dry-run", action="store_true", help="check and report without writing")
     c = command("ready", op_ready, "list tickets whose blockers are all in review or done")
+    c.add_argument("--milestone", help="only this milestone")
+    c = command("backlog", op_backlog, "list tickets currently in backlog")
     c.add_argument("--milestone", help="only this milestone")
     c = command("move", op_move, "set a ticket's status")
     c.add_argument("ref")
