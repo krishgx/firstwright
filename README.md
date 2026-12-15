@@ -71,9 +71,10 @@ Setup explains each option, saves your choices and runs the doctor to confirm ev
 
 Each add-on installs the core for you.
 
-### Other coding agents (Codex and Universal Advisory)
+### Other coding agents (Codex, Antigravity, and Universal Advisory)
 
 - **OpenAI Codex (Full adapter):** run the Codex setup adapter (`python3 adapters/codex/install.py`) to install generated `.codex/agents/*.toml` role definitions and `.codex/hooks.json` backed by `guard_core.py` and `tracker_sync.py`.
+- **Google Antigravity (Full adapter):** run `python3 adapters/antigravity/install.py --target . --with-agents-md` (or `--scope user` for `~/.gemini/config/`, with optional per-role `--role-model` overrides; see [`adapters/antigravity/README.md`](adapters/antigravity/README.md)) to install per-role agents, per-agent `hooks:`, and fail-closed `agy_guard.py` + `tracker_sync.py`.
 - **Every other tool (Advisory tier):** copy `AGENTS.md` into your project and install the portable workflow skills from `.agents/skills/`:
 
 ```bash
@@ -172,8 +173,9 @@ Support levels: **Full** = blocks shell, edit, and write before they run, knows 
 | | Headless (`claude -p`) and CI | **Full (watch)** | Works today without `--bare`; `--bare` skips all hooks. |
 | | Desktop SSH and Desktop WSL | **Partial / None** | Desktop SSH sometimes omits plugin hooks; Desktop WSL does not load plugins. Use the CLI inside SSH/WSL2 instead. |
 | **Other agent tools** | OpenAI Codex (`codex`) | **Full** | Live-verified `agent_type` in `PreToolUse` via `adapters/codex/`. Hooks require trust after updates; `write_stdin` skips hooks; plugins cannot ship agents so setup writes `.codex/agents/*.toml`. |
+| | Google Antigravity (`agy`) | **Full** | Live-verified on `agy 1.5.31` via `adapters/antigravity/`: per-agent `hooks:` frontmatter + native `tools:` allowlist + fail-closed `agy_guard.py` + `tracker_sync.py` + per-role model tier customization (`inherit`/`flash_lite`/`flash`/`pro`). Writes workspace `.agents/` or `~/.gemini/config/` (IDE plugin-hook parity unverified). |
 | | OpenCode (`opencode` v2+) | **Advisory** (Full-ready) | Live-verified `tool.execute.before` carries `agent` and fails closed; reads `AGENTS.md` and `.agents/skills/`. No TS adapter shipped yet. |
-| | Antigravity (`agy`), Grok Build (`grok`), Copilot CLI | **Advisory** | Live spikes recorded in `notes/research/harness-support.md`. All read `AGENTS.md` and `.agents/skills/`; no runtime adapter shipped yet. |
+| | Grok Build (`grok`), Copilot CLI | **Advisory** | Live spikes recorded in `notes/research/harness-support.md`. Both read `AGENTS.md` and `.agents/skills/`; no runtime adapter shipped yet. |
 | | Windsurf, Cline, Roo Code, Kiro, Aider, Goose, others | **Advisory** | Install skills via `npx skills add krishgx/firstwright` and use `AGENTS.md`. |
 | **Operating systems** | macOS (incl. stock Python 3.9), Linux, WSL2 | **Full** | Native Windows shells are unsupported (use WSL2). |
 | **Trackers** | `none` (Markdown), `mintask`, `github` (`gh`) | **Full** | All implement the 6-op `trackers/contract.md` and plug into script-driven `tracker_sync.py`. |
@@ -306,6 +308,7 @@ Bump `version` in a plugin's `plugin.json` for every change users should get; Cl
 | `plugins/firstwright-github` | The GitHub Issues tracker add-on (`gh`). |
 | `plugins/firstwright-panel` | The `/firstwright` pane. |
 | `adapters/codex` | The OpenAI Codex Full runtime adapter. |
+| `adapters/antigravity` | The Google Antigravity Full runtime adapter. |
 | `tests`, `scripts`, `tools` | The test suite, the smoke runner and a terminal driver for panel screenshots. |
 
 Bug reports and pull requests are welcome: [open an issue](https://github.com/krishgx/firstwright/issues).

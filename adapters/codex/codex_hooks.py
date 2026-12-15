@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -25,6 +26,12 @@ import tracker_sync  # noqa: E402
 CODEX_ROLE_PREFIX = "fw-"
 TASTE_CAP = 1_500
 CODEX_CONTEXT_CAP = 8_000  # ~2,000 tokens, safely under Codex's ~2,500-token SessionStart cap
+
+_ADVISORY_SUPPORT_RE = re.compile(r"Support level: \*\*Advisory\*\*.*")
+_CODEX_SUPPORT_LINE = (
+    "Support level: **Full (OpenAI Codex adapter)**: `codex_guard.py` enforces role limits on `fw-*` subagents "
+    "(`fw-fullstack-developer`, `fw-surgeon-reviewer`, `fw-test-automator`, `fw-ui-designer`, `fw-security-reviewer`)."
+)
 
 
 def _translate_agent_type(raw: object) -> str | None:
@@ -54,9 +61,9 @@ def _read_trimmed(path: Path, cap: int | None = None) -> str:
 def build_session_context(cwd: str | None = None) -> str:
     base = Path(cwd) if cwd else Path.cwd()
     parts = [
-        policy.assemble_advisory().replace(
-            "Support level: **Advisory** (instructions and skills only; no runtime role guard unless paired with a Full adapter such as Claude Code or Codex).",
-            "Support level: **Full (OpenAI Codex adapter)**: `codex_guard.py` enforces role limits on `fw-*` subagents (`fw-fullstack-developer`, `fw-surgeon-reviewer`, `fw-test-automator`, `fw-ui-designer`, `fw-security-reviewer`).",
+        _ADVISORY_SUPPORT_RE.sub(
+            lambda _m: _CODEX_SUPPORT_LINE,
+            policy.assemble_advisory(),
         ).strip()
     ]
     taste = _read_trimmed(base / ".firstwright" / "taste.md", TASTE_CAP) or _read_trimmed(

@@ -52,4 +52,4 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 
 - Structured decisions (approvals, PR merge, `worktrees: ask`, retro, `taste.md`): present 2 to 4 numbered options in plain text (recommended first) and wait for the user's choice.
 - Workflow skills live in `.agents/skills/` (installable across tools with `npx skills add krishgx/firstwright`).
-- Support level: **Advisory** (instructions and skills only; no runtime role guard unless paired with a Full adapter such as Claude Code or Codex).
+- Support level: **Advisory** (instructions and skills only; no runtime role guard unless paired with a Full adapter such as Claude Code, Codex, or Antigravity).

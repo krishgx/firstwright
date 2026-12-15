@@ -20,7 +20,8 @@ TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress|playwright|__s
 TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_test\.(py|go|rb|exs?)$)|(Tests?\.(swift|kt|java|cs)$)|(^conftest\.py$)|(^(playwright|vitest|jest|cypress|karma)\.config\.[cm]?[jt]s$)|(^(jest|vitest)\.setup\.[cm]?[jt]s$)|(^pytest\.ini$)|(\.log$)")
 _ENV_ASSIGN, _CMD_SUB = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)")
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
-SEPS, REDIRS = {";", "&&", "||", "|", "\n", "(", ")", "`"}, {">", ">>", ">|", "&>", "&>>", "<>"}
+_PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
+SEPS, REDIRS = {";", "&", "&&", "||", "|", "\n", "(", ")", "`"}, {">", ">>", ">|", "&>", "&>>", "<>"}
 GIT_DENY = {"commit", "push", "pull", "fetch", "merge", "rebase", "reset", "checkout", "switch", "restore", "clean", "cherry-pick", "revert", "init", "clone", "am", "apply", "bisect", "gc", "prune", "filter-branch", "update-ref", "symbolic-ref", "replace"}
 DEPLOY_CLIS = {"vercel", "netlify", "fly", "flyctl", "railway", "render", "heroku", "wrangler", "firebase", "supabase", "terraform", "tofu", "pulumi", "serverless", "sls", "cdk", "sam", "helm", "kubectl", "kamal", "doctl"}
 DEPLOY_READ = {"dev", "ls", "list", "logs", "whoami", "inspect", "status", "plan", "version", "help", "get", "describe", "show", "diff", "validate", "projects", "orgs", "-v", "--version", "-h", "--help"}
@@ -48,6 +49,7 @@ class NormalizedEvent:
     cwd: str = ""
     host: str = "claude"
     session_id: str = ""
+    workspace: str = ""
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,8 @@ def Deny(reason: str) -> Decision: return Decision(False, reason)
 
 def _expand(raw, cwd, env):
     home = env.get("HOME") or os.path.expanduser("~")
-    p = ((home + raw[1:]) if (raw == "~" or raw.startswith("~/")) else raw).replace("$HOME", home)
+    p = (home + raw[1:]) if (raw == "~" or raw.startswith("~/")) else (os.path.expanduser(raw) if raw.startswith("~") else raw)
+    p = p.replace("${HOME}", home).replace("$HOME", home)
     return p if os.path.isabs(p) else os.path.join(cwd, p)
 
 
@@ -71,15 +74,21 @@ def _under(path, root):
     return p == r or p.startswith(r + "/")
 
 
-def _protected(raw, cwd, ws, env):
+def _protected(raw, cwd, ws, env, allow_ws=False):
     full, home = _expand(raw, cwd, env), env.get("HOME") or os.path.expanduser("~")
     xdg = env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
     roots = [
         os.path.join(xdg, "firstwright"), env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"),
-        os.path.join(home, ".claude.json"), env.get("CLAUDE_PLUGIN_ROOT") or str(fwlib.plugin_root()),
-    ] + ([env["CLAUDE_PLUGIN_DATA"]] if env.get("CLAUDE_PLUGIN_DATA") else [])
+        os.path.join(home, ".claude.json"), os.path.join(home, ".gemini", "config"),
+        env.get("CLAUDE_PLUGIN_ROOT") or str(fwlib.plugin_root()),
+        os.path.join(ws, ".mcp.json"), os.path.join(ws, ".agents", "hooks.json"),
+        os.path.join(ws, ".agents", "agents"), os.path.join(ws, ".agents", "mcp_config.json"),
+    ] + [_expand(env[k], cwd, env) for k in ("CLAUDE_PLUGIN_DATA", "FIRSTWRIGHT_AGY_USER_DIR") if env.get(k)]
+    exp_roots = [p for r in roots for p in (os.path.abspath(r), os.path.realpath(r))]
+    ws_cands = {os.path.normpath(p).replace("\\", "/").lower() for p in (os.path.abspath(ws), os.path.realpath(ws))}
     for cand in (os.path.abspath(full), os.path.realpath(full)):
-        if any(_under(cand, r) for r in roots) or _under(cand, os.path.join(ws, ".mcp.json")):
+        is_ws = os.path.normpath(cand).replace("\\", "/").lower() in ws_cands
+        if any(_under(cand, r) or (not (allow_ws and is_ws) and _under(r, cand)) for r in exp_roots):
             return True
         if _under(cand, os.path.join(ws, ".firstwright")) and not _under(cand, os.path.join(ws, ".firstwright", "tickets")):
             return True
@@ -94,7 +103,7 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
     if _protected(raw, cwd, ws, env):
         return f"Protected config path cannot be modified: {raw}"
     full, home = _expand(raw, cwd, env), env.get("HOME") or os.path.expanduser("~")
-    if not raw.startswith(("~", "$HOME")) and not _under(full, ws) and not _under(full, home) and fwlib.is_loose_scratch(full, {"session_id": event.session_id}):
+    if not raw.startswith(("~", "$HOME", "${HOME}")) and not _under(full, ws) and not _under(full, home) and fwlib.is_loose_scratch(full, {"session_id": event.session_id}):
         return None
     if mode == "readonly":
         return f"{role} is read-only and cannot write outside temp/scratch: {raw}"
@@ -102,7 +111,7 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
     if any(not (_under(c, ws) or _under(c, real_ws)) for c in (os.path.abspath(full), os.path.realpath(full))):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
     rel = os.path.relpath(os.path.realpath(full), real_ws).replace("\\", "/")
-    if rel == ".git" or rel.startswith(("..", ".git/")):
+    if rel.lower() == ".git" or rel.lower().startswith(("..", ".git/")):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
     if mode == "designdocs":
         folders = [f.strip("/") for f in spec.get("folders", []) if f]
@@ -132,20 +141,26 @@ def _split_shell(cmd, depth=0):
     try:
         lx = shlex.shlex(cmd, posix=True, punctuation_chars=";&|><()\n`")
         lx.whitespace, lx.whitespace_split = " \t\r", True
-        tokens = list(lx)
+        raw_tokens = list(lx)
     except ValueError:
-        tokens = cmd.split()
+        raw_tokens = cmd.split()
+    tokens = [op for t in raw_tokens for op in (_OP_RE.findall(t) if t and set(t) <= _PUNCT else (t,))]
     argv, redirs, subs, i = [], [], [], 0
     while i < len(tokens):
         t = tokens[i]
         if t in SEPS:
             if argv or redirs:
-                subs.extend(_sh_c(argv))
+                subs.extend(_sh_c(_unwrap(argv)))
                 yield argv, redirs
             argv, redirs, i = [], [], i + 1
-        elif t == ">&" and i + 1 < len(tokens):
-            argv = argv[:-1] if argv and argv[-1] in ("1", "2") else argv
-            i += 2
+        elif t == "<&":
+            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
+            i += 2 if i + 1 < len(tokens) else 1
+        elif t == ">&":
+            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
+            if i + 1 < len(tokens) and tokens[i + 1] != "-" and not tokens[i + 1].isdigit():
+                redirs.append(tokens[i + 1])
+            i += 2 if i + 1 < len(tokens) else 1
         elif t in REDIRS:
             argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
             redirs.extend([tokens[i + 1]] if i + 1 < len(tokens) else [])
@@ -155,7 +170,7 @@ def _split_shell(cmd, depth=0):
             argv.append(t)
             i += 1
     if argv or redirs:
-        subs.extend(_sh_c(argv))
+        subs.extend(_sh_c(_unwrap(argv)))
         yield argv, redirs
     for inner in subs:
         yield from _split_shell(inner, depth + 1)
@@ -192,7 +207,7 @@ def _check_git(args, mode, cwd, ws, env):
     if sub in ("add", "rm", "mv"):
         if mode != "dev":
             return f"`git {sub}` is blocked in {mode} mode."
-        return next((f"Protected config path cannot be modified by `git {sub}`: {a}" for a in rest if not a.startswith("-") and _protected(a, cwd, ws, env)), None)
+        return next((f"Protected config path cannot be modified by `git {sub}`: {a}" for a in rest if not a.startswith("-") and _protected(a, cwd, ws, env, allow_ws=(sub == "add"))), None)
     pos, rset = [a for a in rest if not a.startswith("-")], set(rest)
     if sub == "branch" and (any(a in {"-d", "-D", "-m", "-M", "-c", "-C", "-u", "-f", "--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream"} or a.startswith("--set-upstream-to=") for a in rest) or (pos and not ({"--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"} & rset))):
         return "Creating, renaming, or deleting git branches is blocked for subagents."
@@ -258,17 +273,18 @@ def _check_cmd(argv, redirs, mode, role, cwd, ws, event, env):
     if base in ("rm", "rmdir"):
         home = os.path.realpath(env.get("HOME") or os.path.expanduser("~"))
         bad = next((a for a in args if not a.startswith("-") and (
-            a in ("/", "~", "$HOME", ".", "..") or a.startswith("../") or a.rstrip("/") == ".git"
+            a in ("/", "~", "$HOME", "${HOME}", ".", "..") or a.startswith("../") or a.rstrip("/").lower() == ".git"
             or os.path.realpath(_expand(a, cwd, env)) in (os.path.realpath("/"), home, os.path.realpath(ws))
         )), None)
         if bad:
             return f"Dangerous delete blocked: {base} {bad}"
     if mode in ("exec", "readonly") and _is_install(base, args, mode):
         return f"Package install `{base}` is blocked in {mode} mode."
-    if base in ("sed", "perl") and any(a == "-i" or a.startswith("-i") or a == "--in-place" for a in args):
-        skip = {i + 1 for i, a in enumerate(args) if a in ("-e", "-f") or (a == "-i" and i + 1 < len(args) and args[i + 1] == "")}
+    if base in ("sed", "perl") and any((a.startswith("-") and not a.startswith("--") and "i" in a[1:]) or a == "--in-place" or a.startswith("--in-place=") for a in args):
+        skip = {i + 1 for i, a in enumerate(args) if a in ("-e", "-f", "-E", "--expression", "--file") or (a.startswith("-") and not a.startswith("--") and a.endswith("i") and i + 1 < len(args) and args[i + 1] == "")}
         files = [a for i, a in enumerate(args) if i not in skip and not a.startswith("-")]
-        if msg := next((m for t in (files if ({"-e", "-f"} & set(args)) else files[1:]) if (m := _check_write_path(t, mode, role, {}, cwd, ws, event, env))), None):
+        has_expr = any(a.startswith(("-e", "-f", "-E", "--expression", "--file")) for a in args)
+        if msg := next((m for t in (files if has_expr else files[1:]) if (m := _check_write_path(t, mode, role, {}, cwd, ws, event, env))), None):
             return msg
     if base in WRITE_CMDS:
         if base == "patch" and mode != "dev":
@@ -289,11 +305,14 @@ def decide(event: NormalizedEvent, *, roles=None, env=None) -> Decision:
         return Allow()
     env = env if env is not None else os.environ
     cwd = event.cwd if event.cwd and os.path.isabs(event.cwd) else os.getcwd()
-    ws, g = fwlib.git_root(os.path.join(cwd, "_")) or os.path.realpath(cwd), spec.get("guard") or {}
+    ws_anchor = event.workspace if event.workspace and os.path.isabs(event.workspace) else cwd
+    ws, g = fwlib.git_root(os.path.join(ws_anchor, "_")) or os.path.realpath(ws_anchor), spec.get("guard") or {}
     if event.tool_kind in ("edit", "write"):
         mode = g.get(event.tool_kind) or g.get("Edit" if event.tool_kind == "edit" else "Write", "deny")
         if mode == "deny":
             return Deny(f"{event.role} cannot edit files.")
+        if not event.paths:
+            return Deny(f"{event.role} cannot {event.tool_kind} file with no parseable target path.")
         return next((Deny(m) for p in event.paths if (m := _check_write_path(p, mode, event.role, spec.get("design_docs") or {}, cwd, ws, event, env))), Allow())
     if event.tool_kind == "shell":
         mode = g.get("shell") or g.get("Bash", "readonly")

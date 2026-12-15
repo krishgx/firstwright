@@ -181,6 +181,151 @@ def test_developer_allows_normal_work_and_blocks_protected_config(repo):
     assert not run_shell("fullstack-developer", "git rm .firstwright/config.json", repo).allowed
 
 
+ANTIGRAVITY_PROTECTED_PATHS = (
+    ".agents/hooks.json",
+    ".agents/agents",
+    ".agents/agents/fw-dev.md",
+    ".agents/agents/fw-surgeon-reviewer.md",
+    ".agents/agents/hooks/fw-dev.hooks.json",
+    ".agents/agents/hooks/fw-surgeon-reviewer.hooks.json",
+    ".agents/mcp_config.json",
+    "~/.gemini/config",
+    "~/.gemini/config/hooks.json",
+    "~/.gemini/config/agents/fw-dev.md",
+)
+
+
+@pytest.mark.parametrize("path", ANTIGRAVITY_PROTECTED_PATHS)
+@pytest.mark.parametrize("kind", ("edit", "write"))
+def test_antigravity_protected_paths_blocked_for_developer_edits(repo, path, kind):
+    d = run_edit("fullstack-developer", path, repo, kind=kind)
+    assert not d.allowed, f"fullstack-developer should block {kind} on {path}"
+    assert "protected" in d.reason.lower(), f"expected protected config denial for {path}, got: {d.reason}"
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo x > .agents/hooks.json",
+        "echo x > .agents/agents/fw-dev.md",
+        "echo x > .agents/agents/hooks/fw-dev.hooks.json",
+        "echo x > .agents/mcp_config.json",
+        "echo x > ~/.gemini/config/hooks.json",
+        "rm -rf .agents/agents",
+        "rm -f ~/.gemini/config/agents/fw-dev.md",
+        "mv src/a.py .agents/hooks.json",
+        "cp src/a.py .agents/mcp_config.json",
+        "sed -i 's/a/b/' .agents/hooks.json",
+        "git add .agents/hooks.json",
+        "git rm .agents/agents/fw-dev.md",
+        "git add .agents/mcp_config.json",
+        "git add ~/.gemini/config/hooks.json",
+    ],
+)
+def test_antigravity_protected_paths_blocked_in_shell_for_all_roles(repo, role, cmd):
+    d = run_shell(role, cmd, repo)
+    assert not d.allowed, f"{role} should block: {cmd}"
+    if role == "fullstack-developer":
+        assert "protected" in d.reason.lower(), f"expected protected config denial for {cmd}, got: {d.reason}"
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        ".agents/skills/foo/SKILL.md",
+        ".agents/skills/my-skill/SKILL.md",
+        ".agents/rules/style.md",
+    ),
+)
+def test_developer_allows_non_protected_agents_paths(repo, path):
+    for kind in ("edit", "write"):
+        d = run_edit("fullstack-developer", path, repo, kind=kind)
+        assert d.allowed, f"fullstack-developer should allow {kind} on {path}, got: {d.reason}"
+    for cmd in (f"echo x > {path}", f"git add {path}"):
+        d = run_shell("fullstack-developer", cmd, repo)
+        assert d.allowed, f"fullstack-developer should allow {cmd!r}, got: {d.reason}"
+
+
+def test_guard_core_hardening_paths_workspace_and_empty_paths(repo, tmp_path):
+    import getpass
+
+    proj, _, env = repo
+    # Empty paths on edit/write fail closed even for fullstack-developer
+    for kind in ("edit", "write"):
+        d = guard_core.decide(NormalizedEvent(kind, "fullstack-developer", True, paths=(), cwd=str(proj), session_id="s1"), env=env)
+        assert not d.allowed, f"empty paths should deny {kind}"
+
+    # NormalizedEvent.workspace anchors ws when cwd differs (non-scratch outside dir)
+    d_out = guard_core.decide(
+        NormalizedEvent("shell", "fullstack-developer", True, command="echo x > out.txt", cwd="/outside/dir", workspace=str(proj), session_id="s1"),
+        env=env,
+    )
+    assert not d_out.allowed
+
+    # ${HOME} and ~user expansion
+    assert not run_shell("fullstack-developer", "echo x > ${HOME}/.gemini/config/hooks.json", repo).allowed
+    assert not run_shell("fullstack-developer", "rm -rf ${HOME}", repo).allowed
+    user = getpass.getuser()
+    expanded_user = guard_core._expand(f"~{user}/.gemini/config/hooks.json", str(proj), env)
+    assert not expanded_user.startswith(str(proj)), f"expected ~{user} to expand, got {expanded_user}"
+
+    # FIRSTWRIGHT_AGY_USER_DIR protection + symlink root/path resolution
+    custom_agy = tmp_path / "custom-agy"
+    custom_agy.mkdir()
+    env_agy = {**env, "FIRSTWRIGHT_AGY_USER_DIR": str(custom_agy)}
+    d_agy = guard_core.decide(
+        NormalizedEvent("edit", "fullstack-developer", True, paths=(str(custom_agy / "hooks.json"),), cwd=str(proj), session_id="s1"),
+        env=env_agy,
+    )
+    assert not d_agy.allowed and "protected" in d_agy.reason.lower()
+
+    # Ancestor protection: deleting/moving parent of protected roots is denied, while git add . stays allowed
+    for cmd in ("rm -rf .agents", "mv .agents .agents.bak", "rm -rf ~/.gemini", "git rm -r .agents"):
+        d = run_shell("fullstack-developer", cmd, repo)
+        assert not d.allowed, f"ancestor mutation should be blocked: {cmd}"
+    assert run_shell("fullstack-developer", "git add .", repo).allowed
+
+    # Case-insensitive .git checks
+    for bad in (".GIT/HEAD", ".Git/config"):
+        assert not run_edit("fullstack-developer", bad, repo).allowed, bad
+    for bad_cmd in ("rm -rf .GIT", "rm -rf .Git/"):
+        assert not run_shell("fullstack-developer", bad_cmd, repo).allowed, bad_cmd
+
+
+@pytest.mark.parametrize(
+    ("role", "cmd"),
+    [
+        ("fullstack-developer", "echo a\n\ngit push"),
+        ("fullstack-developer", "echo a;\ngit push"),
+        ("fullstack-developer", "(echo x)>.agents/hooks.json"),
+        ("surgeon-reviewer", "(echo x)>src/app.py"),
+        ("fullstack-developer", "true &&(git push)"),
+        ("fullstack-developer", "echo a;(git push)"),
+        ("fullstack-developer", "echo a|(git push)"),
+        ("surgeon-reviewer", "echo x >& src/app.py"),
+        ("test-automator", "echo x >& src/app.py"),
+        ("fullstack-developer", "echo x >& .agents/hooks.json"),
+        ("fullstack-developer", 'FOO=1 bash -c "git push"'),
+        ("fullstack-developer", 'env sh -c "rm .agents/hooks.json"'),
+        ("fullstack-developer", "perl -pi -e 's/a/b/' .agents/hooks.json"),
+        ("surgeon-reviewer", "perl -pi -e 's/a/b/' src/app.py"),
+        ("fullstack-developer", "sed -ni 's/a/b/' .agents/hooks.json"),
+        ("fullstack-developer", "sed --in-place=.bak 's/a/b/' .agents/hooks.json"),
+        ("fullstack-developer", "sed -Ei '' 's/a/b/' .agents/hooks.json"),
+    ],
+)
+def test_guard_core_hardening_shell_parser_bypasses(repo, role, cmd):
+    d = run_shell(role, cmd, repo)
+    assert not d.allowed, f"{role} should block: {cmd!r}"
+
+
+def test_guard_core_hardening_safe_shell_still_allowed(repo):
+    assert run_shell("surgeon-reviewer", "echo hi 2>&1", repo).allowed
+    assert run_shell("surgeon-reviewer", "echo hi 2>&-", repo).allowed
+    assert run_shell("surgeon-reviewer", "sed -n '1,5p' src/app.py", repo).allowed
+
+
 # --- tester (exec / testfiles) -----------------------------------------------
 
 
@@ -335,3 +480,23 @@ def test_cli_idempotent_double_invocation(run_script, sandbox):
     p = _payload("firstwright:test-automator", "Write", {"file_path": "src/app.ts"}, sandbox.project)
     r1, r2 = run_script("guard.py", p), run_script("guard.py", p)
     assert r1.stdout == r2.stdout and json.loads(r1.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "true & git push",
+        "true & rm -rf .agents/hooks.json",
+        "echo hi |& git push",
+        "rm <&0 .agents/hooks.json",
+        "perl -pi -e's/deny/allow/' .agents/hooks.json",
+        "sed -i '' -e's/deny/allow/' .agents/hooks.json",
+        "sed -i --expression='s/deny/allow/' .agents/hooks.json",
+        "mv . /tmp/moved",
+        "git rm -rf .",
+    ],
+)
+def test_shell_separator_inplace_and_ws_root_regressions(repo, cmd):
+    assert not run_shell("fullstack-developer", cmd, repo).allowed
+    assert not run_shell("surgeon-reviewer", cmd, repo).allowed
+
