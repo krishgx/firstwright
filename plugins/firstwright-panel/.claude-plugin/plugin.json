@@ -1,11 +1,12 @@
 {
   "name": "firstwright-panel",
-  "version": "0.1.0",
-  "description": "firstwright add-on: a /firstwright pane showing options, skill slots, doctor results and an eject form.",
+  "version": "0.2.0",
+  "description": "firstwright add-on: a /firstwright pane showing options, workflow defaults, skill slots, and doctor results.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",
   "license": "MIT",
   "keywords": ["firstwright", "panel", "mod"],
+  "network": {"hosts": []},
   "dependencies": ["firstwright"],
   "types": "./types/index.d.ts"
 }

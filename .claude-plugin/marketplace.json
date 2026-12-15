@@ -18,7 +18,7 @@
     {
       "name": "firstwright-panel",
       "source": "./plugins/firstwright-panel",
-      "description": "firstwright add-on: a /firstwright pane for options, skill slots, doctor and eject."
+      "description": "firstwright add-on: a /firstwright pane for options, workflow defaults, skill slots, and doctor."
     }
   ]
 }

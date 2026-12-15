@@ -1,6 +1,6 @@
 {
   "name": "firstwright",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "description": "Orchestrated multi-agent workflow for Claude Code: a developer, reviewers, a tester and a designer with a shared policy and a tool guard.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",
@@ -38,18 +38,6 @@
       "title": "Guard mode",
       "description": "enforce: block disallowed agent actions. warn: report them without blocking.",
       "default": "enforce"
-    },
-    "cleanup": {
-      "type": "boolean",
-      "title": "Transcript cleanup",
-      "description": "Delete finished firstwright agent transcripts older than cleanup_days.",
-      "default": false
-    },
-    "cleanup_days": {
-      "type": "number",
-      "title": "Cleanup age (days)",
-      "description": "Age in days after which finished agent transcripts are deleted when cleanup is on.",
-      "default": 7
     }
   }
 }

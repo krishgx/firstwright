@@ -24,12 +24,12 @@ def _read(path):
         return ""
 
 
-def main():
-    fwlib.read_input()
+def collect():
+    """Return (context_text, system_warning) for user + project policy.md addenda."""
     user = _read(fwlib.user_config_dir() / FILENAME)
     project = _read(fwlib.project_folder() / FILENAME)
     if not user and not project:
-        return 0
+        return "", ""
 
     kept, skipped, room = {}, [], ADDENDA_CAP
     for name, body in (("project", project), ("user", user)):
@@ -56,10 +56,17 @@ def main():
         lines += ["", "## Project addendum", kept["project"]]
     if skipped:
         lines += [""] + skipped
+    return "\n".join(lines), ("firstwright: " + " ".join(skipped)) if skipped else ""
 
-    out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(lines)}}
-    if skipped:
-        out["systemMessage"] = "firstwright: " + " ".join(skipped)
+
+def main():
+    fwlib.read_input()
+    text, warning = collect()
+    if not text:
+        return 0
+    out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+    if warning:
+        out["systemMessage"] = warning
     fwlib.emit(out)
     return 0
 

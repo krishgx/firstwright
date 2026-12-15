@@ -35,14 +35,17 @@ def build_context(role, installed):
 
 
 def main():
-    payload = fwlib.read_input()
-    role = fwlib.role_for(payload)
-    if not role:
-        return 0
-    installed = slotlib.Installed(payload.get("transcript_path"))
-    text = build_context(role["name"], installed)
-    if text:
-        fwlib.emit_context("SubagentStart", text)
+    try:
+        payload = fwlib.read_input()
+        role = fwlib.role_for(payload)
+        if not role:
+            return 0
+        installed = slotlib.Installed(payload.get("transcript_path"))
+        text = build_context(role["name"], installed)
+        if text:
+            fwlib.emit_context("SubagentStart", text)
+    except Exception:  # noqa: BLE001, S110 - never crash SubagentStart
+        pass
     return 0
 
 

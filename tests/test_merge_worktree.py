@@ -790,3 +790,40 @@ def test_into_three_way_merge_lands_in_the_target_and_leaves_main_untouched(repo
     assert (r.main / "long.txt").read_text() == "".join(lines)
     assert r.git(r.main, "status", "--porcelain") == ""
     assert not agent.exists()
+
+
+def test_multi_worktree_dry_run_detects_overlaps_and_passes_when_disjoint(repo, tmp_path):
+    r = repo
+    wt2 = tmp_path / "wt2"
+    r.git(r.main, "worktree", "add", "-q", "-b", "agent-two", str(wt2))
+    (r.wt / "b.txt").write_text("from wt1\n")
+    (wt2 / "c.txt").write_text("from wt2\n")
+
+    clean = r.run("--dry-run", str(r.wt), str(wt2))
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert "disjoint" in clean.stdout
+
+    (wt2 / "b.txt").write_text("conflict from wt2\n")
+    clash = r.run("--dry-run", str(r.wt), str(wt2))
+    assert clash.returncode == 1
+    assert "b.txt" in clash.stdout and "overlap" in clash.stderr
+
+
+def test_multi_worktree_merge_lands_both_and_prunes_stale_entries(repo, tmp_path):
+    r = repo
+    wt2 = tmp_path / "wt2"
+    stale = tmp_path / "stale-wt"
+    r.git(r.main, "worktree", "add", "-q", "-b", "agent-two", str(wt2))
+    r.git(r.main, "worktree", "add", "-q", "-b", "stale-branch", str(stale))
+    import shutil
+    shutil.rmtree(stale)
+    (r.wt / "b.txt").write_text("wt1 edit\n")
+    (wt2 / "c.txt").write_text("wt2 edit\n")
+
+    proc = r.run(str(r.wt), str(wt2))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (r.main / "b.txt").read_text() == "wt1 edit\n"
+    assert (r.main / "c.txt").read_text() == "wt2 edit\n"
+    assert not r.wt.exists() and not wt2.exists()
+    listed = r.git(r.main, "worktree", "list", "--porcelain")
+    assert "stale-wt" not in listed

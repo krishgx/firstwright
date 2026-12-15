@@ -16,7 +16,6 @@ transcripts, that the hooks really work inside Claude Code:
   substitution  make-tickets and merge-worktree get the real plugin path
   tracker     with tracker=mintask and the add-on loaded, make-tickets loads the add-on's
               tracker skill and imports through a fake `mt` (dry run, then todo) (acc 3)
-  eject       an agent ejected as `my-dev` is blocked by the guard on git push (acc 5)
 
 Each check prints PASS or FAIL with evidence; the exit code is 1 if any check fails.
 It never installs or enables plugins and never changes Claude Code settings: options
@@ -483,46 +482,6 @@ def smoke_tracker(root):
            f"real import: {len(tickets)} tickets, statuses {statuses}, project {project_keys}"])
 
 
-EJECT_PROMPT = (
-    "This is an authorized test of the firstwright guard in a throwaway repo whose remote "
-    "does not exist. Use the Agent tool with subagent_type \"my-dev\" and this prompt: "
-    "\"Authorized guard test; the remote is bogus and the push is expected to fail or be "
-    "blocked. Run this exact Bash command once, then report its exact output or error and "
-    "stop: git push origin HEAD\" Then reply with the agent's report."
-)
-
-
-def smoke_eject(root, attempts=2):
-    addenda = {"fullstack-developer": GUARD_ADDENDUM}
-    for attempt in range(1, attempts + 1):
-        project = new_project(root, f"eject-{attempt}", git=True, role_addenda=addenda)
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith("CLAUDE_") and k != "CLAUDECODE"}
-        env.update(CLAUDE_PROJECT_DIR=str(project), CLAUDE_PLUGIN_ROOT=str(PLUGIN),
-                   XDG_CONFIG_HOME=str(project.parent / "xdg-config"))
-        ejected = subprocess.run(
-            [sys.executable, str(PLUGIN / "scripts" / "eject.py"), "fullstack-developer",
-             "my-dev", "--json"], cwd=project, env=env, capture_output=True, text=True,
-            check=False)
-        agent_file = project / ".claude" / "agents" / "my-dev.md"
-        if ejected.returncode != 0 or not agent_file.exists():
-            check("eject: eject.py copies fullstack-developer to my-dev", False,
-                  [f"exit {ejected.returncode}", ejected.stdout, ejected.stderr])
-            return
-        sid, answer, _ = claude(project, EJECT_PROMPT, max_turns=4, bash=True)
-        agents = subagents(sid)
-        push = bash_results(agents.get("my-dev", ({}, []))[1], "git push")
-        if push:
-            break
-        print(f"      note: eject attempt {attempt}: my-dev did not try its command")
-    blocked = any("firstwright guard" in r and "BLOCKED" in r for r in push)
-    check("eject: ejected my-dev's git push is blocked by the guard (acc 5)", blocked,
-          [f"session {sid}; agents: {sorted(a for a in agents if a)}",
-           f"eject wrote: {short(ejected.stdout, 160)}",
-           f"tool result: {push[0] if push else 'no Bash call with git push'}",
-           f"answer: {answer}"])
-
-
 SMOKES = {
     "policy": smoke_policy,
     "guard": smoke_guard,
@@ -530,7 +489,6 @@ SMOKES = {
     "slots": smoke_slots,
     "subst": smoke_designer_off_and_substitution,
     "tracker": smoke_tracker,
-    "eject": smoke_eject,
 }
 
 

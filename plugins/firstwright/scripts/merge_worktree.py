@@ -215,7 +215,7 @@ def toplevel(path):
     return Path(os.fsdecode(top.stdout).strip())
 
 
-def merge(target, dry_run, into=None):
+def merge(target, dry_run, into=None, ticket=None):
     wt = toplevel(target)
     trees = worktrees(wt)
     if not trees:
@@ -255,7 +255,7 @@ def merge(target, dry_run, into=None):
     with tempfile.TemporaryDirectory() as tmp:
         patch_file = Path(tmp) / "changes.patch"
         patch_file.write_bytes(state["patch"])
-        return _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked)
+        return _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked, ticket=ticket)
 
 
 def _rollback(main, patch_file, applied, copied, made_dirs):
@@ -302,7 +302,7 @@ def _check_edits(main, patch_file):
     return False
 
 
-def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked):
+def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked, ticket=None):
     patch, edited, untracked = state["patch"], state["edited"], state["untracked"]
     # 1. Check everything before touching the main checkout.
     bad = False
@@ -408,25 +408,72 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked):
     git(main, "worktree", "remove", "--force", str(wt))
     if branch:
         git(main, "branch", "-D", branch)
+    git(main, "worktree", "prune", check=False)
     removed = f"{wt} and branch {branch}" if branch else str(wt)
     print(f"merged {len(edited)} edited and {len(new_files)} new files into {main}; removed {removed}")
+    try:
+        import tracker_sync
+        tracker_sync.on_worktree_merged(wt, branch, ref=ticket)
+    except Exception:  # noqa: BLE001, S110 - tracker sync must never break merge
+        pass
+    return OK
+
+
+def _touched_paths(target, into=None):
+    wt = toplevel(target)
+    trees = worktrees(wt)
+    if not trees:
+        raise Stop(USAGE, f"no worktrees listed for {wt}")
+    main = toplevel(into) if into is not None else Path(trees[0]["path"])
+    wt_head = os.fsdecode(git(wt, "rev-parse", "HEAD").stdout).strip()
+    base = os.fsdecode(git(main, "merge-base", "HEAD", wt_head).stdout).strip()
+    edited = split_z(git(wt, *DIFF, "--name-only", "-z", base).stdout)
+    untracked = split_z(git(wt, "ls-files", "--others", "--exclude-standard", "-z").stdout)
+    return wt, set(edited) | set(untracked)
+
+
+def preflight_many(targets, into=None):
+    """Dry-run check across multiple worktrees, refusing on per-worktree issues or path overlaps."""
+    seen, overlaps = {}, {}
+    for target in targets:
+        merge(target, dry_run=True, into=into)
+        wt, paths = _touched_paths(target, into=into)
+        for p in paths:
+            if p in seen:
+                overlaps.setdefault(p, {str(seen[p])}).add(str(wt))
+            else:
+                seen[p] = wt
+    if overlaps:
+        print("Paths modified by more than one worktree:")
+        for p, wts in sorted(overlaps.items()):
+            print(f"  {p} ({', '.join(sorted(wts))})")
+        raise Stop(REFUSED, "cross-worktree path overlap; merge sequentially and resolve conflicts by hand")
+    print(f"dry run: {len(targets)} worktrees have disjoint paths and would merge cleanly")
     return OK
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="merge_worktree.py",
-        description="Merge an agent worktree into the main checkout, then remove it.",
+        description="Merge one or more agent worktrees into the main checkout, then remove them.",
     )
     parser.add_argument("--dry-run", action="store_true", help="check only; change nothing")
     parser.add_argument(
         "--into", metavar="CHECKOUT",
         help="merge into this checkout of the same repository instead of the main one",
     )
-    parser.add_argument("worktree", help="path inside the agent worktree")
+    parser.add_argument("--ticket", metavar="REF", help="optional ticket ref to move to in_review on clean merge")
+    parser.add_argument("worktrees", nargs="+", help="one or more paths inside agent worktrees")
     args = parser.parse_args(argv)
     try:
-        return merge(args.worktree, args.dry_run, args.into)
+        if len(args.worktrees) == 1:
+            return merge(args.worktrees[0], args.dry_run, args.into, ticket=args.ticket)
+        preflight_many(args.worktrees, args.into)
+        if args.dry_run:
+            return OK
+        for wt in args.worktrees:
+            merge(wt, False, args.into)
+        return OK
     except Stop as stop:
         sys.stdout.flush()  # the items above come first when both streams are piped
         print(f"merge-worktree: {stop}", file=sys.stderr)

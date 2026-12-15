@@ -37,6 +37,12 @@ SAMPLE_PAYLOADS = {
         "agent_id": "a1",
         "agent_type": "firstwright:fullstack-developer",
     },
+    "SubagentStop": {
+        "session_id": "s1",
+        "hook_event_name": "SubagentStop",
+        "agent_id": "a1",
+        "agent_type": "firstwright:fullstack-developer",
+    },
     "PreToolUse": {
         "session_id": "s1",
         "hook_event_name": "PreToolUse",
@@ -106,11 +112,9 @@ def test_hooks_json_registers_every_planned_script():
     found = {(event, matcher, Path(hook_script(h)).name) for event, matcher, h in registered_hooks()}
     edit_matcher = "Bash|Edit|Write|MultiEdit|NotebookEdit"
     assert found == {
-        ("SessionStart", None, "policy.py"),
-        ("SessionStart", None, "addenda.py"),
-        ("SessionStart", None, "first_run.py"),
-        ("SessionStart", None, "cleanup.py"),
-        ("SubagentStart", None, "slots.py"),
+        ("SessionStart", None, "session_start.py"),
+        ("SubagentStart", None, "subagent_start.py"),
+        ("SubagentStop", None, "subagent_stop.py"),
         ("PreToolUse", edit_matcher, "guard.py"),
         ("PreToolUse", "Agent", "agent_model.py"),
     }
@@ -120,6 +124,7 @@ def test_hooks_json_registers_every_planned_script():
 def test_every_hook_runs_python3_directly_without_user_config(event, matcher, hook):
     assert hook["type"] == "command"
     assert hook["command"].startswith(HOOK_PREFIX) and hook["command"].endswith('.py"')
+    assert isinstance(hook.get("timeout"), int) and hook["timeout"] > 0
     assert "args" not in hook
     assert "user_config" not in json.dumps(hook)
 
@@ -186,23 +191,19 @@ def test_options_fall_back_to_role_table_defaults(probe):
         "security_reviewer": True,
         "model": "defaults",
         "guard": "enforce",
-        "cleanup": False,
-        "cleanup_days": 7,
     }
 
 
 def test_options_read_from_env_and_reject_invalid_values(probe):
     options = {
         "designer": "false",
-        "cleanup": "true",
-        "cleanup_days": "30",
+        "security_reviewer": "false",
         "guard": "warn",
         "model": "bogus",
     }
     out = probe(OPTIONS_PROBE, options=options).json
     assert out["designer"] is False
-    assert out["cleanup"] is True
-    assert out["cleanup_days"] == 30
+    assert out["security_reviewer"] is False
     assert out["guard"] == "warn"
     assert out["model"] == "defaults"
 

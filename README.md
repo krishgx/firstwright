@@ -65,7 +65,7 @@ Setup explains each option, saves your choices and runs the doctor to confirm ev
 
 ```text
 /plugin install firstwright-mintask@firstwright   # track tickets on a mintask board
-/plugin install firstwright-panel@firstwright     # a /firstwright pane for options, slots, doctor and eject
+/plugin install firstwright-panel@firstwright     # a /firstwright pane for options, workflow defaults, skill slots, and doctor
 ```
 
 Each add-on installs the core for you.
@@ -131,7 +131,7 @@ Every skill runs as `/firstwright:<name>`, or the orchestrator calls it at the r
 | `retro` | After a milestone, improves the setup (addenda, skill slots, instruction files, checks) for next time. |
 | `handoff` | Writes `.firstwright/handoff.md` so a fresh session picks up cleanly (archiving prior copies). |
 | `setup`, `doctor` | Walk through the options; check that every piece is installed and every hook fires. |
-| `skills`, `eject`, `migrate` | Change agent skill slots; take ownership of an agent; move off an older hand-installed setup. |
+| `skills` | Change agent skill slots (visual clipping also in `/firstwright` panel). |
 
 ## Options
 
@@ -145,8 +145,9 @@ They also show in `/config`.
 | `security_reviewer` | `true` | Include the `security-reviewer` agent. |
 | `model` | `defaults` | `defaults`: each agent uses its own model. `session`: every agent uses the main session's model. |
 | `guard` | `enforce` | `enforce` blocks out-of-role actions; `warn` reports them without blocking. |
-| `cleanup` | `false` | Delete finished firstwright agent transcripts older than `cleanup_days`. |
-| `cleanup_days` | `7` | Age in days for `cleanup`. |
+
+Transcript retention uses Claude Code's native `cleanupPeriodDays` setting (configured in `/firstwright:setup`).
+Workflow defaults (`worktrees: auto | ask`, `keep_main_clean`) live in `.firstwright/config.json` (editable in `/firstwright:setup` or the `/firstwright` panel).
 
 ## Make it yours
 
@@ -157,13 +158,9 @@ firstwright is opinionated, but every opinion has an override that survives plug
   The project file wins over the user file, and both win over the built-in policy where they conflict.
 - **Skill slots.**
   Agents load swappable skills: the developer's `test-first` and `motion`, the tester's `browser-testing`, the designer's `design`.
-  `/firstwright:skills` points a slot at any installed skill, for you or for one project.
-- **Eject an agent.**
-  `/firstwright:eject` copies an agent into your agents folder under a new name so you can edit it freely.
-  It keeps its guard role, skill slots and addenda.
-- **Teach the guard your tools.**
-  Allow extra commands per guard mode in `.firstwright/guard.json` or `~/.config/firstwright/guard.json`.
-  Additions never remove a built-in check.
+  `/firstwright:skills` (or the `/firstwright` panel) clips any installed skill to a slot, at user or project level.
+- **Role addenda and learned taste.**
+  Add role-specific guidance in `.firstwright/roles/<role>.md` or `~/.config/firstwright/roles/<role>.md`, and settled preferences in `taste.md` (<= 1,500 chars) or `.firstwright/config.json`.
 
 ## Add-ons
 
@@ -175,11 +172,11 @@ See [its README](plugins/firstwright-mintask/README.md).
 
 ### firstwright-panel
 
-Registers `/firstwright` and opens a pane beside the chat with the active options, each agent's skill slots, the doctor result and an eject form.
+Registers `/firstwright` and opens a pane beside the chat with plugin options, editable workflow defaults (`worktrees`, `keep_main_clean`), each agent's skill slots, and the doctor result.
 The pane holds no logic of its own: every value comes from the core's scripts.
 
 ```text
-firstwright 0.3.0
+firstwright 0.4.0
 Options  also in /config
   tracker: mintask
   designer: true (default)
@@ -240,7 +237,7 @@ Your agents talk to your model provider as usual, and the mintask add-on talks t
 <summary><strong>I already have my own agents or a hand-built setup.</strong></summary>
 
 Agents firstwright does not own are never touched by the guard.
-If you used an older hand-installed version of this setup, `/firstwright:doctor` finds its pieces and `/firstwright:migrate` removes them one confirmed piece at a time, backing up each first; `/firstwright:migrate restore <backup>` puts everything back.
+If you ever need the legacy `agentfw` migration script, it is archived at git tag `v0.3.6`.
 
 </details>
 

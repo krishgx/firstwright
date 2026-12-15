@@ -77,20 +77,23 @@ def alias_of(model):
 
 
 def main():
-    payload = fwlib.read_input()
-    if not payload or fwlib.option("model") != "session":
-        return 0
-    tool_input = payload.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return 0
-    agent = tool_input.get("subagent_type")
-    if fwlib.agent_role(agent) is None:
-        return 0
-    alias = session_alias(payload.get("transcript_path")) or alias_of(
-        fwlib.session_model(payload.get("session_id"))
-    )
-    if alias:
-        fwlib.emit_updated_input(dict(tool_input, model=alias))
+    try:
+        payload = fwlib.read_input()
+        if not payload or fwlib.option("model") != "session":
+            return 0
+        tool_input = payload.get("tool_input")
+        if not isinstance(tool_input, dict):
+            return 0
+        agent = tool_input.get("subagent_type")
+        if fwlib.agent_role(agent) is None:
+            return 0
+        alias = session_alias(payload.get("transcript_path")) or alias_of(
+            fwlib.session_model(payload.get("session_id"))
+        )
+        if alias:
+            fwlib.emit_updated_input(dict(tool_input, model=alias))
+    except Exception:  # noqa: BLE001, S110 - model override must never crash Agent calls
+        pass
     return 0
 
 

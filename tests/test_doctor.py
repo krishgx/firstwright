@@ -54,7 +54,7 @@ def test_python_check_reports_missing_python3(run_script, tmp_path):
 
 def test_session_defaults_to_claude_code_session_id(run_script, tmp_path):
     session = {"hook_event_name": "SessionStart", "session_id": "ENV-S1", "source": "startup"}
-    run_script("policy.py", session, options={"guard": "warn"})
+    run_script("session_start.py", session, options={"guard": "warn"})
     out = run_doctor(
         run_script,
         tmp_path,
@@ -62,7 +62,7 @@ def test_session_defaults_to_claude_code_session_id(run_script, tmp_path):
         "2.1.337",
         env={"CLAUDE_CODE_SESSION_ID": "ENV-S1"},
     )
-    assert "policy (SessionStart): ok, fired this session" in out
+    assert "session_start (SessionStart): ok, fired this session" in out
     assert "guard: warn\n" in out
 
 
@@ -76,11 +76,11 @@ def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
     (sandbox.project_config / "policy.md").write_text("Project rule.\n", encoding="utf-8")
     (sandbox.project_config / "taste.md").write_text("x" * 1_600, encoding="utf-8")
 
-    out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", options={"cleanup_days": "zero"})
+    out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", options={"guard": "bogus"})
     assert "Addenda: project 13 chars." in out
     assert "Taste (project): 1,600 chars, over 1,500-char cap." in out
     assert "warning: firstwright: ui-designer slot 'design'" in out
-    assert "invalid value 'zero'" in out
+    assert "invalid value 'bogus'" in out
 
 
 def test_doctor_does_not_scan_claude_projects_folder(run_script, sandbox, tmp_path):

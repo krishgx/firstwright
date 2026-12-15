@@ -11,20 +11,19 @@ No agent worktree should be left over when a milestone is reported done.
 
 ## Run it
 
-First do a dry run, which checks everything and changes nothing:
+First do a dry run (pass one or more worktree paths to preflight cross-worktree overlaps too), which checks everything and changes nothing:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" --dry-run <worktree-path>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" --dry-run <worktree-path> [<worktree-path-2> ...]
 ```
 
 If it reports a clean merge, run it for real:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" <worktree-path>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" <worktree-path> [<worktree-path-2> ...]
 ```
 
-On Windows, use `python` or `py` if `python3` is not on the path.
-Run it from outside the worktree too, since Windows cannot remove a folder a shell is still sitting in.
+Run it from outside the worktree.
 
 To merge into a checkout other than the main one (for example an integration worktree of the same repository), add `--into <checkout>`.
 The diff is then taken from the merge base with that checkout, and every check and rollback below applies to it instead of the main checkout.
@@ -38,7 +37,7 @@ The script works in a fixed order.
 2. It applies the edits and copies the new files.
 3. It proves the worktree did not change meanwhile and every edit and every new file landed.
    If step 2 or 3 fails, it rolls back its edits and copies.
-4. It removes the worktree and its branch.
+4. It removes the worktree, deletes its branch, and runs `git worktree prune`.
 
 ## What the exit code means
 
@@ -63,7 +62,7 @@ An edit whose context moved is merged three-way when that leaves no conflict, an
 Expected build output (`node_modules`, `.next`, `.output`, `.temp`, `.wxt`, `dist`, `build`, `__pycache__`, `.ruff_cache`, `next-env.d.ts`, `*.log` and similar, at any depth) is fine to lose.
 A git-ignored file identical to the one in the main checkout, such as `.env.local`, is skipped and reported.
 A git-ignored `AGENTS.md` or `CLAUDE.md` that holds only the block Next.js generates is skipped and reported; any other ignored instruction file refuses.
-Symlinked new files are never copied; they are reported as `skip symlink` and the merge goes on.
+Symlinked new files are refused (never silently deleted) so you can recreate or remove them by hand before rerunning.
 
 To resolve a refusal by hand:
 1. Read each reported item and bring that change into the main checkout yourself, or delete it from the worktree if it is not needed.

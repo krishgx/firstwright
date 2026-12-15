@@ -137,83 +137,12 @@ def is_main_session(payload):
     return isinstance(payload, dict) and "agent_type" not in payload
 
 
-ROLE_MAP_FILE = "roles.json"
-
-
-def _role_map_entries(path):
-    """{agent: role} from one role map file, keeping only entries that name a known role.
-
-    `firstwright:` agents are skipped: their role comes from the role table alone, so a
-    map can only put an agent under a role's restrictions, never move one away from them.
-    """
-    roles = load_roles()["roles"]
-    return {
-        agent: role
-        for agent, role in _read_json(path).items()
-        if isinstance(role, str) and role in roles and not agent.startswith(PLUGIN_PREFIX)
-    }
-
-
-def mapped_agent_names():
-    """Every agent name the user or project role map lists, valid role or not.
-
-    Reads no role table, so it still answers when the role table is unreadable; the
-    guard uses it to fail closed for a mapped agent it cannot place.
-    """
-    names = set()
-    for path in (user_config_dir() / ROLE_MAP_FILE, project_folder() / ROLE_MAP_FILE):
-        names.update(name for name in _read_json(path) if not name.startswith(PLUGIN_PREFIX))
-    return names
-
-
-@cache
-def user_role_map():
-    """{agent name: role} from the user role map alone."""
-    return _role_map_entries(user_config_dir() / ROLE_MAP_FILE)
-
-
-def ignored_project_role_entries():
-    """{agent name: role} of project role map entries ignored because the user map lists the name.
-
-    A project map may only add agent names: a cloned repo must not move the user's own
-    agent to another role. A name counts as listed even when its user entry is invalid.
-    """
-    listed = set(_read_json(user_config_dir() / ROLE_MAP_FILE))
-    project = _role_map_entries(project_folder() / ROLE_MAP_FILE)
-    return {agent: role for agent, role in project.items() if agent in listed}
-
-
-@cache
-def role_map():
-    """{agent name: role} from the user role map plus the names only the project map lists.
-
-    Missing, malformed or invalid files and entries are ignored, and so is every project
-    entry for a name the user map lists (see `ignored_project_role_entries`).
-    """
-    merged = dict(user_role_map())
-    ignored = ignored_project_role_entries()
-    merged.update(
-        (agent, role)
-        for agent, role in _role_map_entries(project_folder() / ROLE_MAP_FILE).items()
-        if agent not in ignored
-    )
-    return merged
-
-
-def agent_role(agent_type, *, project_map=True):
-    """The firstwright role name for an agent name (`agent_type`), or None.
-
-    `firstwright:<role>` agents take their role from the role table; any other agent
-    name takes the role its role map entry names. With `project_map=False` only the
-    user role map counts, for work that reaches beyond the current project. Raises only
-    when the role table itself cannot be read.
-    """
-    if not isinstance(agent_type, str):
+def agent_role(agent_type):
+    """The firstwright role name for an agent name (`agent_type`), or None."""
+    if not isinstance(agent_type, str) or not agent_type.startswith(PLUGIN_PREFIX):
         return None
-    if agent_type.startswith(PLUGIN_PREFIX):
-        name = agent_type[len(PLUGIN_PREFIX):]
-        return name if name in load_roles()["roles"] else None
-    return (role_map() if project_map else user_role_map()).get(agent_type)
+    name = agent_type[len(PLUGIN_PREFIX):]
+    return name if name in load_roles()["roles"] else None
 
 
 def role_for(payload):
