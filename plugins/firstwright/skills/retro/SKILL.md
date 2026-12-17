@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Retrospective after a milestone, to improve the agent setup (policy and role addenda, taste.md, config.json, skill slots, project checks) for future runs, and to draft upstream issues for problems in firstwright itself.
+description: Retrospective after a milestone, to improve the agent setup (policy and role addenda, project.md, taste.md, config.json, skill slots, project checks) for future runs, and to draft upstream issues for problems in firstwright itself.
 ---
 
 You are suggesting targeted improvements to the agents' **environment**, so future runs go better.
@@ -38,6 +38,7 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
 - **Navigation**: recurring wasted searches fixed by a short pointer in the project instruction file or a role addendum.
 - **Coding standards (judgment only)**: recurring reviewer misses that are genuine judgment calls (put on `roles/surgeon-reviewer.md`, not the implementer); mechanical rules belong in lint/CI.
 - **Tool economy & skill choice**: repeated expensive calls, wrong slot choices, or missing read-only access.
+- **Project memory (`.firstwright/project.md`, <= 2,000 chars)**: recurring factual gaps about product identity, architecture, hard project invariants, or key doc pointers that every role needs.
 - **Learned taste (2 to 3 sessions)**: repeated user style/workflow preferences ready for `taste.md` (<= 1,500 chars) or `.firstwright/config.json`.
 
 ## Targets
@@ -45,7 +46,8 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
 User overrides live in `~/.config/firstwright/` (all projects) and project overrides in `.firstwright/` (this project, wins on conflict):
 
 - **Policy / role addenda**: `policy.md` or `roles/<role>.md`.
-- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment) and `config.json` (deterministic switches like `worktrees`, `keep_main_clean`).
+- **Project memory**: `.firstwright/project.md` (<= 2,000 chars: product identity, architecture, hard invariants, key doc pointers; auto-loaded into orchestrator and all subagents).
+- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment; auto-loaded into orchestrator and subagents) and `config.json` (deterministic switches like `worktrees`, `keep_main_clean`).
 - **Slot choices**: `skills.json` (change via `/firstwright:skills`, never by hand).
 - **Project instruction files & checks**: project instruction files (navigation pointers only), lint config, hooks, and CI.
 

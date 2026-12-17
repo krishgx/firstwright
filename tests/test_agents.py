@@ -103,6 +103,8 @@ def test_no_bare_references(name):
 def test_loads_slot_skills_at_start(name):
     _, _, body = load(name)
     assert "firstwright start context" in body
+    assert ".firstwright/project.md" in body
+    assert "`taste.md`" in body
     assert "`builtin`" in body
     role = next(r for r in ROLES.values() if r["agent"] == f"firstwright:{name}")
     for slot in role["slots"]:

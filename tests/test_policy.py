@@ -151,6 +151,7 @@ STRUCTURAL_CHECKS = (
     "## Hard limits",
     "## Claude Code",
     "check_port.py",
+    ".firstwright/project.md",
     ".firstwright/handoff.md",
     "worktrees: auto",
     "keep_main_clean",

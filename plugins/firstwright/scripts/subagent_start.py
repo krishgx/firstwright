@@ -1,4 +1,4 @@
-"""Consolidated SubagentStart hook: skill slots, role addenda, and live tracker sync."""
+"""Consolidated SubagentStart hook: skill slots, project memory, taste, role addenda, and live tracker sync."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""SubagentStart: tell a firstwright agent which skills fill its slots, plus its role addenda.
+"""SubagentStart: tell a firstwright agent its skill slots, project memory, taste, and role addenda.
 
 Silent for the main session and for agents firstwright does not own.
 """
@@ -29,6 +29,16 @@ def build_context(role, installed):
         lines += [slot_line(s) for s in slots]
         lines += [w for s in slots for w in s["warnings"]]
         parts.append("\n".join(lines))
+    project_text, project_warns = fwlib.collect_project_memory()
+    if project_text:
+        parts.append(project_text)
+    if project_warns:
+        parts.append("\n".join(project_warns))
+    taste_text, taste_warns = fwlib.collect_taste()
+    if taste_text:
+        parts.append(taste_text)
+    if taste_warns:
+        parts.append("\n".join(taste_warns))
     for scope, text in slotlib.role_addenda(role):
         parts.append(f"{scope.capitalize()} addendum for {role}:\n{text}")
     return "\n\n".join(parts)

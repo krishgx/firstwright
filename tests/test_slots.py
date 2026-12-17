@@ -158,6 +158,31 @@ def test_role_without_slots_gets_only_addenda(start, sandbox):
     assert text == "Project addendum for surgeon-reviewer:\nCheck migrations."
 
 
+def test_subagent_start_injects_project_memory_taste_and_role_addenda(start, sandbox):
+    sandbox.user_config.mkdir(parents=True)
+    sandbox.project_config.mkdir(parents=True)
+    (sandbox.project_config / "project.md").write_text("Acme app: never violate request-policy.md.")
+    (sandbox.user_config / "taste.md").write_text("User taste note.")
+    (sandbox.project_config / "taste.md").write_text("Project taste note.")
+    (sandbox.project_config / "roles").mkdir(parents=True)
+    (sandbox.project_config / "roles" / "surgeon-reviewer.md").write_text("Check migrations.")
+
+    text = start("firstwright:surgeon-reviewer")
+    assert "Acme app: never violate request-policy.md." in text
+    assert "User taste note." in text
+    assert "Project taste note." in text
+    assert "Project addendum for surgeon-reviewer:\nCheck migrations." in text
+    assert text.index("Acme app") < text.index("User taste note") < text.index("Project taste note") < text.index("Check migrations")
+
+
+def test_subagent_start_warns_when_project_memory_exceeds_cap(start, sandbox):
+    sandbox.project_config.mkdir(parents=True)
+    (sandbox.project_config / "project.md").write_text("m" * 2_100)
+    text = start("firstwright:surgeon-reviewer")
+    assert "2,000-char cap" in text
+    assert ("m" * 100) not in text
+
+
 # --- transcript folding ------------------------------------------------------
 
 

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Google Antigravity SessionStart, PreToolUse(invoke_subagent), and Stop hooks for firstwright.
 
-- session-start (SessionStart): injects compact Antigravity policy, taste.md (<= 1,500 chars),
-  and .firstwright/handoff.md (<= 2,000 chars) into root conversations; suppresses injection
-  when conversationId != rootConversationId (subagent session).
+- session-start (SessionStart): injects compact Antigravity policy, .firstwright/project.md
+  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (<= 2,000 chars)
+  into root conversations; for subagent sessions (conversationId != rootConversationId),
+  suppresses orchestrator policy/handoff and injects only project memory, taste, and any
+  matching role addenda (returning {} when none exist).
 - subagent-start (root PreToolUse on invoke_subagent): translates fw-* / firstwright:* / <role>
   and calls core tracker_sync.on_subagent_start; always emits {"decision": "allow"}.
 - subagent-stop (per-agent Stop with --role <role>): reads lastUserInput / transcriptPath JSONL,
@@ -28,7 +30,8 @@ import policy  # noqa: E402
 import tracker_sync  # noqa: E402
 
 AGY_ROLE_PREFIX = "fw-"
-TASTE_CAP = 1_500
+PROJECT_MEMORY_CAP = fwlib.PROJECT_MEMORY_CAP
+TASTE_CAP = fwlib.TASTE_CAP
 HANDOFF_CAP = 2_000
 AGY_CONTEXT_CAP = 12_000
 
@@ -93,6 +96,43 @@ def _read_trimmed(path: Path, cap: int | None = None) -> str:
     return text
 
 
+def _collect_trimmed_taste(base: Path) -> str:
+    return _read_trimmed(base / ".firstwright" / "taste.md", TASTE_CAP) or _read_trimmed(
+        fwlib.user_config_dir() / "taste.md", TASTE_CAP
+    )
+
+
+def _role_name(raw: object) -> str | None:
+    mapped = _translate_agent_type(raw)
+    if not mapped:
+        return None
+    return mapped[len(fwlib.PLUGIN_PREFIX) :]
+
+
+def build_subagent_context(cwd: str | None = None, role: object = None) -> str:
+    base = Path(cwd) if cwd else fwlib.project_dir()
+    parts: list[str] = []
+    project_mem = _read_trimmed(base / ".firstwright" / fwlib.PROJECT_MEMORY_FILE, PROJECT_MEMORY_CAP)
+    if project_mem:
+        parts.append(f"## Project memory (.firstwright/project.md)\n\n{project_mem}")
+    taste = _collect_trimmed_taste(base)
+    if taste:
+        parts.append(f"## Taste preferences\n\n{taste}")
+    role_key = _role_name(role)
+    if role_key:
+        for scope, folder in (("user", fwlib.user_config_dir()), ("project", base / ".firstwright")):
+            addendum = _read_trimmed(folder / "roles" / f"{role_key}.md")
+            if addendum:
+                parts.append(f"{scope.capitalize()} addendum for {role_key}:\n{addendum}")
+    if not parts:
+        return ""
+    text = "\n\n".join(parts)
+    if len(text) > AGY_CONTEXT_CAP:
+        suffix = "\n...(truncated for Antigravity SessionStart limit)"
+        text = text[: max(0, AGY_CONTEXT_CAP - len(suffix))].rstrip() + suffix
+    return text
+
+
 def build_session_context(cwd: str | None = None) -> str:
     base = Path(cwd) if cwd else fwlib.project_dir()
     core_policy = _ADVISORY_SUPPORT_RE.sub(
@@ -100,9 +140,10 @@ def build_session_context(cwd: str | None = None) -> str:
         policy.assemble_advisory(),
     ).strip()
     parts = [core_policy]
-    taste = _read_trimmed(base / ".firstwright" / "taste.md", TASTE_CAP) or _read_trimmed(
-        fwlib.user_config_dir() / "taste.md", TASTE_CAP
-    )
+    project_mem = _read_trimmed(base / ".firstwright" / fwlib.PROJECT_MEMORY_FILE, PROJECT_MEMORY_CAP)
+    if project_mem:
+        parts.append(f"## Project memory (.firstwright/project.md)\n\n{project_mem}")
+    taste = _collect_trimmed_taste(base)
     if taste:
         parts.append(f"## Taste preferences\n\n{taste}")
     handoff = _read_trimmed(base / ".firstwright" / "handoff.md", HANDOFF_CAP)
@@ -301,7 +342,11 @@ def handle_event(event_kind: str, payload: dict, role: str | None = None) -> dic
     try:
         if event_kind == "session-start":
             if _is_subagent_session(payload):
-                return {}
+                sub_role = role or payload.get("role") or payload.get("agentType") or payload.get("agent_type")
+                sub_ctx = build_subagent_context(cwd, role=sub_role)
+                if not sub_ctx:
+                    return {}
+                return {"injectSteps": [{"systemMessage": {"systemMessage": sub_ctx}}]}
             ctx = build_session_context(cwd)
             return {"injectSteps": [{"systemMessage": {"systemMessage": ctx}}]}
 

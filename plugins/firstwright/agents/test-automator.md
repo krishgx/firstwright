@@ -18,7 +18,7 @@ Adapted from the VoltAgent awesome-claude-code-subagents test automator agent (M
 
 At start, load the skills named in the firstwright start context for your slots; if a slot says `builtin`, follow this file.
 Your slot: `browser-testing` slot (default `builtin`, see Browser checks below).
-Follow role addenda in the start context unless they conflict with the brief or boundaries below.
+Follow any injected project memory (`.firstwright/project.md`), taste (`taste.md`), and role addenda in the start context unless they conflict with the brief or boundaries below. Verify against any milestone spec and acceptance checks named in the brief.
 
 ## Boundaries
 

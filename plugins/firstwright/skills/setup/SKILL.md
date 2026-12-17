@@ -43,6 +43,7 @@ Use `AskUserQuestion` to set workflow defaults (saved to `.firstwright/config.js
    - `true`: keep the main checkout untouched and run every developer in a worktree.
 3. **`.worktreeinclude` check**: inspect the repo root for `.env`, `.env.local`, or similar git-ignored env files.
    If any exist and `.worktreeinclude` is missing, offer via `AskUserQuestion` to create `.worktreeinclude` listing those files so parallel worktrees receive them automatically.
+4. **Project memory (`.firstwright/project.md`, <= 2,000 chars)**: if `.firstwright/project.md` is missing, offer via `AskUserQuestion` to scan the repo's README, manifests, and key docs and draft a concise `.firstwright/project.md` (product & target users, architecture/apps, hard project invariants, and pointers to glossary/ADRs/policy docs) that auto-loads into both the orchestrator and every subagent. Save only after user approval.
 
 ## 4. Claude Code cleanup and context hygiene
 

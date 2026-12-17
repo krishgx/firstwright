@@ -14,6 +14,7 @@ def test_session_start_loads_policy_config_taste_handoff_and_addenda(run_script,
     sandbox.user_config.mkdir(parents=True)
     sandbox.project_config.mkdir(parents=True)
     (sandbox.project_config / "config.json").write_text(json.dumps({"worktrees": "auto", "keep_main_clean": True}))
+    (sandbox.project_config / "project.md").write_text("Bookmind: bookmark manager across web and extension.")
     (sandbox.user_config / "taste.md").write_text("Prefer concise PR summaries.")
     (sandbox.project_config / "taste.md").write_text("Prefer pytest fixtures over unittest classes.")
     (sandbox.project_config / "handoff.md").write_text("Next: start M5-3 on main.")
@@ -23,6 +24,7 @@ def test_session_start_loads_policy_config_taste_handoff_and_addenda(run_script,
     ctx = out["hookSpecificOutput"]["additionalContext"]
     assert "firstwright" in ctx
     assert "worktrees=auto" in ctx and "keep_main_clean=true" in ctx
+    assert "Bookmind: bookmark manager across web and extension." in ctx
     assert "Prefer concise PR summaries." in ctx
     assert "Prefer pytest fixtures over unittest classes." in ctx
     assert "Next: start M5-3 on main." in ctx
@@ -36,6 +38,14 @@ def test_session_start_enforces_taste_cap(run_script, sandbox):
     out = _start(run_script)
     assert "1,500-char cap" in out["systemMessage"]
     assert ("x" * 100) not in out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_session_start_enforces_project_memory_cap(run_script, sandbox):
+    sandbox.project_config.mkdir(parents=True)
+    (sandbox.project_config / "project.md").write_text("p" * 2_100)
+    out = _start(run_script)
+    assert "2,000-char cap" in out["systemMessage"]
+    assert ("p" * 100) not in out["hookSpecificOutput"]["additionalContext"]
 
 
 def test_session_start_tracks_session_counter_and_post_compact_pointers(run_script, sandbox):

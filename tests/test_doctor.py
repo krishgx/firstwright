@@ -75,10 +75,12 @@ def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
     sandbox.project_config.mkdir()
     (sandbox.project_config / "policy.md").write_text("Project rule.\n", encoding="utf-8")
     (sandbox.project_config / "taste.md").write_text("x" * 1_600, encoding="utf-8")
+    (sandbox.project_config / "project.md").write_text("p" * 2_100, encoding="utf-8")
 
     out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", options={"guard": "bogus"})
     assert "Addenda: project 13 chars." in out
     assert "Taste (project): 1,600 chars, over 1,500-char cap." in out
+    assert "Project memory: 2,100 chars, over 2,000-char cap." in out
     assert "warning: firstwright: ui-designer slot 'design'" in out
     assert "invalid value 'bogus'" in out
 

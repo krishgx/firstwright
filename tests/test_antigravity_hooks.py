@@ -63,7 +63,8 @@ def test_session_start_root_injects_policy_taste_and_handoff(tmp_path):
     (proj / ".firstwright").mkdir(parents=True)
     home.mkdir()
 
-    # Over-cap taste.md should be truncated to <= 1,500 chars
+    # Over-cap taste.md and project.md should be truncated to their caps
+    (proj / ".firstwright" / "project.md").write_text("Bookmind core invariants.\n" + ("p" * 2_500), encoding="utf-8")
     (proj / ".firstwright" / "taste.md").write_text("Prefer crisp interfaces.\n" + ("x" * 2_000), encoding="utf-8")
     (proj / ".firstwright" / "handoff.md").write_text("Next slice: M7-3 hooks.\n", encoding="utf-8")
 
@@ -86,6 +87,7 @@ def test_session_start_root_injects_policy_taste_and_handoff(tmp_path):
         "to enforce role limits on `fw-*` subagents (`fw-fullstack-developer`, `fw-surgeon-reviewer`, "
         "`fw-test-automator`, `fw-ui-designer`, `fw-security-reviewer`)."
     ) in ctx
+    assert "Bookmind core invariants." in ctx
     assert "Prefer crisp interfaces." in ctx
     assert "truncated to cap" in ctx
     assert "Next slice: M7-3 hooks." in ctx
@@ -157,6 +159,34 @@ def test_session_start_suppresses_injection_for_subagent(tmp_path):
     proc = _run_hook_cli("session-start", json.dumps(payload), cwd=proj, home=tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout) == {}
+
+
+def test_session_start_injects_project_memory_taste_and_addenda_for_subagent(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    proj = tmp_path / "proj"
+    (proj / ".firstwright" / "roles").mkdir(parents=True)
+    (proj / ".firstwright" / "project.md").write_text("Never touch prod seed account.\n", encoding="utf-8")
+    (proj / ".firstwright" / "taste.md").write_text("Keep functions small.\n", encoding="utf-8")
+    (proj / ".firstwright" / "handoff.md").write_text("Orchestrator handoff only.\n", encoding="utf-8")
+    (proj / ".firstwright" / "roles" / "fullstack-developer.md").write_text("Mirror apps/web ESLint.\n", encoding="utf-8")
+
+    payload = {
+        "conversationId": "conv-child-42",
+        "rootConversationId": "conv-root-1",
+        "agentType": "fw-fullstack-developer",
+        "cwd": str(proj),
+    }
+    proc = _run_hook_cli("session-start", json.dumps(payload), cwd=tmp_path, home=home)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    ctx = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "Never touch prod seed account." in ctx
+    assert "Keep functions small." in ctx
+    assert "Mirror apps/web ESLint." in ctx
+    # Must NOT leak orchestrator policy or handoff into subagents
+    assert "firstwright orchestration policy" not in ctx
+    assert "Orchestrator handoff only." not in ctx
 
 
 def test_subagent_start_moves_ticket_to_in_progress_and_allows(tmp_path):

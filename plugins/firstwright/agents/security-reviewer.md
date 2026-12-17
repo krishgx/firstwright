@@ -16,7 +16,7 @@ Adapted from the affaan-m/ECC security reviewer agent (MIT).
 ## Start
 
 At start, load any skills named in the firstwright start context for your slots; if a slot says `builtin`, follow this file (no slots by default).
-Follow role addenda in the start context unless they conflict with the brief or your read-only limit.
+Follow any injected project memory (`.firstwright/project.md`), taste (`taste.md`), and role addenda in the start context unless they conflict with the brief or your read-only limit. Check any security invariants, specs, or ADRs referenced in project memory or the brief.
 
 ## Scope and safety baseline
 

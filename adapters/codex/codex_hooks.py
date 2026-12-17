@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """OpenAI Codex SessionStart, SubagentStart, and SubagentStop hooks for firstwright.
 
-- SessionStart: injects compact Codex policy (<= 2,500 tokens), taste.md (<= 1,500 chars),
-  and .firstwright/handoff.md if present.
-- SubagentStart / SubagentStop: translates Codex agent_type (`fw-<role>`) and calls
-  core tracker_sync.py so Codex gets script-driven live tracker updates and bug-parent reopening.
+- SessionStart: injects compact Codex policy (<= 2,500 tokens), .firstwright/project.md
+  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md if present.
+- SubagentStart / SubagentStop: translates Codex agent_type (`fw-<role>`), calls core
+  tracker_sync.py, and injects compact project memory, taste, and role addenda on
+  SubagentStart when present.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ import policy  # noqa: E402
 import tracker_sync  # noqa: E402
 
 CODEX_ROLE_PREFIX = "fw-"
-TASTE_CAP = 1_500
+PROJECT_MEMORY_CAP = fwlib.PROJECT_MEMORY_CAP
+TASTE_CAP = fwlib.TASTE_CAP
 CODEX_CONTEXT_CAP = 8_000  # ~2,000 tokens, safely under Codex's ~2,500-token SessionStart cap
 
 _ADVISORY_SUPPORT_RE = re.compile(r"Support level: \*\*Advisory\*\*.*")
@@ -54,7 +56,39 @@ def _read_trimmed(path: Path, cap: int | None = None) -> str:
     except OSError:
         return ""
     if cap is not None and len(text) > cap:
-        return text[:cap].rstrip() + "\n...(truncated to cap)"
+        suffix = "\n...(truncated to cap)"
+        return text[: max(0, cap - len(suffix))].rstrip() + suffix
+    return text
+
+
+def _collect_trimmed_taste(base: Path) -> str:
+    return _read_trimmed(base / ".firstwright" / "taste.md", TASTE_CAP) or _read_trimmed(
+        fwlib.user_config_dir() / "taste.md", TASTE_CAP
+    )
+
+
+def build_subagent_context(cwd: str | None = None, role: object = None) -> str:
+    base = Path(cwd) if cwd else Path.cwd()
+    parts: list[str] = []
+    project_mem = _read_trimmed(base / ".firstwright" / fwlib.PROJECT_MEMORY_FILE, PROJECT_MEMORY_CAP)
+    if project_mem:
+        parts.append(f"## Project memory (.firstwright/project.md)\n\n{project_mem}")
+    taste = _collect_trimmed_taste(base)
+    if taste:
+        parts.append(f"## Taste preferences\n\n{taste}")
+    mapped = _translate_agent_type(role)
+    if mapped:
+        role_key = mapped[len(fwlib.PLUGIN_PREFIX):]
+        for scope, folder in (("user", fwlib.user_config_dir()), ("project", base / ".firstwright")):
+            addendum = _read_trimmed(folder / "roles" / f"{role_key}.md")
+            if addendum:
+                parts.append(f"{scope.capitalize()} addendum for {role_key}:\n{addendum}")
+    if not parts:
+        return ""
+    text = "\n\n".join(parts)
+    if len(text) > CODEX_CONTEXT_CAP:
+        suffix = "\n...(truncated for Codex SubagentStart limit)"
+        text = text[: max(0, CODEX_CONTEXT_CAP - len(suffix))].rstrip() + suffix
     return text
 
 
@@ -66,9 +100,10 @@ def build_session_context(cwd: str | None = None) -> str:
             policy.assemble_advisory(),
         ).strip()
     ]
-    taste = _read_trimmed(base / ".firstwright" / "taste.md", TASTE_CAP) or _read_trimmed(
-        fwlib.user_config_dir() / "taste.md", TASTE_CAP
-    )
+    project_mem = _read_trimmed(base / ".firstwright" / fwlib.PROJECT_MEMORY_FILE, PROJECT_MEMORY_CAP)
+    if project_mem:
+        parts.append(f"## Project memory (.firstwright/project.md)\n\n{project_mem}")
+    taste = _collect_trimmed_taste(base)
     if taste:
         parts.append(f"## Taste preferences\n\n{taste}")
     handoff = _read_trimmed(base / ".firstwright" / "handoff.md", 2_000)
@@ -76,7 +111,8 @@ def build_session_context(cwd: str | None = None) -> str:
         parts.append(f"## Project handoff (.firstwright/handoff.md)\n\n{handoff}")
     text = "\n\n".join(parts)
     if len(text) > CODEX_CONTEXT_CAP:
-        text = text[:CODEX_CONTEXT_CAP].rstrip() + "\n...(truncated for Codex SessionStart limit)"
+        suffix = "\n...(truncated for Codex SessionStart limit)"
+        text = text[: max(0, CODEX_CONTEXT_CAP - len(suffix))].rstrip() + suffix
     return text
 
 
@@ -100,6 +136,15 @@ def handle_event(event_kind: str, payload: dict) -> dict | None:
 
     if event_kind == "subagent-start":
         tracker_sync.on_subagent_start(translated)
+        if mapped:
+            sub_ctx = build_subagent_context(cwd, role=mapped)
+            if sub_ctx:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "SubagentStart",
+                        "additionalContext": sub_ctx,
+                    }
+                }
         return None
 
     if event_kind == "subagent-stop":

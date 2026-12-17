@@ -190,8 +190,8 @@ firstwright is opinionated, but every opinion has an override that survives plug
 - **Skill slots.**
   Agents load swappable skills: the developer's `test-first` and `motion`, the tester's `browser-testing`, the designer's `design`.
   `/firstwright:skills` (or the `/firstwright` panel) clips any installed skill to a slot, at user or project level.
-- **Role addenda and learned taste.**
-  Add role-specific guidance in `.firstwright/roles/<role>.md` or `~/.config/firstwright/roles/<role>.md`, and settled preferences in `taste.md` (<= 1,500 chars) or `.firstwright/config.json`.
+- **Project memory, role addenda, and learned taste.**
+  Keep stable product context, architecture, hard invariants, and key doc pointers in `.firstwright/project.md` (<= 2,000 chars) and settled preferences in `taste.md` (<= 1,500 chars)—both auto-load into the orchestrator and every subagent. Add role-specific guidance in `.firstwright/roles/<role>.md` or `~/.config/firstwright/roles/<role>.md`, and deterministic workflow switches in `.firstwright/config.json`.
 
 ## Add-ons
 

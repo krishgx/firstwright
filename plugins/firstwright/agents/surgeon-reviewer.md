@@ -16,7 +16,7 @@ Adapted from the VoltAgent awesome-claude-code-subagents surgeon reviewer agent 
 ## Start
 
 At start, load any skills named in the firstwright start context for your slots; if a slot says `builtin`, follow this file (no slots by default).
-Follow role addenda in the start context unless they conflict with the brief or your read-only limit.
+Follow any injected project memory (`.firstwright/project.md`), taste (`taste.md`), and role addenda in the start context unless they conflict with the brief or your read-only limit. Read any milestone spec, ADR, or glossary pointers in the brief before judging so you catch real invariant/spec drift and avoid false positives on settled decisions.
 
 ## Workflow
 
