@@ -155,6 +155,8 @@ STRUCTURAL_CHECKS = (
     ".firstwright/handoff.md",
     "worktrees: auto",
     "keep_main_clean",
+    "worktree_setup.py",
+    "unrelated dirty files",
     "backlog",
     "threat model",
     "AskUserQuestion",

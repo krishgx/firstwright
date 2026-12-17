@@ -36,6 +36,8 @@ def _collect_workflow_config():
         items.append(f"worktrees={wt}")
     if isinstance(kmc := cfg.get("keep_main_clean"), bool):
         items.append(f"keep_main_clean={str(kmc).lower()}")
+    if isinstance(ws := cfg.get("worktree_setup"), str) and ws.strip():
+        items.append(f"worktree_setup={ws.strip()!r}")
     if not items:
         return ""
     return "Workflow defaults (`.firstwright/config.json`): " + ", ".join(items) + "."
