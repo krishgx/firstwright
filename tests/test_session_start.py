@@ -13,7 +13,9 @@ def _start(run_script, source="startup", session_id="s1", **kwargs):
 def test_session_start_loads_policy_config_taste_handoff_and_addenda(run_script, sandbox):
     sandbox.user_config.mkdir(parents=True)
     sandbox.project_config.mkdir(parents=True)
-    (sandbox.project_config / "config.json").write_text(json.dumps({"worktrees": "auto", "keep_main_clean": True}))
+    (sandbox.project_config / "config.json").write_text(
+        json.dumps({"worktrees": "auto", "keep_main_clean": True, "worktree_setup": "uv sync --frozen"})
+    )
     (sandbox.project_config / "project.md").write_text("Bookmind: bookmark manager across web and extension.")
     (sandbox.user_config / "taste.md").write_text("Prefer concise PR summaries.")
     (sandbox.project_config / "taste.md").write_text("Prefer pytest fixtures over unittest classes.")
@@ -24,6 +26,7 @@ def test_session_start_loads_policy_config_taste_handoff_and_addenda(run_script,
     ctx = out["hookSpecificOutput"]["additionalContext"]
     assert "firstwright" in ctx
     assert "worktrees=auto" in ctx and "keep_main_clean=true" in ctx
+    assert "worktree_setup='uv sync --frozen'" in ctx
     assert "Bookmind: bookmark manager across web and extension." in ctx
     assert "Prefer concise PR summaries." in ctx
     assert "Prefer pytest fixtures over unittest classes." in ctx

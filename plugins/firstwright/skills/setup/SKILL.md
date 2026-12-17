@@ -39,10 +39,11 @@ Use `AskUserQuestion` to set workflow defaults (saved to `.firstwright/config.js
    - `auto` (Recommended): create planned worktrees automatically without pausing each time.
    - `ask`: show the brief worktree plan and confirm once before creating worktrees.
 2. **Main checkout isolation (`keep_main_clean`)**:
-   - `false` (Recommended): let the main checkout run one slice while extra parallel slices use worktrees.
+   - `false` (Recommended): let a clean main checkout run one slice while extra parallel slices use worktrees (unrelated dirty files in the checkout still trigger worktree isolation so agent edits never mix with WIP).
    - `true`: keep the main checkout untouched and run every developer in a worktree.
-3. **`.worktreeinclude` check**: inspect the repo root for `.env`, `.env.local`, or similar git-ignored env files.
-   If any exist and `.worktreeinclude` is missing, offer via `AskUserQuestion` to create `.worktreeinclude` listing those files so parallel worktrees receive them automatically.
+3. **`.worktreeinclude` & `worktree_setup` bootstrap**:
+   - Inspect the repo root for `.env`, `.env.local`, or similar git-ignored env files. If any exist and `.worktreeinclude` is missing, offer via `AskUserQuestion` to create `.worktreeinclude` listing those files so `worktree_setup.py` copies them into new worktrees.
+   - Inspect lockfiles/manifests (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock*`, `uv.lock`, `pyproject.toml`) and offer via `AskUserQuestion` to save a `worktree_setup` bootstrap command in `.firstwright/config.json` (for example `pnpm install --frozen-lockfile --offline`, `uv sync --frozen`, or `Skip`) so new worktrees have dependencies ready before developers run checks.
 4. **Project memory (`.firstwright/project.md`, <= 2,000 chars)**: if `.firstwright/project.md` is missing, offer via `AskUserQuestion` to scan the repo's README, manifests, and key docs and draft a concise `.firstwright/project.md` (product & target users, architecture/apps, hard project invariants, and pointers to glossary/ADRs/policy docs) that auto-loads into both the orchestrator and every subagent. Save only after user approval.
 
 ## 4. Claude Code cleanup and context hygiene

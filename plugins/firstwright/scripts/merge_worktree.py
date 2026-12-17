@@ -42,8 +42,8 @@ OK, REFUSED, USAGE, FAILED = 0, 1, 2, 3
 
 # Git-ignored paths that are expected build or tool output and safe to lose with the worktree.
 ALLOWED_IGNORED_DIRS = {
-    "node_modules", ".next", ".turbo", ".cache", "dist", "build", "out", "coverage",
-    "target", "__pycache__", ".pytest_cache", "test-results", "playwright-report",
+    "node_modules", ".venv", "venv", ".direnv", ".next", ".turbo", ".cache", "dist", "build", "out",
+    "coverage", "target", "__pycache__", ".pytest_cache", "test-results", "playwright-report",
     "blob-report", ".wxt", ".ruff_cache", ".mypy_cache", ".output", ".temp",
 }
 ALLOWED_IGNORED_SUFFIXES = (".tsbuildinfo", ".log")

@@ -59,7 +59,7 @@ It refuses, applies nothing, and keeps the worktree when any of these is true:
 
 Unrelated uncommitted changes in the main checkout do not block the merge.
 An edit whose context moved is merged three-way when that leaves no conflict, and it lands unstaged like any other edit.
-Expected build output (`node_modules`, `.next`, `.output`, `.temp`, `.wxt`, `dist`, `build`, `__pycache__`, `.ruff_cache`, `next-env.d.ts`, `*.log` and similar, at any depth) is fine to lose.
+Expected build output (`node_modules`, `.venv`, `venv`, `.direnv`, `.next`, `.output`, `.temp`, `.wxt`, `dist`, `build`, `__pycache__`, `.ruff_cache`, `next-env.d.ts`, `*.log` and similar, at any depth) is fine to lose.
 A git-ignored file identical to the one in the main checkout, such as `.env.local`, is skipped and reported.
 A git-ignored `AGENTS.md` or `CLAUDE.md` that holds only the block Next.js generates is skipped and reported; any other ignored instruction file refuses.
 Symlinked new files are refused (never silently deleted) so you can recreate or remove them by hand before rerunning.

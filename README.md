@@ -160,7 +160,7 @@ They also show in `/config`.
 | `guard` | `enforce` | `enforce` blocks out-of-role actions; `warn` reports them without blocking. |
 
 Transcript retention uses Claude Code's native `cleanupPeriodDays` setting (configured in `/firstwright:setup`).
-Workflow defaults (`worktrees: auto | ask`, `keep_main_clean`) live in `.firstwright/config.json` (editable in `/firstwright:setup` or the `/firstwright` panel).
+Workflow defaults (`worktrees: auto | ask`, `keep_main_clean`, `worktree_setup`) live in `.firstwright/config.json` (editable in `/firstwright:setup` or the `/firstwright` panel).
 
 ## Support matrix
 
