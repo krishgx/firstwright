@@ -221,8 +221,11 @@ def test_codex_session_start_and_tracker_sync_lifecycle(tmp_path, monkeypatch):
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / ".firstwright").mkdir()
+    (proj / ".firstwright" / "project.md").write_text("Codex project memory.\n", encoding="utf-8")
     (proj / ".firstwright" / "taste.md").write_text("Prefer short functions.\n", encoding="utf-8")
     (proj / ".firstwright" / "handoff.md").write_text("Next: run M1-1.\n", encoding="utf-8")
+    (proj / ".firstwright" / "roles").mkdir()
+    (proj / ".firstwright" / "roles" / "fullstack-developer.md").write_text("Use strict types.\n", encoding="utf-8")
 
     # Seed markdown tracker ticket M1-1
     tracker_none = SCRIPTS_DIR / "tracker_none.py"
@@ -248,16 +251,23 @@ def test_codex_session_start_and_tracker_sync_lifecycle(tmp_path, monkeypatch):
     ctx = out["hookSpecificOutput"]["additionalContext"]
     assert len(ctx) <= codex_hooks.CODEX_CONTEXT_CAP
     assert "Full (OpenAI Codex adapter)" in ctx
+    assert "Codex project memory." in ctx
     assert "Prefer short functions." in ctx
     assert "Next: run M1-1." in ctx
 
-    # SubagentStart -> moves M1-1 to in_progress
-    codex_hooks.handle_event("subagent-start", {
+    # SubagentStart -> moves M1-1 to in_progress and injects project memory, taste, and role addenda
+    sub_out = codex_hooks.handle_event("subagent-start", {
         "cwd": str(proj),
         "agent_id": "codex-a1",
         "agent_type": "fw-fullstack-developer",
         "prompt": "Implement ticket M1-1",
     })
+    sub_ctx = sub_out["hookSpecificOutput"]["additionalContext"]
+    assert sub_out["hookSpecificOutput"]["hookEventName"] == "SubagentStart"
+    assert "Codex project memory." in sub_ctx
+    assert "Prefer short functions." in sub_ctx
+    assert "Use strict types." in sub_ctx
+    assert "Next: run M1-1." not in sub_ctx
     shown = json.loads(
         subprocess.run([sys.executable, str(tracker_none), "show", "M1-1", "--json"], capture_output=True, text=True, cwd=str(proj), check=True).stdout
     )

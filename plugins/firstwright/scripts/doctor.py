@@ -16,7 +16,7 @@ import policy
 import slotlib
 
 MIN_CLAUDE, MIN_PYTHON = (2, 1, 334), (3, 9)
-POLICY_BUDGET, TASTE_CAP = 5_500, 1_500
+POLICY_BUDGET, TASTE_CAP, PROJECT_CAP = 5_500, fwlib.TASTE_CAP, fwlib.PROJECT_MEMORY_CAP
 OK, WARN, INFO = "ok", "warn", "info"
 
 
@@ -131,6 +131,10 @@ def _check_policy(installed):
         if path.is_file() and (size := len(path.read_text(encoding="utf-8").strip())) > TASTE_CAP:
             lines.append(f"Taste ({label}): {size:,} chars, over {TASTE_CAP:,}-char cap.")
             status = WARN
+    proj_mem = fwlib.project_folder() / fwlib.PROJECT_MEMORY_FILE
+    if proj_mem.is_file() and (size := len(proj_mem.read_text(encoding="utf-8").strip())) > PROJECT_CAP:
+        lines.append(f"Project memory: {size:,} chars, over {PROJECT_CAP:,}-char cap.")
+        status = WARN
     warn = policy.tracker_warning(installed)
     lines.append(warn or f"Tracker: {fwlib.option('tracker')}: ok.")
     status = WARN if warn else status

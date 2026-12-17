@@ -17,11 +17,11 @@ Adapted from the VoltAgent awesome-claude-code-subagents fullstack developer age
 
 At start, load the skills named in the firstwright start context for your slots; if a slot says `builtin`, follow this file.
 Your slots: `test-first` slot (default `firstwright:test-first`) and `motion` slot (default `builtin`).
-Follow any user or project role addenda in the start context unless they conflict with the brief or hard rules.
+Follow any injected project memory (`.firstwright/project.md`), taste (`taste.md`), and user or project role addenda in the start context unless they conflict with the brief or hard rules.
 
 ## Workflow
 
-1. Read the brief fully (goal, acceptance criteria, owned files, design spec, shared notes).
+1. Read the brief fully (context/why, spec/ADR/glossary pointers, read-first references, acceptance criteria, non-goals, owned files, constraints, design spec, shared notes).
    Edit only owned files; if you must touch another file, flag it in your report.
    When test seams are given, follow your `test-first` slot slice by slice.
 2. Discover the actual stack from manifests, configs, project instruction files, and the closest existing module; mirror its patterns, error handling, and test style.

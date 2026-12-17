@@ -17,6 +17,10 @@ cache = functools.cache
 
 PLUGIN_PREFIX = "firstwright:"
 CONFIG_FILE = "config.json"
+PROJECT_MEMORY_FILE = "project.md"
+PROJECT_MEMORY_CAP = 2_000
+TASTE_FILE = "taste.md"
+TASTE_CAP = 1_500
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -180,6 +184,58 @@ def _merge(base, override):
 def load_config(name=CONFIG_FILE):
     """User config merged with project config (project wins); missing or malformed files count as empty."""
     return _merge(_read_json(user_config_dir() / name), _read_json(project_folder() / name))
+
+
+def _read_text(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def collect_project_memory(project_dir_override=None, *, truncate=False):
+    """Return (context_text, warnings) for `.firstwright/project.md`."""
+    folder = (Path(project_dir_override) / ".firstwright") if project_dir_override else project_folder()
+    body = _read_text(folder / PROJECT_MEMORY_FILE)
+    if not body:
+        return "", []
+    if len(body) > PROJECT_MEMORY_CAP:
+        if truncate:
+            suffix = "\n...(truncated to cap)"
+            trimmed = body[: max(0, PROJECT_MEMORY_CAP - len(suffix))].rstrip() + suffix
+            return f"# firstwright project memory (`.firstwright/project.md`)\n\n{trimmed}", []
+        return "", [
+            f"firstwright: project.md ({len(body):,} chars) exceeds the {PROJECT_MEMORY_CAP:,}-char cap and was skipped."
+        ]
+    return f"# firstwright project memory (`.firstwright/project.md`)\n\n{body}", []
+
+
+def collect_taste(project_dir_override=None):
+    """Return (context_text, warnings) for user + project taste.md (project wins)."""
+    user = _read_text(user_config_dir() / TASTE_FILE)
+    folder = (Path(project_dir_override) / ".firstwright") if project_dir_override else project_folder()
+    project = _read_text(folder / TASTE_FILE)
+    if not user and not project:
+        return "", []
+    kept, warns, room = {}, [], TASTE_CAP
+    for name, body in (("project", project), ("user", user)):
+        if not body:
+            continue
+        if len(body) <= room:
+            kept[name] = body
+            room -= len(body)
+        else:
+            warns.append(
+                f"firstwright: {name} taste.md ({len(body):,} chars) exceeds the {TASTE_CAP:,}-char cap and was skipped."
+            )
+    if not kept:
+        return "", warns
+    lines = ["# firstwright taste (learned preferences; project wins over user)"]
+    if "user" in kept:
+        lines += ["", "## User taste", kept["user"]]
+    if "project" in kept:
+        lines += ["", "## Project taste", kept["project"]]
+    return "\n".join(lines), warns
 
 
 # --- scratch paths -----------------------------------------------------------

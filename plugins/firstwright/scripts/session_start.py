@@ -1,4 +1,4 @@
-"""Consolidated SessionStart hook: policy, config, addenda, taste, handoff, notices, and session counter."""
+"""Consolidated SessionStart hook: policy, config, project memory, addenda, taste, handoff, notices, and session counter."""
 
 from __future__ import annotations
 
@@ -11,42 +11,22 @@ import fwlib
 import policy
 import slotlib
 
-TASTE_CAP = 1_500
+PROJECT_MEMORY_CAP = fwlib.PROJECT_MEMORY_CAP
+TASTE_CAP = fwlib.TASTE_CAP
 HANDOFF_CAP = 2_500
 TOTAL_CAP = 9_500
 
 
 def _read_text(path):
-    try:
-        return path.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return ""
+    return fwlib._read_text(path)
+
+
+def _collect_project_memory():
+    return fwlib.collect_project_memory()
 
 
 def _collect_taste():
-    user = _read_text(fwlib.user_config_dir() / "taste.md")
-    project = _read_text(fwlib.project_folder() / "taste.md")
-    if not user and not project:
-        return "", []
-    kept, warns, room = {}, [], TASTE_CAP
-    for name, body in (("project", project), ("user", user)):
-        if not body:
-            continue
-        if len(body) <= room:
-            kept[name] = body
-            room -= len(body)
-        else:
-            warns.append(
-                f"firstwright: {name} taste.md ({len(body):,} chars) exceeds the {TASTE_CAP:,}-char cap and was skipped."
-            )
-    if not kept:
-        return "", warns
-    lines = ["# firstwright taste (learned preferences; project wins over user)"]
-    if "user" in kept:
-        lines += ["", "## User taste", kept["user"]]
-    if "project" in kept:
-        lines += ["", "## Project taste", kept["project"]]
-    return "\n".join(lines), warns
+    return fwlib.collect_taste()
 
 
 def _collect_workflow_config():
@@ -160,12 +140,15 @@ def main():
         add_text, add_warn = addenda.collect()
         if add_warn:
             warnings.append(add_warn)
+        project_text, project_warns = _collect_project_memory()
+        warnings.extend(project_warns)
         taste_text, taste_warns = _collect_taste()
         warnings.extend(taste_warns)
 
         sections = [
             pol,
             _collect_workflow_config(),
+            project_text,
             _collect_pointers(payload, state),
             _collect_handoff(),
             taste_text,
