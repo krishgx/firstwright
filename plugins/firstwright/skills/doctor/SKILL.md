@@ -1,6 +1,6 @@
 ---
 name: doctor
-description: Check that firstwright is installed and working across 5 core checks: Claude Code version, Python 3.9+ for hooks, hook heartbeats, policy/addenda/taste/tracker/slot health, and active options. Use when the user runs /firstwright:doctor, after setup, or when firstwright seems not to apply its policy, guard or agents.
+description: "For Claude Code only: check that firstwright is installed and working across 5 core checks: Claude Code version, Python 3.9+ for hooks, hook heartbeats, policy/addenda/taste/tracker/slot health, and active options. Use when the user runs /firstwright:doctor, after setup, or when firstwright seems not to apply its policy, guard or agents there. In any other tool, use firstwright-setup instead."
 ---
 
 # firstwright doctor

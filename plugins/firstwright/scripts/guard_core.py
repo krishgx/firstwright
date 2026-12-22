@@ -19,6 +19,12 @@ import fwlib
 TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress|playwright|__snapshots__|__mocks__|fixtures|testdata|test-utils|[A-Za-z0-9_]+Tests|[A-Za-z0-9_]+UITests)(/|$)")
 TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_test\.(py|go|rb|exs?)$)|(Tests?\.(swift|kt|java|cs)$)|(^conftest\.py$)|(^(playwright|vitest|jest|cypress|karma)\.config\.[cm]?[jt]s$)|(^(jest|vitest)\.setup\.[cm]?[jt]s$)|(^pytest\.ini$)|(\.log$)")
 _ENV_ASSIGN, _CMD_SUB = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)")
+# Codex's `setup.py remove` as one line: by path, as a module, or imported in `python3 -c` code. Not worktree_setup.py.
+_SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\n([^\n]*\.)?setup\n(.*\n)?remove(\n|$)|(^|\n)-c\n.*\b(import|from)\b[^\n;]*\bsetup\b.*remove", re.DOTALL)
+# $'...' text, or quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
+_COMMENT_OR_JOIN = re.compile(r"""\$'(?:\\.|[^'\\])*'|('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
+_HEREDOC = re.compile(r"((?<!<)<<-?[ \t]*(['\"]?)([\w.-]+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|$)", re.DOTALL)
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # a command follows
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
 SEPS, REDIRS = {";", "&", "&&", "||", "|", "\n", "(", ")", "`"}, {">", ">>", ">|", "&>", "&>>", "<>"}
@@ -74,6 +80,18 @@ def _under(path, root):
     return p == r or p.startswith(r + "/")
 
 
+def _own_ws(path, ws):
+    """The agent worktree that holds path, because it is a project of its own; else ws."""
+    for top in (".firstwright", ".claude"):
+        trees = os.path.normpath(os.path.join(ws, top, "worktrees"))
+        rest = os.path.normpath(path)[len(trees):].replace("\\", "/").strip("/") if _under(path, trees) else ""
+        if rest:
+            folders = [os.path.join(trees, *rest.split("/")[:n]) for n in range(1, rest.count("/") + 2)]
+            # Its name can hold a slash, so look for the folder with .git.
+            return _own_ws(path, next((f for f in folders if os.path.lexists(os.path.join(f, ".git"))), folders[0]))
+    return ws
+
+
 def _protected(raw, cwd, ws, env, allow_ws=False):
     full, home = _expand(raw, cwd, env), env.get("HOME") or os.path.expanduser("~")
     xdg = env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
@@ -83,6 +101,12 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
         env.get("CLAUDE_PLUGIN_ROOT") or str(fwlib.plugin_root()),
         os.path.join(ws, ".mcp.json"), os.path.join(ws, ".agents", "hooks.json"),
         os.path.join(ws, ".agents", "agents"), os.path.join(ws, ".agents", "mcp_config.json"),
+        os.path.join(ws, ".agents", "plugins", "firstwright"),
+    ] + [
+        # The project's Codex folder and the user's, which holds the installed plugin and its guard.
+        os.path.join(folder, name)
+        for folder in (os.path.join(ws, ".codex"), env.get("CODEX_HOME") or os.path.join(home, ".codex"))
+        for name in ("hooks.json", "config.toml", "agents", "plugins")
     ] + [_expand(env[k], cwd, env) for k in ("CLAUDE_PLUGIN_DATA", "FIRSTWRIGHT_AGY_USER_DIR") if env.get(k)]
     exp_roots = [p for r in roots for p in (os.path.abspath(r), os.path.realpath(r))]
     ws_cands = {os.path.normpath(p).replace("\\", "/").lower() for p in (os.path.abspath(ws), os.path.realpath(ws))}
@@ -90,9 +114,10 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
         is_ws = os.path.normpath(cand).replace("\\", "/").lower() in ws_cands
         if any(_under(cand, r) or (not (allow_ws and is_ws) and _under(r, cand)) for r in exp_roots):
             return True
-        if _under(cand, os.path.join(ws, ".firstwright")) and not _under(cand, os.path.join(ws, ".firstwright", "tickets")):
-            return True
-        if _under(cand, os.path.join(ws, ".claude")) and not _under(cand, os.path.join(ws, ".claude", "worktrees")):
+        if (own := _own_ws(cand, ws)) != ws:
+            if _protected(cand, cwd, own, env, allow_ws and _under(cwd, own)):
+                return True
+        elif _under(cand, os.path.join(ws, ".claude")) or (_under(cand, os.path.join(ws, ".firstwright")) and not _under(cand, os.path.join(ws, ".firstwright", "tickets"))):
             return True
     return False
 
@@ -110,7 +135,8 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
     real_ws = os.path.realpath(ws)
     if any(not (_under(c, ws) or _under(c, real_ws)) for c in (os.path.abspath(full), os.path.realpath(full))):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
-    rel = os.path.relpath(os.path.realpath(full), real_ws).replace("\\", "/")
+    ws = _own_ws(os.path.realpath(full), real_ws)  # every rule below is about the project that holds the file
+    rel = os.path.relpath(os.path.realpath(full), ws).replace("\\", "/")
     if rel.lower() == ".git" or rel.lower().startswith(("..", ".git/")):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
     if mode == "designdocs":
@@ -138,9 +164,26 @@ def _sh_c(argv):
 def _split_shell(cmd, depth=0):
     if depth > 4:
         return
+    yield from _read_shell(cmd, "#", depth)
+    # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and
+    # heredoc text for real ones. So read the command as a shell does too, with and without its heredoc text,
+    # which can itself be a script. Every reading counts, so a new one can only add denials.
+    if any(mark in cmd for mark in ("#", "\\\n", "<<", "$'")):
+        rest = _HEREDOC.sub(r"\1", _HEREDOC.sub(r"\1", cmd))  # twice, for two heredocs that start on one line
+        for text in dict.fromkeys((cmd, rest)):
+            yield from _read_shell(_COMMENT_OR_JOIN.sub(_as_read, text), "", depth)
+
+
+def _as_read(match):
+    """What a shell reads for a _COMMENT_OR_JOIN match; $'...' becomes a plain quoted word."""
+    text = match.group()
+    return match.group(1) or ("'" + re.sub(r"\\.", "_", text[2:-1], flags=re.DOTALL) + "'" if text[0] == "$" else "")
+
+
+def _read_shell(cmd, commenters, depth):
     try:
         lx = shlex.shlex(cmd, posix=True, punctuation_chars=";&|><()\n`")
-        lx.whitespace, lx.whitespace_split = " \t\r", True
+        lx.whitespace, lx.whitespace_split, lx.commenters = " \t\r", True, commenters
         raw_tokens = list(lx)
     except ValueError:
         raw_tokens = cmd.split()
@@ -179,7 +222,7 @@ def _split_shell(cmd, depth=0):
 def _unwrap(argv):
     i = 0
     while i < len(argv):
-        if _ENV_ASSIGN.match(argv[i]):
+        if argv[i] in KEYWORDS or _ENV_ASSIGN.match(argv[i]):
             i += 1
         elif (base := os.path.basename(argv[i])) in WRAPPERS or base == "timeout":
             i += 1
@@ -256,6 +299,11 @@ def _check_cmd(argv, redirs, mode, role, cwd, ws, event, env):
     if not (argv := _unwrap(argv)):
         return None
     base, args = os.path.basename(argv[0]), argv[1:]
+    # It takes guard hooks away. Reading the script is fine; the names can also be inside `python3 -c` code.
+    if base not in ("grep", "rg", "sed") and all(any(word in a for a in argv) for word in ("remove_old_install", "--remove")):
+        return "`remove_old_install.py --remove` is blocked for subagents; the main session runs it."
+    if (base.startswith("python") or base == "setup.py") and _SETUP_REMOVE.search("\n".join(argv)):
+        return "`setup.py remove` is blocked for subagents; the main session runs it."
     if base == "git":
         return _check_git(args, mode, cwd, ws, env)
     if base in DEPLOY_CLIS and next((a for a in args if not a.startswith("-")), args[0] if args else "") not in DEPLOY_READ:

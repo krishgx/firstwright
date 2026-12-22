@@ -3,7 +3,7 @@
 
 - Translates Codex PreToolUse payloads (Bash, exec_command, apply_patch, edit/write)
   into guard_core.NormalizedEvent(host="codex").
-- Zero disk writes on main-session or non-firstwright calls.
+- Zero disk writes, except to record that it blocked an open setup probe (guard_probe.py).
 - Idempotent when fired twice on the same tool call.
 - Never emits "ask" (Codex treats "ask" as allow).
 - Always exits 0 with explicit permissionDecision="deny" on malformed input or errors
@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -33,7 +34,10 @@ _INTERACTIVE_SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "python", "py
 
 
 def resolve_role(agent_type: object, roles: dict) -> str | None:
-    """Map Codex agent_type (`fw-<role>`, `firstwright:<role>`, or `<role>`) to a role key."""
+    """Map Codex agent_type (`fw-<role>` or `firstwright:<role>`) to a role key.
+
+    A bare role name is the user's own agent, which the guard must leave alone.
+    """
     if not isinstance(agent_type, str) or not agent_type.strip():
         return None
     raw = agent_type.strip()
@@ -41,7 +45,7 @@ def resolve_role(agent_type: object, roles: dict) -> str | None:
         if raw.startswith(prefix):
             cand = raw[len(prefix):]
             return cand if cand in roles else None
-    return raw if raw in roles else None
+    return None
 
 
 def extract_patch_paths(patch_text: str) -> tuple[str, ...]:
@@ -187,10 +191,20 @@ def evaluate_payload(raw: str) -> tuple[bool, str]:
         return False, f"firstwright guard error (failed closed): {exc}"
 
 
+def _record_probe(raw: str, reason: str) -> None:
+    # A failed record must never cost the denial.
+    with contextlib.suppress(Exception):
+        import guard_probe
+
+        guard_probe.record(raw, reason)
+
+
 def main(stream=None) -> int:
     raw = stream.read() if stream is not None else sys.stdin.buffer.read().decode("utf-8", "replace")
     allowed, reason = evaluate_payload(raw)
     if not allowed:
+        if "firstwright-probe-" in raw:
+            _record_probe(raw, reason)
         _deny(reason)
     return 0
 

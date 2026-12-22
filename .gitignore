@@ -14,3 +14,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .DS_Store
+
+# Agent worktrees: separate checkouts inside this one.
+.claude/worktrees/
+.firstwright/worktrees/

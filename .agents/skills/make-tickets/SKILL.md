@@ -13,19 +13,15 @@ Then publish them to the project's tracker as one milestone ticket with its slic
 
 ## The tracker
 
-**The active tracker is `${user_config.tracker}`.**
-Use it for every step below.
-If that value is empty or still reads as a placeholder, the tracker is `none`.
+**The tracker is `none`.**
+It needs no other tool and no account, and everything it uses is in this skill's own folder.
+In the commands and paths below, `<folder of this file>` is the full path of the folder that holds this `SKILL.md`.
 
-Talk to the tracker only through the six operations in `${CLAUDE_PLUGIN_ROOT}/trackers/contract.md`: create a milestone, list the ready frontier, list the backlog, move a ticket, add a note, link a pull request.
+Talk to the tracker only through the six operations in `<folder of this file>/trackers/contract.md`: create a milestone, list the ready frontier, list the backlog, move a ticket, add a note, link a pull request.
 Read that file before step 5 for the exact ticket shape.
 
-- **`none`**: run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" <command>` from the project folder.
-  It keeps one Markdown file per milestone in `.firstwright/tickets/`; `${CLAUDE_PLUGIN_ROOT}/trackers/none.md` lists its commands and file format.
-- **Any other tracker** (like `mintask`) comes from an add-on plugin.
-  Before step 1, load the skill `firstwright-<tracker>:tracker` by name (for `mintask`, `firstwright-mintask:tracker`) and run every operation the way it says; it names the add-on's own commands.
-  Never look for the add-on's files by path.
-  If that skill cannot be loaded, tell the user in one line that the add-on is missing and use `none`.
+- **`none`**: run `python3 "<folder of this file>/scripts/tracker_none.py" <command>` from the project folder.
+  It keeps one Markdown file per milestone in `.firstwright/tickets/`; `<folder of this file>/trackers/none.md` lists its commands and file format.
 
 ## Process
 
@@ -173,14 +169,12 @@ Then a Markdown list with one item per slice in build order, like `- M3-1: Cache
    `{"project": "<optional>", "tickets": [<milestone ticket>, <slice>, ...]}`.
    Build it with a JSON tool (for example `python3 -c` with `json.dumps`) so newlines and quotes in bodies are escaped correctly.
 2. Run the create operation as a dry run.
-   With `none`: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" create FILE --dry-run`.
-   With an add-on tracker: its create dry run, as its tracker skill says.
+   With `none`: `python3 "<folder of this file>/scripts/tracker_none.py" create FILE --dry-run`.
    If it refuses a ref as already existing, go back to 5a and pick a new milestone id.
 3. Show the user the preview: the milestone id, the deadline, how many tickets go to `todo` and how many to `backlog`, and the list.
 4. Run the create operation for real only after the user says yes.
-   With `none`: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" create FILE`.
-   With an add-on tracker: its create operation, as its tracker skill says.
-5. Tell the user where the tickets live (with `none`, the milestone file it printed; with an add-on, where it says it stored them) and which tickets are ready now, from the ready operation.
+   With `none`: `python3 "<folder of this file>/scripts/tracker_none.py" create FILE`.
+5. Tell the user where the tickets live (the milestone file it printed) and which tickets are ready now, from the ready operation.
 
 ### 6. Work the frontier
 

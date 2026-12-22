@@ -1,0 +1,23 @@
+{
+  "firstwright": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./adapters/antigravity/agy_hooks.py session-start",
+        "timeout": 15
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./adapters/antigravity/agy_hooks.py subagent-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

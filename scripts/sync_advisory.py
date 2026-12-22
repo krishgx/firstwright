@@ -9,7 +9,6 @@ Run from the repository root:
 from __future__ import annotations
 
 import argparse
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -17,53 +16,116 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
+# Skills for the other tools only. They stay out of the core plugin, so Claude Code never loads them.
+ADAPTER_SKILLS = REPO_ROOT / "adapters" / "skills"
+ADAPTER_ONLY_SKILLS = ("firstwright-setup",)
+# Core files that a skill needs. `npx skills add` copies skill folders only, so each skill carries its own
+# copies, at the same relative paths as in the core plugin.
+BUNDLES = {
+    "firstwright-setup": ("scripts/shared_files.py", "scripts/fwlib.py"),
+    "make-tickets": ("scripts/tracker_none.py", "scripts/fwlib.py", "trackers/contract.md", "trackers/none.md"),
+    # After a merge, tracker_sync.py moves the ticket through tracker_none.py, and reads its default from roles.json.
+    "merge-worktree": (
+        "scripts/merge_worktree.py",
+        "scripts/tracker_sync.py",
+        "scripts/slotlib.py",
+        "scripts/tracker_none.py",
+        "scripts/fwlib.py",
+        "roles.json",
+    ),
+}
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
-PORTABLE_SKILLS = (
-    "founder-research",
-    "grill",
-    "grill-docs",
-    "handoff",
-    "make-spec",
-    "make-tickets",
-    "merge-worktree",
-    "research",
-    "retro",
-    "test-first",
-    "wayfinder",
-)
+import policy  # noqa: E402
+from portable import PORTABLE_SKILLS, portable_skill_names, replace_each  # noqa: E402
 
-_NS_SKILL = re.compile(r"\bfirstwright:(" + "|".join(re.escape(s) for s in PORTABLE_SKILLS) + r")\b")
+FOLDER_NOTE = "In the commands and paths below, `<folder of this file>` is the full path of the folder that holds this `SKILL.md`.\n"
+
+# What a file says differently outside Claude Code, where the tracker is always `none`.
+PORTABLE_EDITS = {
+    "make-tickets/SKILL.md": (
+        (
+            ("**The active tracker is `${user_config.tracker}`.**\n"
+            "Use it for every step below.\n"
+            "If that value is empty or still reads as a placeholder, the tracker is `none`.\n"),
+            "**The tracker is `none`.**\n"
+            "It needs no other tool and no account, and everything it uses is in this skill's own folder.\n" + FOLDER_NOTE,
+        ),
+        (
+            ("- **Any other tracker** (like `mintask`) comes from an add-on plugin.\n"
+            "  Before step 1, load the skill `firstwright-<tracker>:tracker` by name (for `mintask`,"
+            " `firstwright-mintask:tracker`) and run every operation the way it says; it names the add-on's own commands.\n"
+            "  Never look for the add-on's files by path.\n"
+            "  If that skill cannot be loaded, tell the user in one line that the add-on is missing and use `none`.\n"),
+            "",
+        ),
+        ("   With an add-on tracker: its create dry run, as its tracker skill says.\n", ""),
+        ("   With an add-on tracker: its create operation, as its tracker skill says.\n", ""),
+        (
+            "(with `none`, the milestone file it printed; with an add-on, where it says it stored them)",
+            "(the milestone file it printed)",
+        ),
+    ),
+    "make-tickets/trackers/contract.md": (
+        (
+            ("Each tracker is an adapter that implements them.\n"
+            "The `none` tracker ships with firstwright (see `none.md`); other trackers come from add-on plugins.\n"),
+            "The tracker is `none`; see `none.md` for its commands.\n",
+        ),
+        (", the same shape `mt import` takes, so an adapter for mintask is a thin mapping", ""),
+        (
+            ("\n## Writing an adapter\n\n"
+            "An adapter maps the six operations onto its tracker's own commands or API and keeps the ticket shape above.\n"
+            "It tells `firstwright:make-tickets` how to run each operation, and it may add read-only helpers"
+            " (the `none` tracker adds `show`).\n"),
+            "",
+        ),
+    ),
+    "retro/SKILL.md": (
+        (" When override files changed, suggest `/firstwright:doctor`.", ""),
+        ("- **Slot choices**: `skills.json` (change via `/firstwright:skills`, never by hand).\n", ""),
+        ("auto-loaded into orchestrator and all subagents", "read at session start"),
+        ("auto-loaded into orchestrator and subagents", "read at session start"),
+    ),
+    "merge-worktree/SKILL.md": (("## Run it\n\n", f"## Run it\n\n{FOLDER_NOTE}\n"),),
+}
+
+
+def _is_cache(path: Path) -> bool:
+    """Files that Python or Finder leaves and git ignores. They are not ours to report or delete."""
+    return "__pycache__" in path.parts or path.name == ".DS_Store"
 
 
 def render_agents_md() -> str:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-    import policy
-
     return policy.assemble_advisory()
 
 
 def _portable_text(rel_path: Path, raw: str) -> str:
-    if rel_path.name != "SKILL.md":
+    if rel_path.suffix != ".md":
         return raw
-    return _NS_SKILL.sub(r"\1", raw)
+    text = replace_each(raw, PORTABLE_EDITS.get(rel_path.as_posix(), ()))
+    folder = "<folder of this file>" if rel_path.name == "SKILL.md" else "<folder of SKILL.md>"
+    return portable_skill_names(text).replace("${CLAUDE_PLUGIN_ROOT}", folder)
 
 
 def expected_skill_files() -> dict[Path, bytes]:
     """Map relative paths under .agents/skills/ to their expected bytes."""
-    out: dict[Path, bytes] = {}
-    src_root = PLUGIN_ROOT / "skills"
-    for name in PORTABLE_SKILLS:
-        skill_dir = src_root / name
-        for path in sorted(skill_dir.rglob("*")):
-            if not path.is_file():
-                continue
-            rel = path.relative_to(src_root)
-            try:
-                text = path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                out[rel] = path.read_bytes()
-            else:
-                out[rel] = _portable_text(rel, text).encode("utf-8")
+    sources: dict[Path, Path] = {}
+    folders = [PLUGIN_ROOT / "skills" / name for name in PORTABLE_SKILLS]
+    folders += [ADAPTER_SKILLS / name for name in ADAPTER_ONLY_SKILLS]
+    for folder in folders:
+        sources.update({path.relative_to(folder.parent): path for path in folder.rglob("*") if path.is_file()})
+    for skill, names in BUNDLES.items():
+        sources.update({Path(skill) / name: PLUGIN_ROOT / name for name in names})
+
+    out = {Path("firstwright-setup") / "policy.md": render_agents_md().encode("utf-8")}
+    for rel, path in sources.items():
+        data = path.read_bytes()
+        try:
+            out[rel] = _portable_text(rel, data.decode("utf-8")).encode("utf-8")
+        except UnicodeDecodeError:
+            out[rel] = data
     return out
 
 
@@ -80,7 +142,7 @@ def sync(check: bool = False) -> list[str]:
     dest_root = REPO_ROOT / ".agents" / "skills"
     want_files = expected_skill_files()
     existing_files = (
-        {p.relative_to(dest_root) for p in dest_root.rglob("*") if p.is_file()}
+        {p.relative_to(dest_root) for p in dest_root.rglob("*") if p.is_file() and not _is_cache(p)}
         if dest_root.is_dir()
         else set()
     )
@@ -100,7 +162,7 @@ def sync(check: bool = False) -> list[str]:
 
     if not check and dest_root.is_dir():
         for d in sorted(dest_root.iterdir()):
-            if d.is_dir() and d.name not in PORTABLE_SKILLS:
+            if d.is_dir() and d.name not in (*PORTABLE_SKILLS, *ADAPTER_ONLY_SKILLS):
                 shutil.rmtree(d)
 
     return diffs

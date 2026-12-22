@@ -39,29 +39,73 @@ Every agent gets a small, self-contained brief and a short life, so contexts sta
 A **guard** hook checks every shell command and file edit an agent makes against its role before it runs: the reviewer cannot edit code, the tester can only touch test files, and no agent can commit, push or deploy.
 Those calls stay with you and the orchestrator.
 
-firstwright is a set of Claude Code plugins.
+firstwright is a set of Claude Code plugins, and its core also installs in Codex, Antigravity and other tools.
 There is no server, no account and no network call of its own: just a policy, five agents, sixteen skills and a few small Python scripts that use only the standard library.
 
 ## Quick start
 
 ### Install
 
-In Claude Code:
+**Claude Code**
 
 ```text
 /plugin marketplace add krishgx/firstwright
 /plugin install firstwright@firstwright
-```
-
-Restart Claude Code, then run the setup walkthrough:
-
-```text
 /firstwright:setup
 ```
 
+Restart Claude Code before the third line.
 Setup explains each option, saves your choices and runs the doctor to confirm every hook fired.
 
-### Add-ons (optional)
+**OpenAI Codex**
+
+```bash
+codex plugin marketplace add krishgx/firstwright
+codex plugin add firstwright@firstwright
+```
+
+Then start Codex and ask it to `use the firstwright-setup skill`.
+Setup adds the five roles, which a Codex plugin cannot carry, and tells you to restart Codex and approve firstwright's hooks.
+**Until you approve the hooks, the roles have no limits.**
+Run setup once more after that: it says "Ready" only when the guard has blocked a real test.
+
+**Google Antigravity**
+
+```bash
+agy plugin install https://github.com/krishgx/firstwright
+```
+
+Start a new session, and the roles, the guard and the policy are there.
+
+**Any other tool**
+
+```bash
+npx skills add krishgx/firstwright
+```
+
+Then ask your agent to `use the firstwright-setup skill`.
+It asks before it adds the policy to your project's `AGENTS.md`.
+You get the full workflow and skills, but these tools have no role guard, so the limits on each role are instructions only.
+
+If you installed firstwright in Codex or Antigravity with the scripts before, run setup after installing the plugin.
+It finds what the scripts left behind and offers to remove it.
+
+### Update and uninstall
+
+| Tool | Update | Uninstall |
+|---|---|---|
+| Claude Code | `claude plugin marketplace update firstwright`, then `claude plugin update firstwright@firstwright`, then restart. Or turn on auto-update under `/plugin` -> Marketplaces. | `/plugin uninstall firstwright@firstwright` |
+| Codex | `codex plugin marketplace upgrade`, then restart Codex and **approve the hooks again**. | Ask Codex to `use the firstwright-setup skill to remove firstwright`, then `codex plugin remove firstwright@firstwright` and `codex plugin marketplace remove firstwright` |
+| Antigravity | Run the install command again. | `agy plugin uninstall firstwright` |
+| Any other tool | `npx skills update`, then run setup again. | Ask your agent to `use the firstwright-setup skill to remove firstwright`, then `npx skills remove` and pick firstwright's skills |
+
+In Codex, an update that changes firstwright's files switches its hooks off until you approve them again, and the roles have no limits until then.
+Codex shows "Hooks need review" at the next start.
+After you approve, the roles update themselves; a role you edited is kept, and you are told that a new version exists.
+When you uninstall in Codex, let setup remove the roles first, because without the plugin they run with no guard.
+If the plugin is already gone, delete the `fw-*.toml` files in `~/.codex/agents` (or `$CODEX_HOME/agents`).
+
+### Add-ons (optional, Claude Code only)
 
 ```text
 /plugin install firstwright-mintask@firstwright   # track tickets on a mintask board
@@ -70,18 +114,6 @@ Setup explains each option, saves your choices and runs the doctor to confirm ev
 ```
 
 Each add-on installs the core for you.
-
-### Other coding agents (Codex, Antigravity, and Universal Advisory)
-
-- **OpenAI Codex (Full adapter):** run the Codex setup adapter (`python3 adapters/codex/install.py`) to install generated `.codex/agents/*.toml` role definitions and `.codex/hooks.json` backed by `guard_core.py` and `tracker_sync.py`.
-- **Google Antigravity (Full adapter):** run `python3 adapters/antigravity/install.py --target . --with-agents-md` (or `--scope user` for `~/.gemini/config/`, with optional per-role `--role-model` overrides; see [`adapters/antigravity/README.md`](adapters/antigravity/README.md)) to install per-role agents, per-agent `hooks:`, and fail-closed `agy_guard.py` + `tracker_sync.py`.
-- **Every other tool (Advisory tier):** copy `AGENTS.md` into your project and install the portable workflow skills from `.agents/skills/`:
-
-```bash
-npx skills add krishgx/firstwright
-```
-
-Advisory mode gives you the full workflow instructions and skills across tools that read `AGENTS.md` and `.agents/skills/`, without claiming a runtime role guard.
 
 ### Try it
 
@@ -172,13 +204,13 @@ Support levels: **Full** = blocks shell, edit, and write before they run, knows 
 | | Web (`claude.ai/code`) and Cloud | **Full (manual upload)** | Add the marketplace at `claude.ai/customize/plugins`; user `SessionStart` hooks do not run. |
 | | Headless (`claude -p`) and CI | **Full (watch)** | Works today without `--bare`; `--bare` skips all hooks. |
 | | Desktop SSH and Desktop WSL | **Partial / None** | Desktop SSH sometimes omits plugin hooks; Desktop WSL does not load plugins. Use the CLI inside SSH/WSL2 instead. |
-| **Other agent tools** | OpenAI Codex (`codex`) | **Full** | Live-verified `agent_type` in `PreToolUse` via `adapters/codex/`. Hooks require trust after updates; `write_stdin` skips hooks; plugins cannot ship agents so setup writes `.codex/agents/*.toml`. |
-| | Google Antigravity (`agy`) | **Full** | Live-verified on `agy 1.5.31` via `adapters/antigravity/`: per-agent `hooks:` frontmatter + native `tools:` allowlist + fail-closed `agy_guard.py` + `tracker_sync.py` + per-role model tier customization (`inherit`/`flash_lite`/`flash`/`pro`). Writes workspace `.agents/` or `~/.gemini/config/` (IDE plugin-hook parity unverified). |
+| **Other agent tools** | OpenAI Codex (`codex`) | **Full** | Live-verified on `codex-cli 0.179.0`. Install the plugin, then run setup. The guard is off until you approve the hooks, and again after an update. `write_stdin` skips hooks, so the guard blocks roles from opening interactive shells. |
+| | Google Antigravity (`agy`) | **Full** | Live-verified on `agy 1.6.2`. Install the plugin. Per-role model tiers need the [script route](adapters/antigravity/README.md). Plugin hooks in the IDE are not verified. |
 | | OpenCode (`opencode` v2+) | **Advisory** (Full-ready) | Live-verified `tool.execute.before` carries `agent` and fails closed; reads `AGENTS.md` and `.agents/skills/`. No TS adapter shipped yet. |
 | | Grok Build (`grok`), Copilot CLI | **Advisory** | Live spikes recorded in `notes/research/harness-support.md`. Both read `AGENTS.md` and `.agents/skills/`; no runtime adapter shipped yet. |
-| | Windsurf, Cline, Roo Code, Kiro, Aider, Goose, others | **Advisory** | Install skills via `npx skills add krishgx/firstwright` and use `AGENTS.md`. |
+| | Gemini CLI, Windsurf, Cline, Roo Code, Kiro, Aider, Goose, others | **Advisory** | `npx skills add krishgx/firstwright`, then the setup skill. Gemini CLI and Aider read `AGENTS.md` only after a setting; setup tells you which. |
 | **Operating systems** | macOS (incl. stock Python 3.9), Linux, WSL2 | **Full** | Native Windows shells are unsupported (use WSL2). |
-| **Trackers** | `none` (Markdown), `mintask`, `github` (`gh`) | **Full** | All implement the 6-op `trackers/contract.md` and plug into script-driven `tracker_sync.py`. |
+| **Trackers** | `none` (Markdown), `mintask`, `github` (`gh`) | **Full** | `mintask` and `github` are add-ons for Claude Code only; every other tool uses `none`. All implement the 6-op `trackers/contract.md` and plug into script-driven `tracker_sync.py`. |
 
 ## Make it yours
 
@@ -191,7 +223,7 @@ firstwright is opinionated, but every opinion has an override that survives plug
   Agents load swappable skills: the developer's `test-first` and `motion`, the tester's `browser-testing`, the designer's `design`.
   `/firstwright:skills` (or the `/firstwright` panel) clips any installed skill to a slot, at user or project level.
 - **Project memory, role addenda, and learned taste.**
-  Keep stable product context, architecture, hard invariants, and key doc pointers in `.firstwright/project.md` (<= 2,000 chars) and settled preferences in `taste.md` (<= 1,500 chars)—both auto-load into the orchestrator and every subagent. Add role-specific guidance in `.firstwright/roles/<role>.md` or `~/.config/firstwright/roles/<role>.md`, and deterministic workflow switches in `.firstwright/config.json`.
+  Keep stable product context, architecture, hard invariants, and key doc pointers in `.firstwright/project.md` (<= 2,000 chars) and settled preferences in `taste.md` (<= 1,500 chars); both auto-load into the orchestrator and every subagent. Add role-specific guidance in `.firstwright/roles/<role>.md` or `~/.config/firstwright/roles/<role>.md`, and deterministic workflow switches in `.firstwright/config.json`.
 
 ## Add-ons
 
@@ -213,7 +245,7 @@ Registers `/firstwright` and opens a pane beside the chat with plugin options, e
 The pane holds no logic of its own: every value comes from the core's scripts.
 
 ```text
-firstwright 0.4.0
+firstwright 0.6.0
 Options  also in /config
   tracker: mintask
   designer: true (default)
@@ -234,12 +266,12 @@ See [its README](plugins/firstwright-panel/README.md).
 ## Requirements
 
 - macOS, Linux, or Windows via WSL2 (native Windows shells are not supported).
-- Claude Code 2.1.334 or newer.
+- Claude Code 2.1.334 or newer, or one of the other tools in the [support matrix](#support-matrix).
 - Python 3.9 or newer as `python3` (stock macOS Python 3.9 works; hooks use only the standard library).
 - git, for worktrees and diff review.
 - For the mintask add-on: the mintask CLI, installed and logged in.
 
-Run `/firstwright:doctor` at any time to check all of it.
+In Claude Code, run `/firstwright:doctor` at any time to check all of it.
 
 ## FAQ
 
@@ -281,7 +313,7 @@ If you ever need the legacy `agentfw` migration script, it is archived at git ta
 <details>
 <summary><strong>How do I uninstall?</strong></summary>
 
-`/plugin uninstall firstwright@firstwright` (and any add-ons).
+See [Update and uninstall](#update-and-uninstall) for each tool, and remove any add-ons the same way.
 Your addenda in `~/.config/firstwright/` and any `.firstwright/` project folders stay until you delete them.
 
 </details>

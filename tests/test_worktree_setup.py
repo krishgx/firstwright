@@ -139,3 +139,53 @@ def test_rejects_traversal_patterns_and_surfaces_failed_setup_command(tmp_path):
     fail = _run_setup(repo, home, "bootstrap", str(wt))
     assert fail.returncode == 1
     assert "exit 7" in fail.stderr
+
+
+def test_a_new_worktree_is_not_shown_as_untracked(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = _init_repo(tmp_path)
+    (repo / ".gitignore").write_text(".env\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "ignore less")
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.write_text("mine", encoding="utf-8")  # no final newline
+
+    for name in ("M1-1", "M1-2"):
+        proc = _run_setup(repo, home, "create", f".firstwright/worktrees/{name}", "-b", f"fw/{name}")
+        assert proc.returncode == 0, proc.stderr
+    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
+    assert status == ""
+    assert exclude.read_text(encoding="utf-8") == "mine\n/.firstwright/worktrees/\n"
+
+    outside = _run_setup(repo, home, "create", str(tmp_path / "elsewhere"), "-b", "fw/outside")
+    assert outside.returncode == 0, outside.stderr
+    assert exclude.read_text(encoding="utf-8") == "mine\n/.firstwright/worktrees/\n"
+
+
+def test_the_exclude_line_names_only_the_worktree_folder(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = _init_repo(tmp_path)
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.write_text("", encoding="utf-8")
+    for path in ("worktrees/a", "trees [x]/b*"):  # the first could sit beside the user's own files
+        proc = _run_setup(repo, home, "create", path, "-b", f"fw/{path[-2]}{len(path)}".replace("/", "x"))
+        assert proc.returncode == 0, proc.stderr
+    assert exclude.read_text(encoding="utf-8").splitlines() == ["/worktrees/a/", "/trees \\[x\\]/b\\*/"]
+    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
+    assert status == ""
+
+
+def test_an_exclude_file_that_cannot_be_read_does_not_stop_the_setup(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = _init_repo(tmp_path)
+    (repo / ".gitignore").write_text(".env\n", encoding="utf-8")
+    (repo / ".env").write_text("A=1\n", encoding="utf-8")
+    (repo / ".worktreeinclude").write_text(".env\n", encoding="utf-8")
+    (repo / ".git" / "info" / "exclude").write_bytes(b"caf\xe9\n")
+    proc = _run_setup(repo, home, "create", ".firstwright/worktrees/M1", "-b", "fw/M1")
+    assert proc.returncode == 0, proc.stderr
+    assert "could not" in proc.stderr
+    assert (repo / ".firstwright" / "worktrees" / "M1" / ".env").is_file()
+    assert (repo / ".git" / "info" / "exclude").read_bytes() == b"caf\xe9\n"

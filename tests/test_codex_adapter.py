@@ -73,6 +73,12 @@ def test_install_generates_valid_codex_agents_and_hooks(tmp_path):
     hooks = json.loads((target / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     assert set(hooks) == {"SessionStart", "PreToolUse", "SubagentStart", "SubagentStop"}
 
+    # Role text uses the names that exist in Codex
+    agents = {p.stem: p.read_text(encoding="utf-8") for p in (target / ".codex" / "agents").glob("*.toml")}
+    assert not [name for name, text in agents.items() if "firstwright:" in text]
+    assert "(default `test-first`)" in agents["fw-fullstack-developer"]
+    assert "fw-security-reviewer" in agents["fw-surgeon-reviewer"]
+
     # Optional role filtering
     target2 = tmp_path / "proj2"
     target2.mkdir()
@@ -81,6 +87,79 @@ def test_install_generates_valid_codex_agents_and_hooks(tmp_path):
     assert "fw-ui-designer.toml" not in names2
     assert "fw-security-reviewer.toml" not in names2
     assert "fw-fullstack-developer.toml" in names2
+
+
+def _files(root):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def _commands(hooks_path, event):
+    groups = json.loads(hooks_path.read_text(encoding="utf-8"))["hooks"][event]
+    return [handler["command"] for group in groups for handler in group["hooks"]]
+
+
+def test_install_keeps_the_users_agents_md_and_adds_one_section(tmp_path):
+    mine = b"# My rules\n\nUse tabs. Caf\xc3\xa9.\n"
+    agents_md = tmp_path / "AGENTS.md"
+    agents_md.write_bytes(mine)
+
+    codex_install.install(tmp_path / ".codex", write_agents_md=True)
+    first = agents_md.read_bytes()
+    assert first.startswith(mine)
+    codex_install.install(tmp_path / ".codex", write_agents_md=True)
+    assert agents_md.read_bytes() == first
+    assert first.count(b"# firstwright orchestration policy") == 1
+
+
+def test_install_keeps_the_users_codex_hooks_and_replaces_an_old_clones(tmp_path):
+    codex_dir = tmp_path / ".codex"
+    codex_dir.mkdir()
+    hooks_path = codex_dir / "hooks.json"
+    old = codex_install.build_hooks_json(tmp_path / "old clone" / "adapters" / "codex")
+    lint = {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-lint", "timeout": 5}]}
+    old["hooks"]["PreToolUse"].insert(0, lint)
+    old["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "say done"}]}]
+    old["note"] = "mine"
+    hooks_path.write_text(json.dumps(old), encoding="utf-8")
+
+    codex_install.install(codex_dir)
+    first = hooks_path.read_bytes()
+    codex_install.install(codex_dir)
+    assert hooks_path.read_bytes() == first
+
+    data = json.loads(first)
+    assert data["note"] == "mine"
+    assert data["hooks"]["Stop"] == old["hooks"]["Stop"]
+    assert data["hooks"]["PreToolUse"][0] == lint
+    guard = str(ADAPTER_DIR / "codex_guard.py")
+    assert _commands(hooks_path, "PreToolUse") == ["my-lint", f'python3 "{guard}"']
+    for event in ("SessionStart", "SubagentStart", "SubagentStop"):
+        assert len(_commands(hooks_path, event)) == 1
+    assert "old clone" not in first.decode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        (".codex/hooks.json", b"{not json"),
+        (".codex/hooks.json", b"[]"),
+        (".codex/hooks.json", b'{"hooks": {"Stop": {}}}'),
+        (".codex/hooks.json", b'{"hooks": {"Stop": [], "Stop": []}}'),
+        ("AGENTS.md", b"caf\xe9\n"),
+        ("AGENTS.md", b"<!-- firstwright:begin -->\nno end\n"),
+    ],
+)
+def test_cli_refuses_a_file_it_cannot_merge_and_writes_nothing(tmp_path, capsys, name, content):
+    path = tmp_path / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(content)
+    before = _files(tmp_path)
+
+    assert codex_install.main(["--target", str(tmp_path), "--with-agents-md"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Error: ") and path.name in err
+    assert _files(tmp_path) == before
+    assert not (tmp_path / ".codex" / "agents").exists()
 
 
 def test_guard_blocks_and_allows_codex_tools(git_workspace):

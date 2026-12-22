@@ -21,6 +21,14 @@ ADAPTER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ADAPTER_DIR.parents[1]
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import policy  # noqa: E402
+import portable  # noqa: E402
+import role_files  # noqa: E402
+import shared_files  # noqa: E402
+
 AGY_ROLE_PREFIX = "fw-"
 
 VALID_MODEL_TIERS = ("inherit", "flash_lite", "flash", "pro")
@@ -40,6 +48,24 @@ PRETOOL_MATCHER = (
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---\n?", re.DOTALL)
 _DESC_LINE = re.compile(r"^description:\s*(.*?)\s*$", re.MULTILINE)
+_MODEL_LINE = re.compile(rf"^model: (?:{'|'.join(VALID_MODEL_TIERS)})$".encode(), re.MULTILINE)
+
+# SHA-256 of every role file released without a marker (kept in tests/fixtures/unmarked_antigravity_installs),
+# with "model: inherit" as its model line.
+_OLD_ROLES = frozenset(
+    (
+        "c051becc591eaf6edef6f4a3499c8e868e5ba80bf1a5b4179f65654d9b58e605",
+        "1fbea60a142dfc7ae223cfd2b690f7cca164d3f2bb3f10439e6532fe3eec4c55",
+        "8a210fa89eafb4737d2c73d83347da73a6e8c1fca2b9262f1fefb186eb0d3736",
+        "959e73a93eb01fcc76dcefbb5342b478ae319d9e098b8ba8b372fed9307a5b48",
+        "80fb209f23b07c380e98589129e10f5f74052037c6a2686869932f284e8e8715",
+        "5da93bc968f0653a914dc50aa10eb6238b9dd0a7f4c79fa79371106554a9ac9f",
+        "40286a4fb83d667a77fe853e855b03f84345944796dd7baaf9ad1ae0a394d2f3",
+        "7954e5b55acb70cf59f4676b7c091b9597d12c8e4f7d129df349da41f436568b",
+        "d8e66514d3f42430c3aea5e3ab02e79bda87d21531bf4ad57030880d579c127c",
+        "e7c70696dbe4a915d5f248c89b0dd93962c7eda6d22600fe5b8fb220a5f73b1f",
+    )
+)
 
 
 def _default_user_config_dir() -> Path:
@@ -47,10 +73,14 @@ def _default_user_config_dir() -> Path:
     return (Path(base) if base else Path.home() / ".config") / "firstwright"
 
 
-def _default_agy_user_dir() -> Path:
+def agy_user_dir() -> Path:
+    """The user's Antigravity folder."""
     override = os.environ.get("FIRSTWRIGHT_AGY_USER_DIR", "").strip()
     if override:
-        return Path(override).expanduser().resolve()
+        folder = Path(override).expanduser()
+        if not folder.is_absolute():
+            raise ValueError(f"FIRSTWRIGHT_AGY_USER_DIR must be a full path, not {folder}.")
+        return folder.resolve()
     return (Path.home() / ".gemini" / "config").resolve()
 
 
@@ -217,7 +247,10 @@ def render_agent_markdown(
     model_tier: str = "inherit",
 ) -> str:
     agent_md = agents_dir / f"{role_key}.md"
-    desc, body = parse_agent_markdown(agent_md)
+    roles = _load_roles()
+    desc, body = (
+        portable.portable_names(text, roles, AGY_ROLE_PREFIX) for text in parse_agent_markdown(agent_md)
+    )
     name = f"{AGY_ROLE_PREFIX}{role_key}"
     desc = desc or f"firstwright {role_key} role"
     guard_spec = role_spec.get("guard") or {}
@@ -245,13 +278,30 @@ def render_agent_markdown(
         body + boundary_note,
         "",
     ]
-    return "\n".join(lines)
+    return role_files.with_marker("\n".join(lines))
 
 
-def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dict:
-    ad = (adapter_dir or ADAPTER_DIR).resolve()
-    guard_script = ad / "agy_guard.py"
-    hooks_script = ad / "agy_hooks.py"
+def role_texts(folder: Path) -> dict[Path, str]:
+    """The path in folder and the current text of every role file, with the inherited model."""
+    return {
+        folder / f"{AGY_ROLE_PREFIX}{role}.md": render_agent_markdown(role, spec, PLUGIN_ROOT / "agents")
+        for role, spec in _load_roles().items()
+    }
+
+
+def role_file_state(path: Path, text: str) -> str:
+    """The state of the role file at path, as role_files.role_file_state describes it."""
+
+    def is_released(data: bytes) -> bool:
+        return role_files.sha256(_MODEL_LINE.sub(b"model: inherit", data, count=1)) in _OLD_ROLES
+
+    return role_files.role_file_state(path, text, is_released)
+
+
+def build_role_hooks_json(role_key: str, adapter_dir: Path | str = ADAPTER_DIR) -> dict:
+    """Hooks for one role. adapter_dir goes into the commands as given, so it can be relative."""
+    guard_script = os.path.join(adapter_dir, "agy_guard.py")
+    hooks_script = os.path.join(adapter_dir, "agy_hooks.py")
     return {
         "firstwright-role-guard": {
             "PreToolUse": [
@@ -260,7 +310,7 @@ def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dic
                     "hooks": [
                         {
                             "type": "command",
-                            "command": shlex.join(["python3", str(guard_script), "--role", role_key]),
+                            "command": shlex.join(["python3", guard_script, "--role", role_key]),
                             "timeout": 10,
                         }
                     ],
@@ -269,7 +319,7 @@ def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dic
             "Stop": [
                 {
                     "type": "command",
-                    "command": shlex.join(["python3", str(hooks_script), "subagent-stop", "--role", role_key]),
+                    "command": shlex.join(["python3", hooks_script, "subagent-stop", "--role", role_key]),
                     "timeout": 10,
                 }
             ],
@@ -277,14 +327,14 @@ def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dic
     }
 
 
-def build_root_firstwright_hooks(adapter_dir: Path | None = None) -> dict:
-    ad = (adapter_dir or ADAPTER_DIR).resolve()
-    hooks_script = ad / "agy_hooks.py"
+def build_root_firstwright_hooks(adapter_dir: Path | str = ADAPTER_DIR) -> dict:
+    """Hooks for the main session. adapter_dir goes into the commands as given."""
+    hooks_script = os.path.join(adapter_dir, "agy_hooks.py")
     return {
         "SessionStart": [
             {
                 "type": "command",
-                "command": shlex.join(["python3", str(hooks_script), "session-start"]),
+                "command": shlex.join(["python3", hooks_script, "session-start"]),
                 "timeout": 15,
             }
         ],
@@ -294,7 +344,7 @@ def build_root_firstwright_hooks(adapter_dir: Path | None = None) -> dict:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": shlex.join(["python3", str(hooks_script), "subagent-start"]),
+                        "command": shlex.join(["python3", hooks_script, "subagent-start"]),
                         "timeout": 10,
                     }
                 ],
@@ -303,11 +353,13 @@ def build_root_firstwright_hooks(adapter_dir: Path | None = None) -> dict:
     }
 
 
-def merge_root_hooks_json(hooks_path: Path, adapter_dir: Path | None = None) -> dict:
+def merge_root_hooks_json(hooks_path: Path, adapter_dir: Path | str = ADAPTER_DIR) -> dict:
     existing: dict = {}
     if hooks_path.exists():
         try:
-            loaded = json.loads(hooks_path.read_text(encoding="utf-8"))
+            loaded = json.loads(
+                hooks_path.read_text(encoding="utf-8"), object_pairs_hook=shared_files.unique_keys
+            )
         except ValueError as exc:
             raise ValueError(
                 f"Existing {hooks_path} contains invalid JSON ({exc}); refusing to overwrite."
@@ -335,6 +387,7 @@ def install(
     user_config_dir: Path | None = None,
     adapter_dir: Path | None = None,
 ) -> list[Path]:
+    adapter_dir = (adapter_dir or ADAPTER_DIR).resolve()
     roles_data = _load_roles()
     resolved_project_dir = (
         project_dir if project_dir is not None else (agy_dir.parent if agy_dir.name == ".agents" else None)
@@ -348,7 +401,12 @@ def install(
     )
 
     hooks_path = agy_dir / "hooks.json"
+    # Read and check the files the user also writes before writing anything.
     merged_root_hooks = merge_root_hooks_json(hooks_path, adapter_dir=adapter_dir)
+    shared = {hooks_path: json.dumps(merged_root_hooks, indent=2, ensure_ascii=False) + "\n"}
+    if write_agents_md:
+        agents_md = (resolved_project_dir or agy_dir.parent) / "AGENTS.md"
+        shared[agents_md] = shared_files.with_section(agents_md, policy.assemble_advisory())
 
     agents_out = agy_dir / "agents"
     role_hooks_out = agents_out / "hooks"
@@ -382,18 +440,9 @@ def install(
         )
         written.append(role_hook_path)
 
-    hooks_path.write_text(json.dumps(merged_root_hooks, indent=2) + "\n", encoding="utf-8")
-    written.append(hooks_path)
-
-    if write_agents_md:
-        if str(SCRIPTS_DIR) not in sys.path:
-            sys.path.insert(0, str(SCRIPTS_DIR))
-        import policy
-
-        target_root = resolved_project_dir or agy_dir.parent
-        target_agents_md = target_root / "AGENTS.md"
-        target_agents_md.write_text(policy.assemble_advisory(), encoding="utf-8")
-        written.append(target_agents_md)
+    for path, text in shared.items():
+        shared_files.write_through(path, text)
+        written.append(path)
 
     return written
 
@@ -415,7 +464,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--with-agents-md",
         action="store_true",
-        help="Also write AGENTS.md in the target project root (--scope project only).",
+        help="Also add the policy to AGENTS.md in the target project root (--scope project only).",
     )
     parser.add_argument(
         "--model",
@@ -437,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         cli_role_models = parse_role_model_args(args.role_model, set(roles_data.keys()))
 
         if args.scope == "user":
-            agy_dir = _default_agy_user_dir()
+            agy_dir = agy_user_dir()
             project_dir = None
             write_agents_md = False
         else:
@@ -454,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
             role_models=cli_role_models,
             project_dir=project_dir,
         )
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

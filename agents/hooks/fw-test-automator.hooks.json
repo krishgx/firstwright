@@ -1,0 +1,23 @@
+{
+  "firstwright-role-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|run_terminal_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../../adapters/antigravity/agy_guard.py --role test-automator",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ../../adapters/antigravity/agy_hooks.py subagent-stop --role test-automator",
+        "timeout": 10
+      }
+    ]
+  }
+}

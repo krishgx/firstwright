@@ -3,7 +3,8 @@
 
 - SessionStart: injects compact Codex policy (<= 2,500 tokens), .firstwright/project.md
   (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (whole when it
-  fits in 2,000 chars and the space left, else a pointer to the file).
+  fits in 2,000 chars and the space left, else a pointer to the file). As the plugin's
+  hook it also updates the role files that setup wrote (role_refresh.py).
 - SubagentStart / SubagentStop: translates Codex agent_type (`fw-<role>`), calls core
   tracker_sync.py, and injects compact project memory, taste, and role addenda on
   SubagentStart when present.
@@ -11,9 +12,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -31,7 +32,6 @@ TASTE_CAP = fwlib.TASTE_CAP
 HANDOFF_CAP = 2_000
 CODEX_CONTEXT_CAP = 8_000  # ~2,000 tokens, safely under Codex's ~2,500-token SessionStart cap
 
-_ADVISORY_SUPPORT_RE = re.compile(r"Support level: \*\*Advisory\*\*.*")
 _CODEX_SUPPORT_LINE = (
     "Support level: **Full (OpenAI Codex adapter)**: `codex_guard.py` enforces role limits on `fw-*` subagents "
     "(`fw-fullstack-developer`, `fw-surgeon-reviewer`, `fw-test-automator`, `fw-ui-designer`, `fw-security-reviewer`)."
@@ -46,8 +46,7 @@ def _translate_agent_type(raw: object) -> str | None:
         return fwlib.PLUGIN_PREFIX + name[len(CODEX_ROLE_PREFIX):]
     if name.startswith(fwlib.PLUGIN_PREFIX):
         return name
-    roles = fwlib.load_roles()["roles"]
-    return (fwlib.PLUGIN_PREFIX + name) if name in roles else None
+    return None  # a bare role name is the user's own agent
 
 
 def _read_trimmed(path: Path, cap: int | None = None) -> str:
@@ -96,12 +95,7 @@ def build_subagent_context(cwd: str | None = None, role: object = None) -> str:
 
 def build_session_context(cwd: str | None = None) -> str:
     base = Path(cwd) if cwd else Path.cwd()
-    parts = [
-        _ADVISORY_SUPPORT_RE.sub(
-            lambda _m: _CODEX_SUPPORT_LINE,
-            policy.assemble_advisory(),
-        ).strip()
-    ]
+    parts = [policy.assemble_advisory(_CODEX_SUPPORT_LINE).strip()]
     project_mem = _read_trimmed(base / ".firstwright" / fwlib.PROJECT_MEMORY_FILE, PROJECT_MEMORY_CAP)
     if project_mem:
         parts.append(f"## Project memory (.firstwright/project.md)\n\n{project_mem}")
@@ -118,6 +112,18 @@ def build_session_context(cwd: str | None = None) -> str:
     return f"{text}\n\n{note}" if note else text
 
 
+def _refresh_roles() -> str:
+    """Update the plugin's role files and return what to tell the user."""
+    if not os.environ.get("PLUGIN_ROOT"):
+        return ""  # Codex sets it only for plugin hooks; the script installer writes its own roles
+    # A failed refresh must never cost the policy.
+    with contextlib.suppress(Exception):
+        import role_refresh
+
+        return role_refresh.refresh()
+    return ""
+
+
 def handle_event(event_kind: str, payload: dict) -> dict | None:
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload.get("cwd") else None
     if cwd:
@@ -125,12 +131,15 @@ def handle_event(event_kind: str, payload: dict) -> dict | None:
 
     if event_kind == "session-start":
         ctx = build_session_context(cwd)
-        return {
+        out = {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
                 "additionalContext": ctx,
             }
         }
+        if message := _refresh_roles():
+            out["systemMessage"] = message
+        return out
 
     translated = dict(payload)
     if mapped := _translate_agent_type(payload.get("agent_type")):

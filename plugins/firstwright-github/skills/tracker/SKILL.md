@@ -1,6 +1,6 @@
 ---
 name: tracker
-description: Run the firstwright tracker contract on GitHub Issues through the gh CLI. Use when firstwright:make-tickets or the orchestrator needs to create a milestone, list the ready frontier, list the backlog, move a ticket, add a note, or link a pull request and the firstwright tracker option is github.
+description: "For Claude Code only: run the firstwright tracker contract on GitHub Issues through the gh CLI. Use when firstwright:make-tickets or the orchestrator needs to create a milestone, list the ready frontier, list the backlog, move a ticket, add a note, or link a pull request and the firstwright tracker option is github."
 ---
 
 # GitHub Issues tracker

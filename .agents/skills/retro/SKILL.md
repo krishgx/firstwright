@@ -29,7 +29,7 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
 5. Use `AskUserQuestion` (or numbered options outside Claude Code) to ask which items to apply, including any proposed `taste.md` / `config.json` update. Apply only approved items.
 6. Before editing an existing file, back it up next to itself as `<file>.bak-<YYYY-MM-DD>`. Create missing override files and folders as needed.
 7. For chosen upstream items, show the drafted issue (title, trimmed evidence, proposed change, optional workaround); file it only if the user asks.
-8. Report what changed, checks run, drafted issues, and skipped items. When override files changed, suggest `/firstwright:doctor`.
+8. Report what changed, checks run, drafted issues, and skipped items.
 
 ## Categories
 
@@ -46,9 +46,8 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
 User overrides live in `~/.config/firstwright/` (all projects) and project overrides in `.firstwright/` (this project, wins on conflict):
 
 - **Policy / role addenda**: `policy.md` or `roles/<role>.md`.
-- **Project memory**: `.firstwright/project.md` (<= 2,000 chars: product identity, architecture, hard invariants, key doc pointers; auto-loaded into orchestrator and all subagents).
-- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment; auto-loaded into orchestrator and subagents) and `config.json` (deterministic switches like `worktrees`, `keep_main_clean`).
-- **Slot choices**: `skills.json` (change via `/firstwright:skills`, never by hand).
+- **Project memory**: `.firstwright/project.md` (<= 2,000 chars: product identity, architecture, hard invariants, key doc pointers; read at session start).
+- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment; read at session start) and `config.json` (deterministic switches like `worktrees`, `keep_main_clean`).
 - **Project instruction files & checks**: project instruction files (navigation pointers only), lint config, hooks, and CI.
 
 ## Writing rules
