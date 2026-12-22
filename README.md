@@ -327,6 +327,7 @@ claude plugin validate --strict .            # marketplace; repeat for each fold
 claude plugin test plugins/firstwright-panel # panel tests
 python3 scripts/compare_guard.py             # no guard change allows what origin/main refuses
 python3 scripts/smoke.py                     # real-Claude smoke tests, on demand
+python3 scripts/live_checks.py --help        # the same for Codex and Antigravity, on demand
 ```
 
 The guard comparison covers `guard_core.py`, not the adapters.
