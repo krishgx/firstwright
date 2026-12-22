@@ -9,7 +9,6 @@ Run from the repository root:
 from __future__ import annotations
 
 import argparse
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -17,35 +16,21 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
-PORTABLE_SKILLS = (
-    "founder-research",
-    "grill",
-    "grill-docs",
-    "handoff",
-    "make-spec",
-    "make-tickets",
-    "merge-worktree",
-    "research",
-    "retro",
-    "test-first",
-    "wayfinder",
-)
-
-_NS_SKILL = re.compile(r"\bfirstwright:(" + "|".join(re.escape(s) for s in PORTABLE_SKILLS) + r")\b")
+import policy  # noqa: E402
+from portable import PORTABLE_SKILLS, portable_skill_names  # noqa: E402
 
 
 def render_agents_md() -> str:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-    import policy
-
     return policy.assemble_advisory()
 
 
 def _portable_text(rel_path: Path, raw: str) -> str:
     if rel_path.name != "SKILL.md":
         return raw
-    return _NS_SKILL.sub(r"\1", raw)
+    return portable_skill_names(raw)
 
 
 def expected_skill_files() -> dict[Path, bytes]:

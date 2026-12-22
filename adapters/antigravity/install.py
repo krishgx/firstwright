@@ -25,6 +25,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import policy  # noqa: E402
+import portable  # noqa: E402
 import shared_files  # noqa: E402
 
 AGY_ROLE_PREFIX = "fw-"
@@ -223,7 +224,10 @@ def render_agent_markdown(
     model_tier: str = "inherit",
 ) -> str:
     agent_md = agents_dir / f"{role_key}.md"
-    desc, body = parse_agent_markdown(agent_md)
+    roles = _load_roles()
+    desc, body = (
+        portable.portable_names(text, roles, AGY_ROLE_PREFIX) for text in parse_agent_markdown(agent_md)
+    )
     name = f"{AGY_ROLE_PREFIX}{role_key}"
     desc = desc or f"firstwright {role_key} role"
     guard_spec = role_spec.get("guard") or {}
@@ -254,10 +258,10 @@ def render_agent_markdown(
     return "\n".join(lines)
 
 
-def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dict:
-    ad = (adapter_dir or ADAPTER_DIR).resolve()
-    guard_script = ad / "agy_guard.py"
-    hooks_script = ad / "agy_hooks.py"
+def build_role_hooks_json(role_key: str, adapter_dir: Path | str = ADAPTER_DIR) -> dict:
+    """Hooks for one role. adapter_dir goes into the commands as given, so it can be relative."""
+    guard_script = os.path.join(adapter_dir, "agy_guard.py")
+    hooks_script = os.path.join(adapter_dir, "agy_hooks.py")
     return {
         "firstwright-role-guard": {
             "PreToolUse": [
@@ -266,7 +270,7 @@ def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dic
                     "hooks": [
                         {
                             "type": "command",
-                            "command": shlex.join(["python3", str(guard_script), "--role", role_key]),
+                            "command": shlex.join(["python3", guard_script, "--role", role_key]),
                             "timeout": 10,
                         }
                     ],
@@ -275,7 +279,7 @@ def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dic
             "Stop": [
                 {
                     "type": "command",
-                    "command": shlex.join(["python3", str(hooks_script), "subagent-stop", "--role", role_key]),
+                    "command": shlex.join(["python3", hooks_script, "subagent-stop", "--role", role_key]),
                     "timeout": 10,
                 }
             ],
@@ -283,14 +287,14 @@ def build_role_hooks_json(role_key: str, adapter_dir: Path | None = None) -> dic
     }
 
 
-def build_root_firstwright_hooks(adapter_dir: Path | None = None) -> dict:
-    ad = (adapter_dir or ADAPTER_DIR).resolve()
-    hooks_script = ad / "agy_hooks.py"
+def build_root_firstwright_hooks(adapter_dir: Path | str = ADAPTER_DIR) -> dict:
+    """Hooks for the main session. adapter_dir goes into the commands as given."""
+    hooks_script = os.path.join(adapter_dir, "agy_hooks.py")
     return {
         "SessionStart": [
             {
                 "type": "command",
-                "command": shlex.join(["python3", str(hooks_script), "session-start"]),
+                "command": shlex.join(["python3", hooks_script, "session-start"]),
                 "timeout": 15,
             }
         ],
@@ -300,7 +304,7 @@ def build_root_firstwright_hooks(adapter_dir: Path | None = None) -> dict:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": shlex.join(["python3", str(hooks_script), "subagent-start"]),
+                        "command": shlex.join(["python3", hooks_script, "subagent-start"]),
                         "timeout": 10,
                     }
                 ],
@@ -309,7 +313,7 @@ def build_root_firstwright_hooks(adapter_dir: Path | None = None) -> dict:
     }
 
 
-def merge_root_hooks_json(hooks_path: Path, adapter_dir: Path | None = None) -> dict:
+def merge_root_hooks_json(hooks_path: Path, adapter_dir: Path | str = ADAPTER_DIR) -> dict:
     existing: dict = {}
     if hooks_path.exists():
         try:
@@ -343,6 +347,7 @@ def install(
     user_config_dir: Path | None = None,
     adapter_dir: Path | None = None,
 ) -> list[Path]:
+    adapter_dir = (adapter_dir or ADAPTER_DIR).resolve()
     roles_data = _load_roles()
     resolved_project_dir = (
         project_dir if project_dir is not None else (agy_dir.parent if agy_dir.name == ".agents" else None)

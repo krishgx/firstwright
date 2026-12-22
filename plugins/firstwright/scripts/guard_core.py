@@ -83,6 +83,7 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
         env.get("CLAUDE_PLUGIN_ROOT") or str(fwlib.plugin_root()),
         os.path.join(ws, ".mcp.json"), os.path.join(ws, ".agents", "hooks.json"),
         os.path.join(ws, ".agents", "agents"), os.path.join(ws, ".agents", "mcp_config.json"),
+        os.path.join(ws, ".agents", "plugins", "firstwright"),
     ] + [_expand(env[k], cwd, env) for k in ("CLAUDE_PLUGIN_DATA", "FIRSTWRIGHT_AGY_USER_DIR") if env.get(k)]
     exp_roots = [p for r in roots for p in (os.path.abspath(r), os.path.realpath(r))]
     ws_cands = {os.path.normpath(p).replace("\\", "/").lower() for p in (os.path.abspath(ws), os.path.realpath(ws))}

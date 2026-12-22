@@ -152,6 +152,9 @@ def test_agent_frontmatter_tools_and_per_role_hooks_structure(tmp_path, monkeypa
         # Body contains role instructions and Antigravity role-guard note (no leftover Claude frontmatter)
         assert not body.lstrip().startswith("---")
         assert f"fw-{role}" in body
+        # Skills have no plugin prefix outside Claude Code
+        assert "firstwright:test-first" not in agent_md
+        assert ("(default `test-first`)" in body) == (role == "fullstack-developer")
 
         # Per-role hooks file
         role_hooks = json.loads(
@@ -605,6 +608,7 @@ def test_hook_commands_use_safe_shell_quoting_for_special_chars(tmp_path):
 
 @pytest.mark.skipif(shutil.which("agy") is None, reason="agy CLI not installed")
 def test_generated_agents_pass_agy_plugin_validate(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     agy_install = _load_installer()
 
