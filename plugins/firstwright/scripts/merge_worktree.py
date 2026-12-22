@@ -38,6 +38,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # a copied skill can sit in the user's repository
+
 OK, REFUSED, USAGE, FAILED = 0, 1, 2, 3
 
 # Git-ignored paths that are expected build or tool output and safe to lose with the worktree.

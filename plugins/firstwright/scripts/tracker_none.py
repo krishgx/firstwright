@@ -24,7 +24,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-import fwlib
+sys.dont_write_bytecode = True  # a copied skill can sit in the user's repository
+
+import fwlib  # noqa: E402
 
 KINDS = ("milestone", "task", "bug")
 STATUSES = ("backlog", "todo", "in_progress", "in_review", "done")

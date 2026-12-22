@@ -1,7 +1,7 @@
 # firstwright orchestration policy
 
 Main session is the orchestrator: inspect, plan, delegate, integrate, verify.
-Roles: developer, reviewer, tester, designer and security reviewer; guard enforces role limits.
+Roles: developer, reviewer, tester, designer and security reviewer; keep each one within its limits in the table below.
 Keep contexts small, agents short-lived, one active session per checkout.
 
 ## Workflow
@@ -15,14 +15,14 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Security reviewer: auth, sessions, tokens, permissions, payments, secrets, crypto, deps; state threat model.
 - Briefs: 1 ticket, ~30 tool calls, <=6 files, <=5 acceptance items (<=3 fixes); split large diffs/fixes.
 - Self-contained briefs for every role: context/why + spec/ADR/glossary pointers, read-first references, goal/acceptance/non-goals, ownership/constraints, seams, and role-appropriate checks (narrowest for dev; full suite for tester). No agent when one command answers.
-- Project memory: keep permanent product context, architecture, hard invariants, and key doc pointers in `.firstwright/project.md` (<=2,000 chars) and preferences in `.firstwright/taste.md` (<=1,500 chars); both auto-load into orchestrator and subagents so briefs stay focused on the current slice.
+- Project memory: keep permanent product context, architecture, hard invariants, and key doc pointers in `.firstwright/project.md` (<=2,000 chars) and preferences in `.firstwright/taste.md` (<=1,500 chars); read both at session start, and give each subagent what it needs from them.
 
 ### Plan, worktrees, and ports
 - Grill open decisions (`grill-docs` in repo, `grill` outside); keep grill, spec, tickets in one session.
-- Tickets: by default, `make-tickets` writes one Markdown file per milestone in `.firstwright/tickets/` and lists the ready frontier (or uses a configured tracker adapter such as `mintask` or `github`).
+- Tickets: `make-tickets` writes one Markdown file per milestone in `.firstwright/tickets/` and lists the ready frontier.
 - Orchestrator plans worktrees and distribution (never user): disjoint files only; put shared files (`package.json`, lockfiles, configs/schemas) in prep/integration slices.
-- Obey `.firstwright/config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip worktrees for tiny or sequential clean work, or when a dev depends on current uncommitted edits; if the checkout has unrelated dirty files, isolate devs in worktrees so agent edits stay separate. Bootstrap created worktrees with `worktree_setup.py` (copies `.worktreeinclude` and runs configured `worktree_setup`).
-- Run `check_port.py` (`127.0.0.1` + `::1`) before servers or port tests; orchestrator owns long-running servers.
+- Obey `.firstwright/config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip worktrees for tiny or sequential clean work, or when a dev depends on current uncommitted edits; if the checkout has unrelated dirty files, isolate devs in worktrees so agent edits stay separate. In a new worktree, first copy in the files that `.worktreeinclude` lists, then run the `worktree_setup` command from the config, if set.
+- Check that the port is free on `127.0.0.1` and `::1` before servers or port tests; orchestrator owns long-running servers.
 - Merge worktrees via `merge-worktree` before reporting (resolve conflicts/ignored files by hand); leave zero worktrees.
 
 ### Build, review, and fixes

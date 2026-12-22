@@ -1,6 +1,6 @@
 ---
 name: tracker
-description: Run the firstwright tracker contract on a mintask board through the mt CLI. Use when firstwright:make-tickets or the orchestrator needs to create a milestone, list the ready frontier, move a ticket, add a note or link a pull request and the firstwright tracker option is mintask.
+description: "For Claude Code only: run the firstwright tracker contract on a mintask board through the mt CLI. Use when firstwright:make-tickets or the orchestrator needs to create a milestone, list the ready frontier, move a ticket, add a note or link a pull request and the firstwright tracker option is mintask."
 ---
 
 # mintask tracker

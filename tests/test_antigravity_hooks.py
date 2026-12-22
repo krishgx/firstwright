@@ -695,7 +695,7 @@ def test_session_start_enforces_overall_context_cap(monkeypatch, tmp_path):
     monkeypatch.setattr(
         policy,
         "assemble_advisory",
-        lambda: "Support level: **Advisory** (test)\n" + ("A" * 15_000),
+        lambda support: f"{support}\n" + ("A" * 15_000),
     )
     ctx = agy_hooks.build_session_context(str(tmp_path))
     assert len(ctx) <= agy_hooks.AGY_CONTEXT_CAP

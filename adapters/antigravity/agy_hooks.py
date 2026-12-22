@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -55,7 +54,6 @@ _TEXT_KEYS = (
 _ASSISTANT_ROLES = frozenset({"assistant", "model", "planner", "planner_response", "plannerresponse"})
 _USER_ROLES = frozenset({"user", "human", "user_input", "userinput", "prompt"})
 
-_ADVISORY_SUPPORT_RE = re.compile(r"Support level: \*\*Advisory\*\*.*")
 _AGY_SUPPORT_LINE = (
     "Support level: **Full (Google Antigravity adapter)**: per-agent hooks run `agy_guard.py` "
     "to enforce role limits on `fw-*` subagents (`fw-fullstack-developer`, `fw-surgeon-reviewer`, "
@@ -136,11 +134,7 @@ def build_subagent_context(cwd: str | None = None, role: object = None) -> str:
 
 def build_session_context(cwd: str | None = None) -> str:
     base = Path(cwd) if cwd else fwlib.project_dir()
-    core_policy = _ADVISORY_SUPPORT_RE.sub(
-        lambda _m: _AGY_SUPPORT_LINE,
-        policy.assemble_advisory(),
-    ).strip()
-    parts = [core_policy]
+    parts = [policy.assemble_advisory(_AGY_SUPPORT_LINE).strip()]
     project_mem = _read_trimmed(base / ".firstwright" / fwlib.PROJECT_MEMORY_FILE, PROJECT_MEMORY_CAP)
     if project_mem:
         parts.append(f"## Project memory (.firstwright/project.md)\n\n{project_mem}")

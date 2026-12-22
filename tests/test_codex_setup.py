@@ -217,6 +217,113 @@ def test_the_marked_role_files_are_valid_toml(box):
         assert not re.search(r"/Users/|/home/", path.read_text(encoding="utf-8"))
 
 
+# --- Remove ---
+
+
+def _remove(box: Path, code: int = 0) -> subprocess.CompletedProcess:
+    proc = _setup(box, "remove")
+    assert proc.returncode == code, proc.stdout + proc.stderr
+    if code == 0:
+        assert proc.stdout.endswith("Next: codex plugin remove firstwright@firstwright\n")
+    return proc
+
+
+def _records(box: Path) -> Path:
+    return box / "codex home" / "plugins" / "data" / "firstwright-setup"
+
+
+def test_remove_takes_our_roles_and_records_and_nothing_else(box):
+    _setup(box)
+    (_agents(box) / REVIEWER).write_text(_with_marker("name = 1\n"), encoding="utf-8")  # from an older version
+    _setup(box, "probe")
+    (_records(box) / "told.json").write_text("[]", encoding="utf-8")
+    others = [_agents(box) / "mine.toml", _records(box).with_name("other-plugin") / "data.json"]
+    for path in others:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("mine\n", encoding="utf-8")
+
+    said = _remove(box).stdout
+    assert all(str(_agents(box) / name) in said for name in ROLE_FILES)
+    assert sorted(p for p in (box / "codex home").rglob("*") if p.is_file()) == sorted(others)
+    assert not _records(box).exists()
+
+
+@pytest.mark.parametrize("release", OLD_ROLES, ids=lambda p: p.name)
+def test_remove_takes_the_roles_an_older_script_installer_wrote(box, release):
+    shutil.copytree(release, _agents(box))
+    _remove(box)
+    assert not any(_agents(box).iterdir())
+
+
+def test_remove_keeps_an_edited_role_and_warns_that_it_has_no_guard(box):
+    _setup(box)
+    path = _agents(box) / REVIEWER
+    mine = path.read_text(encoding="utf-8") + 'model = "mine"\n'
+    path.write_text(mine, encoding="utf-8")
+    said = _remove(box).stdout
+    assert [p.name for p in _agents(box).iterdir()] == [REVIEWER]
+    assert path.read_text(encoding="utf-8") == mine
+    [line] = [line for line in said.splitlines() if line.startswith("Kept ")]
+    assert str(path) in line and "edited" in line and "no guard" in line and "Delete" in line
+
+
+@pytest.mark.parametrize("content", [b'name = "fw-surgeon-reviewer"\n', b"caf\xe9\n"])
+def test_remove_never_touches_a_role_that_is_not_ours(box, content):
+    _agents(box).mkdir(parents=True)
+    (_agents(box) / REVIEWER).write_bytes(content)
+    before = _snapshot(_agents(box))
+    said = _remove(box).stdout
+    assert _snapshot(_agents(box)) == before
+    assert str(_agents(box) / REVIEWER) in said and "Removed" not in said
+
+
+def test_remove_takes_only_the_link_to_a_role_and_no_link_to_something_else(box):
+    _setup(box)
+    ours, theirs = _agents(box) / REVIEWER, _agents(box) / "fw-ui-designer.toml"
+    real, mine = box / "dotfiles.toml", box / "mine.toml"
+    ours.rename(real)
+    ours.symlink_to(real)
+    theirs.unlink()
+    theirs.symlink_to(mine)
+    mine.write_text("mine\n", encoding="utf-8")
+
+    said = _remove(box).stdout
+    assert [p.name for p in _agents(box).iterdir()] == [theirs.name]
+    assert real.is_file() and str(real.resolve()) in said
+    assert mine.read_text(encoding="utf-8") == "mine\n"
+
+
+def test_remove_keeps_a_file_in_the_records_folder_that_is_not_ours(box):
+    _setup(box, "probe")
+    (_records(box) / "notes.txt").write_text("mine\n", encoding="utf-8")
+    said = _remove(box).stdout
+    assert [p.name for p in _records(box).iterdir()] == ["notes.txt"]
+    assert f"Kept {_records(box)}" in said
+
+
+def test_remove_says_when_nothing_is_there_and_can_run_twice(box):
+    assert _remove(box).stdout.startswith("Nothing to remove")
+    assert not (box / "codex home").exists()
+    _setup(box)
+    assert "Removed" in _remove(box).stdout
+    assert _remove(box).stdout.startswith("Nothing to remove")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores folder permissions")
+@pytest.mark.parametrize("mode", [0o500, 0o000], ids=["read-only", "unreadable"])
+def test_remove_without_permission_says_to_run_outside_the_sandbox(box, mode):
+    _setup(box)
+    before = _snapshot(_agents(box))
+    _agents(box).chmod(mode)
+    try:
+        proc = _remove(box, code=2)
+    finally:
+        _agents(box).chmod(0o700)
+    assert proc.stderr.startswith("Error: ") and "outside the sandbox" in proc.stderr
+    assert "Removed" not in proc.stdout and "Nothing to remove" not in proc.stdout
+    assert _snapshot(_agents(box)) == before
+
+
 # --- Role refresh at session start ---
 
 OLD = _with_marker('name = "fw-surgeon-reviewer"\n')

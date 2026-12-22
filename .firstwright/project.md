@@ -1,5 +1,5 @@
 firstwright: public plugin set that turns one coding-agent session into an orchestrator plus five guarded specialist roles.
-Claude Code is the reference runtime; Codex and Antigravity have full adapters; other tools get instructions and skills only.
+Claude Code is the reference runtime; Codex and Antigravity install the repo root as a plugin; other tools get skills only.
 
 ## Architecture
 - `plugins/firstwright/`: the core (policy, agents, skills, hooks, scripts). `roles.json` is the role table.
@@ -9,7 +9,7 @@ Claude Code is the reference runtime; Codex and Antigravity have full adapters; 
 ## Invariants
 - Shipped Python is stdlib-only and runs on 3.9; the core makes no network calls.
 - The guard is a seatbelt against honest mistakes, not a sandbox. It fails closed for firstwright roles and never touches the main session or other agents.
-- `AGENTS.md` and `.agents/skills/` are generated: edit `plugins/firstwright/`, then run `python3 scripts/sync_advisory.py`.
+- `AGENTS.md` and `.agents/skills/` are generated: edit `plugins/firstwright/` or `adapters/skills/`, then run `python3 scripts/sync_advisory.py`.
 - The root is the Codex and Antigravity plugin. `python3 scripts/sync_plugins.py` generates `agents/`, `hooks.json`, `skills`, `.antigravity-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `adapters/codex/hooks.json`.
 - Default policy stays within 5,500 characters. Session start is capped at 9,500: a handoff note that does not fit becomes a pointer, any other section is dropped, so keep injected text short.
 - Core skills, agents, policy and tracker Markdown has no personal paths or names and no em-dashes. `policy/core.md` stays tool-neutral; the rest write `firstwright:<name>`.

@@ -18,6 +18,7 @@ instead, so Claude Code never truncates the policy silently.
 import re
 
 import fwlib
+import portable
 import slotlib
 
 HOOK_LIMIT = 9_500
@@ -30,9 +31,35 @@ NONE_LINE = (
 )
 
 ADVISORY_TRACKER_LINE = (
-    "Tickets: by default, `make-tickets` writes one Markdown file per milestone in"
-    " `.firstwright/tickets/` and lists the ready frontier (or uses a configured"
-    " tracker adapter such as `mintask` or `github`)."
+    "Tickets: `make-tickets` writes one Markdown file per milestone in"
+    " `.firstwright/tickets/` and lists the ready frontier."
+)
+
+# Changes to core.md for every tool but Claude Code: no script is named, because it may not be there.
+_NO_SCRIPTS = (
+    (
+        ("Bootstrap created worktrees with `worktree_setup.py` (copies `.worktreeinclude` and runs"
+        " configured `worktree_setup`)."),
+        ("In a new worktree, first copy in the files that `.worktreeinclude` lists, then run the"
+        " `worktree_setup` command from the config, if set."),
+    ),
+    (
+        "Run `check_port.py` (`127.0.0.1` + `::1`) before servers or port tests;",
+        "Check that the port is free on `127.0.0.1` and `::1` before servers or port tests;",
+    ),
+)
+# And for tools without firstwright's hooks: nothing enforces the limits or loads the notes.
+_NO_HOOKS = (
+    ("guard enforces role limits.", "keep each one within its limits in the table below."),
+    (
+        "both auto-load into orchestrator and subagents so briefs stay focused on the current slice.",
+        "read both at session start, and give each subagent what it needs from them.",
+    ),
+)
+
+ADVISORY_SUPPORT = (
+    "Support level: **Advisory** (instructions and skills only; no runtime role guard unless paired"
+    " with a Full adapter such as Claude Code, Codex, or Antigravity)."
 )
 
 ADVISORY_APPENDIX = """## Advisory mode (portable)
@@ -43,7 +70,7 @@ ADVISORY_APPENDIX = """## Advisory mode (portable)
 
 - Structured decisions (approvals, PR merge, `worktrees: ask`, retro, `taste.md`): present 2 to 4 numbered options in plain text (recommended first) and wait for the user's choice.
 - Workflow skills live in `.agents/skills/` (installable across tools with `npx skills add krishgx/firstwright`).
-- Support level: **Advisory** (instructions and skills only; no runtime role guard unless paired with a Full adapter such as Claude Code, Codex, or Antigravity)."""
+- {{support}}"""
 
 
 def tracker_skill(tracker):
@@ -154,8 +181,11 @@ def _advisory_role_table(roles, text):
     return "\n".join(rows)
 
 
-def assemble_advisory():
-    """Tool-neutral AGENTS.md policy with numbered-list prompt fallback."""
+def assemble_advisory(guarded_support=""):
+    """Tool-neutral policy with numbered-list prompt fallback; the default is the text of AGENTS.md.
+
+    guarded_support is the "Support level" line of a tool whose hooks run the guard.
+    """
     roles = list(fwlib.load_roles()["roles"].items())
     text = _role_text()
     core = (_policy_dir() / "core.md").read_text(encoding="utf-8").strip()
@@ -163,9 +193,11 @@ def assemble_advisory():
     for line in core.splitlines():
         match = _CONDITION.match(line)
         lines.append(line[match.end():] if match else line)
-    body = "\n".join(lines) + "\n\n" + ADVISORY_APPENDIX
+    core = portable.replace_each("\n".join(lines), _NO_SCRIPTS if guarded_support else _NO_SCRIPTS + _NO_HOOKS)
+    body = f"{core}\n\n{ADVISORY_APPENDIX}"
     return (
-        body.replace("{{role_names}}", _join_names([text.get(k, [k])[0] for k, _ in roles]))
+        body.replace("{{support}}", guarded_support or ADVISORY_SUPPORT)
+        .replace("{{role_names}}", _join_names([text.get(k, [k])[0] for k, _ in roles]))
         .replace("{{tracker}}", ADVISORY_TRACKER_LINE)
         .replace("{{advisory_roles}}", _advisory_role_table(roles, text))
     ) + "\n"

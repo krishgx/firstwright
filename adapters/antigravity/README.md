@@ -4,7 +4,7 @@ Thin Google Antigravity runtime adapter backed by firstwright's neutral `guard_c
 
 ## How it works
 
-The installer generates per-role custom subagent Markdown definitions (`agents/fw-*.md`) from `plugins/firstwright/roles.json`, pairing each role with:
+The plugin and the script use the same generated files: per-role custom subagent Markdown definitions (`agents/fw-*.md`) from `plugins/firstwright/roles.json`, each with:
 
 - A strict `tools:` allowlist (read-only roles `fw-surgeon-reviewer` and `fw-security-reviewer` omit `edit_file` and `write_file`).
 - A per-agent hook file (`agents/hooks/fw-<role>.hooks.json`) wired via frontmatter `hooks:` to run `agy_guard.py --role <role>` on `PreToolUse` and `agy_hooks.py subagent-stop --role <role>` on `Stop`.
@@ -12,27 +12,36 @@ The installer generates per-role custom subagent Markdown definitions (`agents/f
 
 ## Install
 
-In a project repository (writes into `<target>/.agents/` and optionally `AGENTS.md`):
+Most people should install the plugin, as the [main README](../../README.md#install) shows.
+The repository root is the plugin, and it brings the roles, the hooks and the skills.
+
+If you used the script below before, the `firstwright-setup` skill lists what it left behind and offers to remove it (`../remove_old_install.py antigravity`).
+
+## Advanced: install with the script
+
+Use the script when you want firstwright in one project only, without the optional roles, or with other model tiers.
+It needs a clone that stays in place, because the hooks run from there.
+Do not combine it with the plugin: every hook would run twice.
+
+In one project (writes into `.agents/`, and adds the policy to `AGENTS.md`):
 
 ```bash
 python3 /path/to/firstwright/adapters/antigravity/install.py --target . --with-agents-md
 ```
 
-Or globally into `~/.gemini/config/` (or `$FIRSTWRIGHT_AGY_USER_DIR`):
+For your whole user account (writes into `~/.gemini/config/`, or `$FIRSTWRIGHT_AGY_USER_DIR`):
 
 ```bash
 python3 /path/to/firstwright/adapters/antigravity/install.py --scope user
 ```
 
-Optional roles can be excluded with `--no-designer` and `--no-security`.
-
-Then install the portable workflow skills:
-
-```bash
-npx skills add krishgx/firstwright
-```
+`--no-designer` and `--no-security` leave out the optional roles.
+The script keeps your own hooks and the rest of your `AGENTS.md`.
+Then install the skills with `npx skills add krishgx/firstwright`.
 
 ## Model tier customization
+
+The plugin's roles inherit the model of your session; tiers need the script.
 
 Antigravity only accepts four `model` tier values in subagent frontmatter: `inherit`, `flash_lite`, `flash`, and `pro` (any other value causes Antigravity to skip the agent, so `install.py` rejects invalid values up front).
 

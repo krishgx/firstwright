@@ -82,9 +82,13 @@ def test_header_rule_needs_both_keys_on_single_lines(text):
     assert _header_problems(text)
 
 
-@pytest.mark.parametrize("name", ["setup", "doctor", "skills"])
+CLAUDE_ONLY = [f"firstwright/skills/{name}" for name in ("setup", "doctor", "skills")]
+CLAUDE_ONLY += [f"firstwright-{tracker}/skills/tracker" for tracker in ("mintask", "github")]
+
+
+@pytest.mark.parametrize("name", CLAUDE_ONLY)
 def test_a_skill_that_only_works_in_claude_code_says_so(name):
     """`npx skills` offers these to every tool, where their scripts are missing."""
-    text = (REPO_ROOT / "plugins" / "firstwright" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "plugins" / name / "SKILL.md").read_text(encoding="utf-8")
     [description] = [line for line in text.splitlines() if line.startswith("description: ")]
     assert description.startswith('description: "For Claude Code only: ')

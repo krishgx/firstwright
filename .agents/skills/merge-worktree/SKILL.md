@@ -11,16 +11,18 @@ No agent worktree should be left over when a milestone is reported done.
 
 ## Run it
 
+In the commands and paths below, `<folder of this file>` is the full path of the folder that holds this `SKILL.md`.
+
 First do a dry run (pass one or more worktree paths to preflight cross-worktree overlaps too), which checks everything and changes nothing:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" --dry-run <worktree-path> [<worktree-path-2> ...]
+python3 "<folder of this file>/scripts/merge_worktree.py" --dry-run <worktree-path> [<worktree-path-2> ...]
 ```
 
 If it reports a clean merge, run it for real:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_worktree.py" <worktree-path> [<worktree-path-2> ...]
+python3 "<folder of this file>/scripts/merge_worktree.py" <worktree-path> [<worktree-path-2> ...]
 ```
 
 Run it from outside the worktree.

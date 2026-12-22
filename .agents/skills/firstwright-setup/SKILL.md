@@ -1,13 +1,14 @@
 ---
 name: firstwright-setup
-description: "Set up firstwright in any tool other than Claude Code. In Codex: write its five roles and prove that the guard blocks them. In tools without a firstwright plugin: add the policy to the project's AGENTS.md. Use right after installing or updating firstwright, or when the user asks to set it up or whether its guard is on. In Claude Code, use the firstwright plugin's own setup skill instead."
+description: "Set up firstwright in any tool other than Claude Code. In Codex: write its five roles and prove that the guard blocks them. In tools without a firstwright plugin: add the policy to the project's AGENTS.md. Use right after installing or updating firstwright, or when the user asks to set it up, to remove it, or whether its guard is on. In Claude Code, use the firstwright plugin's own setup skill instead."
 ---
 
 # Set up firstwright
 
 `<root>` is the nearest folder above this file that contains `adapters/codex/setup.py`.
 If there is none, only the skills were copied.
-Follow only the part for the tool you are running in:
+If the user wants to remove firstwright, follow only "Remove firstwright" at the end.
+Otherwise follow only the part for the tool you are running in:
 
 - **Codex**, and `<root>` exists: follow "Codex" below.
 - **Codex**, and there is no `<root>`:
@@ -125,3 +126,23 @@ The script adds one marked firstwright section there, or updates it, and leaves 
    - Gemini CLI: add `AGENTS.md` to `context.fileName` in its `settings.json`, next to `GEMINI.md`.
    - Aider: add `read: AGENTS.md` to `.aider.conf.yml`.
    - A tool you are not sure about: say so, and suggest that the user asks a new session what `AGENTS.md` says.
+
+## Remove firstwright
+
+Follow only the line for the tool you are running in, and never remove the plugin yourself.
+
+- **Codex**, and `<root>` exists: removing the plugin leaves its role files behind, without a guard, so they go first.
+  Tell the user that this removes firstwright's role files and setup records from their Codex folder, ask whether to go on, and wait for a yes.
+  Then ask for one-time permission to run this outside the sandbox:
+
+  ```bash
+  python3 "<root>/adapters/codex/setup.py" remove
+  ```
+
+  Pass on everything it says, including the files it kept and the next step, which the user runs.
+- **Codex**, and there is no `<root>`: say that `fw-*.toml` files in the `agents` folder of their Codex folder have no guard without the plugin, and that the user should delete the ones from firstwright.
+- **Antigravity**: tell the user to run `agy plugin uninstall firstwright`.
+- **Claude Code**: tell the user to run `/plugin uninstall firstwright@firstwright`.
+- **Any other tool**: ask whether you may delete the firstwright section from `AGENTS.md` in this project, and wait for a yes.
+  Then delete the line that starts with `<!-- firstwright:begin`, the line `<!-- firstwright:end -->` and everything between them, and nothing else.
+  If those two lines are not there, change nothing and say so.

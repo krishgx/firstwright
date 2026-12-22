@@ -1,5 +1,5 @@
 {
   "name": "firstwright",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Orchestrated multi-agent workflow for Antigravity: a developer, reviewers, a tester and a designer with a shared policy and a tool guard."
 }

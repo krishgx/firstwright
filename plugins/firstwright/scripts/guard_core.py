@@ -19,6 +19,8 @@ import fwlib
 TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress|playwright|__snapshots__|__mocks__|fixtures|testdata|test-utils|[A-Za-z0-9_]+Tests|[A-Za-z0-9_]+UITests)(/|$)")
 TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_test\.(py|go|rb|exs?)$)|(Tests?\.(swift|kt|java|cs)$)|(^conftest\.py$)|(^(playwright|vitest|jest|cypress|karma)\.config\.[cm]?[jt]s$)|(^(jest|vitest)\.setup\.[cm]?[jt]s$)|(^pytest\.ini$)|(\.log$)")
 _ENV_ASSIGN, _CMD_SUB = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)")
+# Codex's `setup.py remove` as one line: by path, as a module, or imported in `python3 -c` code. Not worktree_setup.py.
+_SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\n([^\n]*\.)?setup\n(.*\n)?remove(\n|$)|(^|\n)-c\n.*\b(import|from)\b[^\n;]*\bsetup\b.*remove", re.DOTALL)
 # Quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
 _COMMENT_OR_JOIN = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
@@ -275,6 +277,8 @@ def _check_cmd(argv, redirs, mode, role, cwd, ws, event, env):
     # It takes guard hooks away. Reading the script is fine; the names can also be inside `python3 -c` code.
     if base not in ("grep", "rg", "sed") and all(any(word in a for a in argv) for word in ("remove_old_install", "--remove")):
         return "`remove_old_install.py --remove` is blocked for subagents; the main session runs it."
+    if (base.startswith("python") or base == "setup.py") and _SETUP_REMOVE.search("\n".join(argv)):
+        return "`setup.py remove` is blocked for subagents; the main session runs it."
     if base == "git":
         return _check_git(args, mode, cwd, ws, env)
     if base in DEPLOY_CLIS and next((a for a in args if not a.startswith("-")), args[0] if args else "") not in DEPLOY_READ:

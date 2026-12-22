@@ -576,6 +576,45 @@ def test_a_role_may_list_the_old_install_and_search_its_script(repo, role):
         assert run_shell(role, cmd, repo).allowed, cmd
 
 
+CODEX_SETUP = "python3 '/a plugin/adapters/codex/setup.py'"
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"{CODEX_SETUP} remove",
+        "cd adapters/codex && ./setup.py remove",
+        "env CODEX_HOME=/x uv run adapters/codex/setup.py remove",
+        "bash -c 'python3 adapters/codex/setup.py remove'",
+        "python3 -m adapters.codex.setup remove",
+        "cd adapters/codex && python3 -m setup remove",
+        "cd adapters/codex && python3 -c 'import setup; setup.main([\"remove\"])'",
+        "cd adapters/codex && python3 -c 'from setup import run_remove; run_remove()'",
+        f"{CODEX_SETUP} \\\n  remove",
+    ],
+)
+def test_no_role_may_remove_the_codex_roles(repo, role, cmd):
+    decision = run_shell(role, cmd, repo)
+    assert not decision.allowed and "setup.py remove" in decision.reason
+    assert guard_core.decide(NormalizedEvent("shell", "", False, command=cmd, cwd=str(repo[0])), env=repo[2]).allowed
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_other_commands_that_name_setup_or_remove_still_work(repo, role):
+    for cmd in (
+        CODEX_SETUP,
+        "grep -n remove adapters/codex/setup.py",
+        "pytest -q tests/test_codex_setup.py -k remove",
+        "python3 -m pytest -q -k 'setup and remove'",
+        "python3 -m pytest tests/test_remove.py -k setup",
+        "pytest -k remove -m setup",
+        "python3 manage.py remove_stale setup",
+        "python3 setup.py clean --remove-temp",
+    ):
+        assert run_shell(role, cmd, repo).allowed, cmd
+
+
 def test_a_command_over_two_lines_is_one_command(repo):
     assert not run_shell("fullstack-developer", "git \\\n  push", repo).allowed
 

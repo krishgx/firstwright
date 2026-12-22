@@ -15,7 +15,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -33,7 +32,6 @@ TASTE_CAP = fwlib.TASTE_CAP
 HANDOFF_CAP = 2_000
 CODEX_CONTEXT_CAP = 8_000  # ~2,000 tokens, safely under Codex's ~2,500-token SessionStart cap
 
-_ADVISORY_SUPPORT_RE = re.compile(r"Support level: \*\*Advisory\*\*.*")
 _CODEX_SUPPORT_LINE = (
     "Support level: **Full (OpenAI Codex adapter)**: `codex_guard.py` enforces role limits on `fw-*` subagents "
     "(`fw-fullstack-developer`, `fw-surgeon-reviewer`, `fw-test-automator`, `fw-ui-designer`, `fw-security-reviewer`)."
@@ -97,12 +95,7 @@ def build_subagent_context(cwd: str | None = None, role: object = None) -> str:
 
 def build_session_context(cwd: str | None = None) -> str:
     base = Path(cwd) if cwd else Path.cwd()
-    parts = [
-        _ADVISORY_SUPPORT_RE.sub(
-            lambda _m: _CODEX_SUPPORT_LINE,
-            policy.assemble_advisory(),
-        ).strip()
-    ]
+    parts = [policy.assemble_advisory(_CODEX_SUPPORT_LINE).strip()]
     project_mem = _read_trimmed(base / ".firstwright" / fwlib.PROJECT_MEMORY_FILE, PROJECT_MEMORY_CAP)
     if project_mem:
         parts.append(f"## Project memory (.firstwright/project.md)\n\n{project_mem}")

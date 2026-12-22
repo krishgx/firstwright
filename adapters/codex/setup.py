@@ -5,6 +5,7 @@ Usage:
   python3 setup.py          # write the roles and show whether the hooks are approved
   python3 setup.py probe    # print a task that the guard must block
   python3 setup.py verify   # say whether the guard blocked it
+  python3 setup.py remove   # remove the roles and records, before the plugin itself is removed
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ if str(ADAPTER_DIR) not in sys.path:
 
 import guard_probe  # noqa: E402
 import install  # noqa: E402
+import role_refresh  # noqa: E402
 
 PLUGIN_ID_PREFIX = "firstwright@"
 PROBE_TASK = """\
@@ -185,14 +187,60 @@ def verify() -> int:
     return 1
 
 
+def _names_in(folder: Path) -> list[str]:
+    """What is in folder; unlike is_file on each path, this fails when the folder cannot be read."""
+    try:
+        return os.listdir(folder)
+    except FileNotFoundError:
+        return []
+
+
+def remove() -> int:
+    """Remove our unedited role files and setup's records. Everything is read before the first change."""
+    home = install.codex_home()
+    agents = home / "agents"
+    names = _names_in(agents)
+    texts = {path: text for path, text in install.role_texts(agents).items() if path.name in names}
+    states = {path: install.role_file_state(path, text) for path, text in texts.items()}
+    records = install.setup_data_dir()
+    has_records = bool(_names_in(records)) or records.is_dir()
+
+    for path, state in states.items():
+        if state in ("current", "outdated"):
+            link = f" (only the link; {path.resolve()} stays)" if path.is_symlink() else ""
+            path.unlink()
+            print(f"Removed {path}{link}.")
+        elif state == "foreign":
+            print(
+                f"Kept {path}: not a file that firstwright wrote, or edited since an older version wrote it."
+                " If it is a firstwright role, delete it, because it has no guard once the plugin is gone."
+            )
+        else:
+            print(f"Kept {path} because it was edited. Delete it: it has no guard once the plugin is gone.")
+    if has_records:
+        for path in (guard_probe._file(), role_refresh._told_file()):
+            if path.is_file():
+                path.unlink()
+        if records.is_symlink() or _names_in(records):
+            print(f"Kept {records}, because it is a link or holds something that firstwright did not write.")
+        else:
+            records.rmdir()
+            print(f"Removed {records} (setup's records).")
+    if not states and not has_records:
+        print(f"Nothing to remove: no firstwright roles or setup records are in {home}.")
+    print("Next: codex plugin remove firstwright@firstwright")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Set up firstwright's roles in Codex and prove that the guard is on.")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("probe", help="Print a task that the guard must block.")
     commands.add_parser("verify", help="Check that the guard blocked it.")
+    commands.add_parser("remove", help="Remove the role files and records that setup wrote.")
     args = parser.parse_args(argv)
     try:
-        return {None: run_setup, "probe": print_probe, "verify": verify}[args.command]()
+        return {None: run_setup, "probe": print_probe, "verify": verify, "remove": remove}[args.command]()
     except PermissionError as exc:
         print(f"Error: {exc}. Run this command again outside the sandbox.", file=sys.stderr)
     except (OSError, ValueError) as exc:
