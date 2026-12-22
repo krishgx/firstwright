@@ -1,7 +1,10 @@
 """Tests for universal Advisory tier (AGENTS.md, .agents/skills/, non-GitHub CI, doctor support line)."""
 
 import re
+import shutil
 import sys
+
+import pytest
 
 from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR
 
@@ -35,6 +38,48 @@ def test_agents_skills_have_valid_frontmatter_and_no_claude_namespace():
         assert re.search(rf"^name:\s*{re.escape(name)}\s*$", skill_md, re.MULTILINE), f"{name}: name mismatch"
         assert re.search(r"^description:\s*.+$", skill_md, re.MULTILINE), f"{name}: missing description"
         assert f"firstwright:{name}" not in skill_md
+
+
+def test_setup_skill_carries_exact_copies_of_the_policy_and_core_code():
+    bundle = REPO_ROOT / ".agents" / "skills" / "firstwright-setup"
+    assert (bundle / "policy.md").read_bytes() == (REPO_ROOT / "AGENTS.md").read_bytes()
+    for name in ("shared_files.py", "fwlib.py"):
+        assert (bundle / "scripts" / name).read_bytes() == (SCRIPTS_DIR / name).read_bytes()
+
+
+@pytest.mark.parametrize("name", ["policy.md", "scripts/shared_files.py", "scripts/fwlib.py", "scripts/add_policy.py"])
+def test_check_reports_a_changed_or_missing_bundle_file(tmp_path, monkeypatch, name):
+    shutil.copy(REPO_ROOT / "AGENTS.md", tmp_path)
+    shutil.copytree(REPO_ROOT / ".agents" / "skills", tmp_path / ".agents" / "skills")
+    monkeypatch.setattr(sync_advisory, "REPO_ROOT", tmp_path)
+    rel = f".agents/skills/firstwright-setup/{name}"
+    copy = tmp_path / rel
+    original = copy.read_bytes()
+    assert sync_advisory.sync(check=True) == []
+
+    copy.write_bytes(original + b"\n# edited\n")
+    assert sync_advisory.sync(check=True) == [rel]
+    copy.unlink()
+    assert sync_advisory.sync(check=True) == [rel]
+
+    sync_advisory.sync()
+    assert copy.read_bytes() == original
+
+
+def test_setup_skill_covers_every_kind_of_tool():
+    text = (REPO_ROOT / ".agents" / "skills" / "firstwright-setup" / "SKILL.md").read_text(encoding="utf-8")
+    for command in (
+        "codex plugin marketplace add krishgx/firstwright",
+        "codex plugin add firstwright@firstwright",
+        "agy plugin install https://github.com/krishgx/firstwright",
+        "/firstwright:setup",
+        "/plugin marketplace add krishgx/firstwright",
+        "/plugin install firstwright@firstwright",
+        "scripts/add_policy.py",
+        "context.fileName",  # Gemini CLI and Aider do not read AGENTS.md until the user sets it
+        "read: AGENTS.md",
+    ):
+        assert command in text
 
 
 def test_test_automator_handles_non_github_ci():

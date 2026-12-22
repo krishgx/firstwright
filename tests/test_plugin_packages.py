@@ -172,11 +172,12 @@ def test_generated_files_have_no_personal_content_or_em_dashes(package):
     files = [package / "hooks.json", package / ".antigravity-plugin" / "plugin.json"]
     files += [package / ".codex-plugin" / "plugin.json", package / "adapters" / "codex" / "hooks.json"]
     files += [package / ".agents" / "plugins" / "marketplace.json"]
-    files += [package / ".agents" / "skills" / "firstwright-setup" / "SKILL.md"]
-    files += [p for p in (package / "agents").rglob("*") if p.is_file()]
+    for folder in (package / ".agents" / "skills" / "firstwright-setup", package / "agents"):
+        files += [p for p in folder.rglob("*") if p.is_file()]
     for path in files:
-        text = path.read_text(encoding="utf-8")
-        assert not [bad for bad in ("/Users/", "/home/", "krish", "\u2014") if bad in text.lower()], path
+        # Install commands name the public repository.
+        text = path.read_text(encoding="utf-8").lower().replace("krishgx/firstwright", "")
+        assert not [bad for bad in ("/users/", "/home/", "krish", "\u2014") if bad in text], path
 
 
 @pytest.mark.skipif(shutil.which("agy") is None, reason="agy CLI not installed")

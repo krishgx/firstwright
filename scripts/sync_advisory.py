@@ -19,6 +19,8 @@ SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 # Skills for the other tools only. They stay out of the core plugin, so Claude Code never loads them.
 ADAPTER_SKILLS = REPO_ROOT / "adapters" / "skills"
 ADAPTER_ONLY_SKILLS = ("firstwright-setup",)
+# shared_files.py and the one core module it imports.
+SETUP_CORE_MODULES = ("shared_files.py", "fwlib.py")
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -52,6 +54,11 @@ def expected_skill_files() -> dict[Path, bytes]:
                 out[rel] = path.read_bytes()
             else:
                 out[rel] = _portable_text(rel, text).encode("utf-8")
+    # `npx skills add` copies skill folders only, so the setup skill carries what its script needs.
+    setup = Path("firstwright-setup")
+    out[setup / "policy.md"] = render_agents_md().encode("utf-8")
+    for name in SETUP_CORE_MODULES:
+        out[setup / "scripts" / name] = (SCRIPTS_DIR / name).read_bytes()
     return out
 
 

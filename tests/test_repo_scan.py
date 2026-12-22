@@ -67,7 +67,8 @@ def bare_references(text, names):
 def allowed_text_removed(path, text):
     """Drop what may name a firstwright role or skill unscoped.
 
-    A skill or agent may use its own name anywhere in its frontmatter, and the
+    The quotes YAML needs around a description do not quote a name. A skill or
+    agent may use its own name anywhere in its frontmatter, and the
     data rows of `policy/roles.md` are keyed by role key (the policy hook reads
     them and renders scoped names).
     """
@@ -81,7 +82,8 @@ def allowed_text_removed(path, text):
     match = re.match(r"---\n(.*?)\n---\n", text, re.DOTALL)
     if name is None or not match:
         return text
-    head = re.sub(rf"(?<![\w:/.-]){re.escape(name)}(?![\w-])", "", match.group(0))
+    head = re.sub(r'^description: "(.*)"$', r"description: \1", match.group(0), flags=re.MULTILINE)
+    head = re.sub(rf"(?<![\w:/.-]){re.escape(name)}(?![\w-])", "", head)
     return head + text[match.end():]
 
 

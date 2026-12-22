@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Walk the user through firstwright's setup using structured choices: Python 3.9+, plugin options, workflow defaults (worktrees auto/ask, keep_main_clean), .worktreeinclude for .env files, Claude Code cleanupPeriodDays and context settings, skill slots, and doctor verification. Use when the user runs /firstwright:setup, has just installed or updated firstwright, or asks how to configure it.
+description: "For Claude Code only: walk the user through firstwright's setup using structured choices: Python 3.9+, plugin options, workflow defaults (worktrees auto/ask, keep_main_clean), .worktreeinclude for .env files, Claude Code cleanupPeriodDays and context settings, skill slots, and doctor verification. Use when the user runs /firstwright:setup, has just installed or updated the firstwright plugin in Claude Code, or asks how to configure it there. In any other tool, use firstwright-setup instead."
 ---
 
 # firstwright setup

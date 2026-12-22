@@ -1,6 +1,6 @@
 ---
 name: skills
-description: List and change which skills each firstwright agent loads for its slots (for example the designer's design skill), at user or project level. Use when the user asks which skills the agents use, wants an agent to use a different skill, or runs /firstwright:skills.
+description: "For Claude Code only: list and change which skills each firstwright agent loads for its slots (for example the designer's design skill), at user or project level. Use when the user asks which skills the agents use, wants an agent to use a different skill, or runs /firstwright:skills."
 ---
 
 # firstwright skill slots
