@@ -49,13 +49,8 @@ Next: run setup again outside the sandbox, where the codex command works."""
 
 def write_roles(folder: Path) -> tuple[list[str], list[str]]:
     """Write every role file that is missing or out of date. Returns (written, kept because edited)."""
-    texts = {
-        folder / f"{install.CODEX_ROLE_PREFIX}{role}.toml": install.render_agent_toml(
-            role, spec, install.PLUGIN_ROOT / "agents"
-        )
-        for role, spec in install._load_roles().items()
-    }
-    states = {path: install.role_file_state(path) for path in texts}
+    texts = install.role_texts(folder)
+    states = {path: install.role_file_state(path, text) for path, text in texts.items()}
     foreign = [str(path) for path, state in states.items() if state == "foreign"]
     if foreign:
         raise ValueError(
@@ -65,10 +60,10 @@ def write_roles(folder: Path) -> tuple[list[str], list[str]]:
         )
     written = []
     for path, text in texts.items():
-        if states[path] == "missing" or (states[path] == "ours" and path.read_bytes() != text.encode("utf-8")):
+        if states[path] in ("missing", "outdated"):
             install.shared_files.write_through(path, text)
             written.append(path.name)
-    return written, [path.name for path, state in states.items() if state == "edited"]
+    return written, [path.name for path, state in states.items() if state in ("edited", "edited-old")]
 
 
 def _ask_codex(proc: subprocess.Popen, method: str, params: dict) -> dict:

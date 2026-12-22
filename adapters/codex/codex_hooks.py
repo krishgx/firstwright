@@ -3,7 +3,8 @@
 
 - SessionStart: injects compact Codex policy (<= 2,500 tokens), .firstwright/project.md
   (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (whole when it
-  fits in 2,000 chars and the space left, else a pointer to the file).
+  fits in 2,000 chars and the space left, else a pointer to the file). As the plugin's
+  hook it also updates the role files that setup wrote (role_refresh.py).
 - SubagentStart / SubagentStop: translates Codex agent_type (`fw-<role>`), calls core
   tracker_sync.py, and injects compact project memory, taste, and role addenda on
   SubagentStart when present.
@@ -11,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -117,6 +119,18 @@ def build_session_context(cwd: str | None = None) -> str:
     return f"{text}\n\n{note}" if note else text
 
 
+def _refresh_roles() -> str:
+    """Update the plugin's role files and return what to tell the user."""
+    if not os.environ.get("PLUGIN_ROOT"):
+        return ""  # Codex sets it only for plugin hooks; the script installer writes its own roles
+    # A failed refresh must never cost the policy.
+    with contextlib.suppress(Exception):
+        import role_refresh
+
+        return role_refresh.refresh()
+    return ""
+
+
 def handle_event(event_kind: str, payload: dict) -> dict | None:
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload.get("cwd") else None
     if cwd:
@@ -124,12 +138,15 @@ def handle_event(event_kind: str, payload: dict) -> dict | None:
 
     if event_kind == "session-start":
         ctx = build_session_context(cwd)
-        return {
+        out = {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
                 "additionalContext": ctx,
             }
         }
+        if message := _refresh_roles():
+            out["systemMessage"] = message
+        return out
 
     translated = dict(payload)
     if mapped := _translate_agent_type(payload.get("agent_type")):

@@ -18,7 +18,7 @@ REVIEWER = f"{install.CODEX_ROLE_PREFIX}surgeon-reviewer"
 
 
 def _file() -> Path:
-    return install.codex_home() / "plugins" / "data" / "firstwright-setup" / "probe.json"
+    return install.setup_data_dir() / "probe.json"
 
 
 def _write(probe: dict) -> None:

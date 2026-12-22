@@ -22,6 +22,7 @@ from conftest import REPO_ROOT
 
 SETUP = REPO_ROOT / "adapters" / "codex" / "setup.py"
 GUARD = SETUP.with_name("codex_guard.py")
+HOOKS = SETUP.with_name("codex_hooks.py")
 ROLE_FILES = {
     f"fw-{role}.toml"
     for role in ("fullstack-developer", "surgeon-reviewer", "test-automator", "ui-designer", "security-reviewer")
@@ -214,6 +215,232 @@ def test_the_marked_role_files_are_valid_toml(box):
     for path in _agents(box).iterdir():
         assert tomllib.loads(path.read_text(encoding="utf-8"))["name"] == path.stem
         assert not re.search(r"/Users/|/home/", path.read_text(encoding="utf-8"))
+
+
+# --- Role refresh at session start ---
+
+OLD = _with_marker('name = "fw-surgeon-reviewer"\n')
+MINE = 'model = "mine"\n'
+DESIGNER = "fw-ui-designer.toml"
+
+
+def _session(box: Path, script: Path = HOOKS, **env: str) -> str:
+    """Start a session with the plugin's hook and return what it tells the user."""
+    env = {"PLUGIN_ROOT": str(script.parents[2]), **env}
+    proc = _setup(box, "session-start", script=script, stdin=json.dumps({"cwd": str(box / "project")}), **env)
+    assert (proc.returncode, proc.stderr) == (0, "")
+    out = json.loads(proc.stdout)
+    assert set(out) <= {"hookSpecificOutput", "systemMessage"}
+    assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert "# firstwright orchestration policy" in out["hookSpecificOutput"]["additionalContext"]
+    return out.get("systemMessage", "")
+
+
+def _tree(folder: Path) -> dict[str, tuple[bytes, int]]:
+    return {str(p): (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file()}
+
+
+def _reviewer(box: Path, text: str) -> Path:
+    """Run setup, then replace the reviewer's file with this text."""
+    _setup(box)
+    path = _agents(box) / REVIEWER
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("old", [OLD, (OLD_ROLES[0] / REVIEWER).read_text(encoding="utf-8")], ids=["marked", "unmarked"])
+def test_a_session_silently_updates_only_the_outdated_role(box, old):
+    _setup(box)
+    current = _snapshot(_agents(box))
+    _reviewer(box, old)
+    assert _session(box) == ""
+    after = _snapshot(_agents(box))
+    assert after.pop(REVIEWER)[0] == current.pop(REVIEWER)[0]
+    assert after == current
+    assert not (box / "codex home" / "plugins").exists()
+
+
+def test_a_session_updates_a_linked_role_file_and_keeps_the_link(box):
+    path = _reviewer(box, OLD)
+    real = path.rename(box / "dotfiles.toml")
+    real.chmod(0o640)
+    path.symlink_to(real)
+    assert _session(box) == ""
+    assert path.is_symlink() and real.stat().st_mode & 0o777 == 0o640
+    assert real.read_text(encoding="utf-8") != OLD
+
+
+def test_a_session_writes_nothing_when_every_role_is_current(box):
+    _setup(box)
+    before = _tree(box / "codex home")
+    assert _session(box) == ""
+    assert _tree(box / "codex home") == before
+
+
+def test_a_session_writes_nothing_before_setup_has_been_run(box):
+    assert _session(box) == ""
+    assert not (box / "codex home").exists()
+
+    _agents(box).mkdir(parents=True)
+    (_agents(box) / REVIEWER).write_text("not ours\n", encoding="utf-8")
+    before = _tree(box / "codex home")
+    assert _session(box) == ""
+    assert _tree(box / "codex home") == before
+
+
+def test_the_script_installed_hook_never_touches_the_roles(box):
+    _reviewer(box, OLD)
+    (_agents(box) / DESIGNER).unlink()
+    before = _tree(box / "codex home")
+    proc = _setup(box, "session-start", script=HOOKS)
+    assert set(json.loads(proc.stdout)) == {"hookSpecificOutput"}
+    assert _tree(box / "codex home") == before
+
+
+def _new_version(box: Path, name: str) -> Path:
+    """The session-start hook of a later firstwright version, in which every role changed."""
+    root = box / name
+    for part in ("adapters/codex", "plugins/firstwright"):
+        shutil.copytree(REPO_ROOT / part, root / part)
+    for agent in (root / "plugins" / "firstwright" / "agents").glob("*.md"):
+        agent.write_text(f"{agent.read_text(encoding='utf-8')}\nChanged in {name}.\n", encoding="utf-8")
+    return root / "adapters" / "codex" / "codex_hooks.py"
+
+
+def test_an_edited_old_role_is_kept_and_reported_once_per_new_version(box):
+    path = _reviewer(box, OLD + MINE)
+    told = _session(box)
+    assert str(path) in told and "delete it" in told and "firstwright-setup skill" in told
+    assert len(told.splitlines()) == 1
+    assert _session(box) == ""
+
+    newer = _new_version(box, "newer")
+    assert str(path) in _session(box, newer)
+    assert _session(box, newer) == ""
+    assert path.read_text(encoding="utf-8") == OLD + MINE
+    assert "Changed in newer." in (_agents(box) / DESIGNER).read_text(encoding="utf-8")
+
+
+def test_an_edited_current_role_is_reported_only_after_an_update(box):
+    _setup(box)
+    path = _agents(box) / REVIEWER
+    mine = path.read_text(encoding="utf-8") + MINE
+    path.write_text(mine, encoding="utf-8")
+    before = _tree(box / "codex home")
+    assert _session(box) == ""
+    assert _tree(box / "codex home") == before
+
+    assert str(path) in _session(box, _new_version(box, "newer"))
+    assert path.read_text(encoding="utf-8") == mine
+
+
+def test_a_missing_role_is_reported_once_and_never_created(box):
+    path = _reviewer(box, OLD)
+    path.unlink()
+    told = _session(box)
+    assert str(path) in told and "missing" in told and "firstwright-setup skill" in told and "restart Codex" in told
+    assert _session(box) == ""
+
+    designer = _agents(box) / DESIGNER
+    designer.unlink()
+    second = _session(box)
+    assert str(designer) in second and str(path) not in second
+    assert _session(box, _new_version(box, "newer")) == ""
+    assert not path.exists() and not designer.exists()
+
+
+def test_a_role_that_is_not_ours_is_kept_without_a_word(box):
+    path = _reviewer(box, "not ours\n")
+    before = _tree(box / "codex home")
+    assert _session(box) == ""
+    assert _tree(box / "codex home") == before and path.read_text(encoding="utf-8") == "not ours\n"
+
+
+needs_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+
+
+@needs_permissions
+def test_a_role_that_cannot_be_updated_is_reported_at_every_session(box):
+    path = _reviewer(box, OLD)
+    designer = _agents(box) / DESIGNER
+    designer.write_text(OLD + MINE, encoding="utf-8")
+    _agents(box).chmod(0o500)
+    try:
+        first, second = _session(box), _session(box)
+    finally:
+        _agents(box).chmod(0o700)
+    for told in (first, second):
+        assert str(path) in told and "could not update" in told and "firstwright-setup skill" in told
+    assert str(designer) in first and str(designer) not in second
+    assert path.read_text(encoding="utf-8") == OLD
+    assert _session(box) == "" and path.read_text(encoding="utf-8") != OLD
+
+
+@needs_permissions
+def test_an_unreadable_role_does_not_stop_the_others(box):
+    path = _reviewer(box, OLD)
+    locked = _agents(box) / "fw-fullstack-developer.toml"  # the first one in the list
+    locked.chmod(0)
+    assert _session(box) == ""
+    locked.chmod(0o600)
+    assert path.read_text(encoding="utf-8") != OLD
+
+
+@needs_permissions
+def test_an_unreadable_agents_folder_still_gives_the_policy(box):
+    _reviewer(box, OLD)
+    _agents(box).chmod(0)
+    try:
+        assert _session(box) == ""
+    finally:
+        _agents(box).chmod(0o700)
+
+
+@needs_permissions
+def test_a_record_that_cannot_be_written_only_repeats_the_message(box):
+    path = _reviewer(box, OLD + MINE)
+    (box / "codex home" / "plugins").mkdir(mode=0o500)
+    assert str(path) in _session(box)
+    assert str(path) in _session(box)
+
+
+@pytest.mark.parametrize("record", [b"not json", b"\xff", b"", b"null", b"7", b"[[], 1]", b'{"a": 1}'])
+def test_a_broken_record_is_replaced(box, record):
+    path = _reviewer(box, OLD + MINE)
+    folder = box / "codex home" / "plugins" / "data" / "firstwright-setup"
+    folder.mkdir(parents=True)
+    (folder / "told.json").write_bytes(record)
+    assert str(path) in _session(box)
+    assert _session(box) == ""
+
+
+def test_a_bad_codex_home_still_gives_the_policy(box):
+    assert _session(box, CODEX_HOME="relative") == ""
+    (box / "file").write_text("x", encoding="utf-8")
+    assert _session(box, CODEX_HOME=str(box / "file")) == ""
+    assert not any((box / "project").iterdir())
+
+
+def test_sessions_that_start_together_never_leave_a_partial_role(box):
+    _setup(box)
+    path = _agents(box) / REVIEWER
+    current = path.read_bytes()
+    path.write_text(OLD, encoding="utf-8")
+    env = _env(box, PLUGIN_ROOT=str(REPO_ROOT))
+    procs = [
+        subprocess.Popen(
+            [sys.executable, str(HOOKS), "session-start"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, env=env, cwd=box / "project",
+        )
+        for _ in range(6)
+    ]
+    seen = set()
+    while any(proc.poll() is None for proc in procs):
+        seen.add(path.read_bytes())
+    assert [proc.returncode for proc in procs] == [0] * 6
+    assert seen <= {OLD.encode(), current}
+    assert path.read_bytes() == current
+    assert {p.name for p in _agents(box).iterdir()} == ROLE_FILES
 
 
 # --- Approval state ---
