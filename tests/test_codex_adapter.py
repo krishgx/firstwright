@@ -217,6 +217,29 @@ def test_crash_and_malformed_json_fail_closed_with_exit_zero(monkeypatch, git_wo
     assert "failed closed" in crashed["hookSpecificOutput"]["permissionDecisionReason"]
 
 
+@pytest.mark.parametrize(
+    ("note_size", "project_size", "taste_size", "loaded"),
+    [(1_500, 0, 0, True), (2_600, 0, 0, False), (1_500, 1_900, 0, False), (1_500, 1_900, 1_400, False)],
+)
+def test_codex_session_start_loads_the_whole_handoff_or_points_to_it(
+    tmp_path, monkeypatch, note_size, project_size, taste_size, loaded
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    folder = tmp_path / "proj" / ".firstwright"
+    folder.mkdir(parents=True)
+    note = "NOTE-START " + "n" * note_size + " NOTE-END"
+    (folder / "handoff.md").write_text(note, encoding="utf-8")
+    (folder / "project.md").write_text("p" * project_size, encoding="utf-8")
+    (folder / "taste.md").write_text("t" * taste_size, encoding="utf-8")
+
+    ctx = codex_hooks.build_session_context(str(folder.parent))
+    assert len(ctx) <= codex_hooks.CODEX_CONTEXT_CAP
+    assert (note in ctx) is loaded
+    assert ("NOTE-START" in ctx) is loaded
+    assert (str(folder / "handoff.md") in ctx) is not loaded
+    assert ("read the whole file and catch up" in ctx) is not loaded
+
+
 def test_codex_session_start_and_tracker_sync_lifecycle(tmp_path, monkeypatch):
     proj = tmp_path / "proj"
     proj.mkdir()
