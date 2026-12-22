@@ -325,8 +325,13 @@ python3 -m pytest -q                         # unit and process tests
 ruff check .                                 # lint
 claude plugin validate --strict .            # marketplace; repeat for each folder in plugins/
 claude plugin test plugins/firstwright-panel # panel tests
+python3 scripts/compare_guard.py             # no guard change allows what origin/main refuses
 python3 scripts/smoke.py                     # real-Claude smoke tests, on demand
 ```
+
+The guard comparison covers `guard_core.py`, not the adapters.
+If it fails, fix the guard so that it refuses the printed cases again, or, when a case is allowed on purpose, list it with a reason in `scripts/guard_intended.json` (`--help` shows the format).
+A new rule in the guard needs a case in `scripts/guard_cases.py`.
 
 For quick local tries without installing, start Claude Code with `--plugin-dir plugins/firstwright`.
 If you install a local folder as a Claude Code marketplace, Claude runs that marketplace in place from whatever branch and working tree are checked out there.
