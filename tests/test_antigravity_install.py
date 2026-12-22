@@ -306,6 +306,59 @@ def test_hooks_json_preserves_existing_groups_is_idempotent_and_rejects_invalid_
         agy_install.install(list_agy)
 
 
+def test_install_keeps_the_users_agents_md_and_adds_one_section(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    agy_install = _load_installer()
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    mine = b"# My rules\n\nUse tabs. Caf\xc3\xa9.\n"
+    agents_md = proj / "AGENTS.md"
+    agents_md.write_bytes(mine)
+
+    agy_install.install(proj / ".agents", write_agents_md=True)
+    first = agents_md.read_bytes()
+    assert first.startswith(mine)
+    agy_install.install(proj / ".agents", write_agents_md=True)
+    assert agents_md.read_bytes() == first
+    assert first.count(b"# firstwright orchestration policy") == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        (".agents/hooks.json", b"{not json"),
+        (".agents/hooks.json", b'{"note": "caf\xe9"}'),
+        (".agents/hooks.json", b'{"mine": {"Stop": []}, "mine": {}}'),
+        ("AGENTS.md", b"caf\xe9\n"),
+        ("AGENTS.md", b"<!-- firstwright:begin -->\nno end\n"),
+    ],
+)
+def test_cli_refuses_a_file_it_cannot_merge_and_writes_nothing(tmp_path, name, content):
+    proj = tmp_path / "proj"
+    path = proj / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(content)
+
+    proc = _run_cli(
+        ["--target", str(proj), "--with-agents-md"], env={"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+    )
+    assert proc.returncode == 2
+    assert proc.stderr.startswith("Error: ") and path.name in proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert [p for p in proj.rglob("*") if p.is_file()] == [path]
+    assert path.read_bytes() == content
+
+
+def test_install_keeps_non_ascii_text_in_the_users_hooks(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    agy_install = _load_installer()
+    hooks_path = tmp_path / "proj" / ".agents" / "hooks.json"
+    hooks_path.parent.mkdir(parents=True)
+    hooks_path.write_text('{"caf\u00e9": {}}', encoding="utf-8")
+    agy_install.install(hooks_path.parent)
+    assert '"caf\u00e9"' in hooks_path.read_text(encoding="utf-8")
+
+
 def test_model_tier_presets_and_precedence(tmp_path, monkeypatch):
     xdg = tmp_path / "xdg"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))

@@ -21,6 +21,12 @@ ADAPTER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ADAPTER_DIR.parents[1]
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import policy  # noqa: E402
+import shared_files  # noqa: E402
+
 AGY_ROLE_PREFIX = "fw-"
 
 VALID_MODEL_TIERS = ("inherit", "flash_lite", "flash", "pro")
@@ -307,7 +313,9 @@ def merge_root_hooks_json(hooks_path: Path, adapter_dir: Path | None = None) -> 
     existing: dict = {}
     if hooks_path.exists():
         try:
-            loaded = json.loads(hooks_path.read_text(encoding="utf-8"))
+            loaded = json.loads(
+                hooks_path.read_text(encoding="utf-8"), object_pairs_hook=shared_files.unique_keys
+            )
         except ValueError as exc:
             raise ValueError(
                 f"Existing {hooks_path} contains invalid JSON ({exc}); refusing to overwrite."
@@ -348,7 +356,12 @@ def install(
     )
 
     hooks_path = agy_dir / "hooks.json"
+    # Read and check the files the user also writes before writing anything.
     merged_root_hooks = merge_root_hooks_json(hooks_path, adapter_dir=adapter_dir)
+    shared = {hooks_path: json.dumps(merged_root_hooks, indent=2, ensure_ascii=False) + "\n"}
+    if write_agents_md:
+        agents_md = (resolved_project_dir or agy_dir.parent) / "AGENTS.md"
+        shared[agents_md] = shared_files.with_section(agents_md, policy.assemble_advisory())
 
     agents_out = agy_dir / "agents"
     role_hooks_out = agents_out / "hooks"
@@ -382,18 +395,9 @@ def install(
         )
         written.append(role_hook_path)
 
-    hooks_path.write_text(json.dumps(merged_root_hooks, indent=2) + "\n", encoding="utf-8")
-    written.append(hooks_path)
-
-    if write_agents_md:
-        if str(SCRIPTS_DIR) not in sys.path:
-            sys.path.insert(0, str(SCRIPTS_DIR))
-        import policy
-
-        target_root = resolved_project_dir or agy_dir.parent
-        target_agents_md = target_root / "AGENTS.md"
-        target_agents_md.write_text(policy.assemble_advisory(), encoding="utf-8")
-        written.append(target_agents_md)
+    for path, text in shared.items():
+        shared_files.write_through(path, text)
+        written.append(path)
 
     return written
 
@@ -415,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--with-agents-md",
         action="store_true",
-        help="Also write AGENTS.md in the target project root (--scope project only).",
+        help="Also add the policy to AGENTS.md in the target project root (--scope project only).",
     )
     parser.add_argument(
         "--model",
@@ -454,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
             role_models=cli_role_models,
             project_dir=project_dir,
         )
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

@@ -18,6 +18,12 @@ ADAPTER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ADAPTER_DIR.parents[1]
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import policy  # noqa: E402
+import shared_files  # noqa: E402
+
 CODEX_ROLE_PREFIX = "fw-"
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---\n?", re.DOTALL)
@@ -113,6 +119,14 @@ def install(
     write_agents_md: bool = False,
 ) -> list[Path]:
     roles_data = json.loads((PLUGIN_ROOT / "roles.json").read_text(encoding="utf-8"))["roles"]
+
+    # Read and check the files the user also writes before writing anything.
+    hooks_path = codex_dir / "hooks.json"
+    shared = {hooks_path: shared_files.with_codex_hooks(hooks_path, build_hooks_json())}
+    if write_agents_md:
+        agents_md = codex_dir.parent / "AGENTS.md"
+        shared[agents_md] = shared_files.with_section(agents_md, policy.assemble_advisory())
+
     agents_out = codex_dir / "agents"
     agents_out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -127,17 +141,9 @@ def install(
         toml_path.write_text(render_agent_toml(role_key, spec, PLUGIN_ROOT / "agents"), encoding="utf-8")
         written.append(toml_path)
 
-    hooks_path = codex_dir / "hooks.json"
-    hooks_path.write_text(json.dumps(build_hooks_json(), indent=2) + "\n", encoding="utf-8")
-    written.append(hooks_path)
-
-    if write_agents_md:
-        sys.path.insert(0, str(SCRIPTS_DIR))
-        import policy
-
-        target_agents_md = codex_dir.parent / "AGENTS.md"
-        target_agents_md.write_text(policy.assemble_advisory(), encoding="utf-8")
-        written.append(target_agents_md)
+    for path, text in shared.items():
+        shared_files.write_through(path, text)
+        written.append(path)
 
     return written
 
@@ -148,16 +154,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scope", choices=("project", "user"), default="project", help="Install in project .codex/ or ~/.codex/.")
     parser.add_argument("--no-designer", action="store_true", help="Omit fw-ui-designer.toml.")
     parser.add_argument("--no-security", action="store_true", help="Omit fw-security-reviewer.toml.")
-    parser.add_argument("--with-agents-md", action="store_true", help="Also write AGENTS.md in the target project root.")
+    parser.add_argument("--with-agents-md", action="store_true", help="Also add the policy to AGENTS.md in the target project root.")
     args = parser.parse_args(argv)
 
     codex_dir = (Path.home() / ".codex") if args.scope == "user" else (Path(args.target or ".").resolve() / ".codex")
-    written = install(
-        codex_dir,
-        include_designer=not args.no_designer,
-        include_security=not args.no_security,
-        write_agents_md=args.with_agents_md and args.scope == "project",
-    )
+    try:
+        written = install(
+            codex_dir,
+            include_designer=not args.no_designer,
+            include_security=not args.no_security,
+            write_agents_md=args.with_agents_md and args.scope == "project",
+        )
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     print(f"Installed firstwright Codex adapter into {codex_dir} ({len(written)} files):")
     for p in written:
         print(f"  - {p}")
