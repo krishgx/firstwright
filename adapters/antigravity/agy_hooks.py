@@ -2,10 +2,11 @@
 """Google Antigravity SessionStart, PreToolUse(invoke_subagent), and Stop hooks for firstwright.
 
 - session-start (SessionStart): injects compact Antigravity policy, .firstwright/project.md
-  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (<= 2,000 chars)
-  into root conversations; for subagent sessions (conversationId != rootConversationId),
-  suppresses orchestrator policy/handoff and injects only project memory, taste, and any
-  matching role addenda (returning {} when none exist).
+  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (whole when it
+  fits in 2,000 chars and the space left, else a pointer to the file) into root
+  conversations; for subagent sessions (conversationId != rootConversationId), suppresses
+  orchestrator policy/handoff and injects only project memory, taste, and any matching role
+  addenda (returning {} when none exist).
 - subagent-start (root PreToolUse on invoke_subagent): translates fw-* / firstwright:* / <role>
   and calls core tracker_sync.on_subagent_start; always emits {"decision": "allow"}.
 - subagent-stop (per-agent Stop with --role <role>): reads lastUserInput / transcriptPath JSONL,
@@ -146,14 +147,14 @@ def build_session_context(cwd: str | None = None) -> str:
     taste = _collect_trimmed_taste(base)
     if taste:
         parts.append(f"## Taste preferences\n\n{taste}")
-    handoff = _read_trimmed(base / ".firstwright" / "handoff.md", HANDOFF_CAP)
-    if handoff:
-        parts.append(f"## Project handoff (.firstwright/handoff.md)\n\n{handoff}")
     text = "\n\n".join(parts)
-    if len(text) > AGY_CONTEXT_CAP:
+    whole, pointer = fwlib.collect_handoff("## Project handoff (.firstwright/handoff.md)\n", HANDOFF_CAP, base)
+    note = whole if whole and len(text) + 2 + len(whole) <= AGY_CONTEXT_CAP else pointer
+    limit = AGY_CONTEXT_CAP - (len(note) + 2 if note else 0)
+    if len(text) > limit:
         suffix = "\n...(truncated for Antigravity SessionStart limit)"
-        text = text[: max(0, AGY_CONTEXT_CAP - len(suffix))].rstrip() + suffix
-    return text
+        text = text[: max(0, limit - len(suffix))].rstrip() + suffix
+    return f"{text}\n\n{note}" if note else text
 
 
 def _translate_agent_type(raw: object) -> str | None:

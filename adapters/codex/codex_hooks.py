@@ -2,7 +2,8 @@
 """OpenAI Codex SessionStart, SubagentStart, and SubagentStop hooks for firstwright.
 
 - SessionStart: injects compact Codex policy (<= 2,500 tokens), .firstwright/project.md
-  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md if present.
+  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (whole when it
+  fits in 2,000 chars and the space left, else a pointer to the file).
 - SubagentStart / SubagentStop: translates Codex agent_type (`fw-<role>`), calls core
   tracker_sync.py, and injects compact project memory, taste, and role addenda on
   SubagentStart when present.
@@ -27,6 +28,7 @@ import tracker_sync  # noqa: E402
 CODEX_ROLE_PREFIX = "fw-"
 PROJECT_MEMORY_CAP = fwlib.PROJECT_MEMORY_CAP
 TASTE_CAP = fwlib.TASTE_CAP
+HANDOFF_CAP = 2_000
 CODEX_CONTEXT_CAP = 8_000  # ~2,000 tokens, safely under Codex's ~2,500-token SessionStart cap
 
 _ADVISORY_SUPPORT_RE = re.compile(r"Support level: \*\*Advisory\*\*.*")
@@ -106,14 +108,14 @@ def build_session_context(cwd: str | None = None) -> str:
     taste = _collect_trimmed_taste(base)
     if taste:
         parts.append(f"## Taste preferences\n\n{taste}")
-    handoff = _read_trimmed(base / ".firstwright" / "handoff.md", 2_000)
-    if handoff:
-        parts.append(f"## Project handoff (.firstwright/handoff.md)\n\n{handoff}")
     text = "\n\n".join(parts)
-    if len(text) > CODEX_CONTEXT_CAP:
+    whole, pointer = fwlib.collect_handoff("## Project handoff (.firstwright/handoff.md)\n", HANDOFF_CAP, base)
+    note = whole if whole and len(text) + 2 + len(whole) <= CODEX_CONTEXT_CAP else pointer
+    limit = CODEX_CONTEXT_CAP - (len(note) + 2 if note else 0)
+    if len(text) > limit:
         suffix = "\n...(truncated for Codex SessionStart limit)"
-        text = text[: max(0, CODEX_CONTEXT_CAP - len(suffix))].rstrip() + suffix
-    return text
+        text = text[: max(0, limit - len(suffix))].rstrip() + suffix
+    return f"{text}\n\n{note}" if note else text
 
 
 def handle_event(event_kind: str, payload: dict) -> dict | None:

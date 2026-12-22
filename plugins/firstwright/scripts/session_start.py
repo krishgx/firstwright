@@ -43,14 +43,28 @@ def _collect_workflow_config():
     return "Workflow defaults (`.firstwright/config.json`): " + ", ".join(items) + "."
 
 
-def _collect_handoff():
-    path = fwlib.project_folder() / "handoff.md"
-    body = _read_text(path)
-    if not body:
-        return ""
-    if len(body) > HANDOFF_CAP:
-        body = body[:HANDOFF_CAP].rstrip() + "\n... (truncated; read `.firstwright/handoff.md` for full handoff)"
-    return f"# Handoff (`.firstwright/handoff.md`)\n{body}"
+def _fit_sections(before, handoff, after):
+    """Join sections in order within TOTAL_CAP, dropping any other section that does not fit.
+
+    The handoff note takes only the room the rest leaves, so it never pushes out rules
+    or preferences; without enough room its pointer goes in instead.
+    """
+    whole, pointer = handoff
+    policy_text = next(filter(None, before), "")
+    if len(policy_text) + len(pointer) + 4 > TOTAL_CAP:
+        whole = pointer = ""  # the policy comes first, even before the pointer
+    used = len(pointer) + 2 if pointer else 0
+    kept = []
+    for group in (before, after):
+        fitting = []
+        for sec in filter(None, group):
+            if used + len(sec) + 2 <= TOTAL_CAP or not used:
+                fitting.append(sec)
+                used += len(sec) + 2
+        kept.append(fitting)
+    room = TOTAL_CAP - used + len(pointer)
+    note = whole if whole and len(whole) <= room else pointer
+    return "\n\n".join([*kept[0], *([note] if note else []), *kept[1]])
 
 
 def _active_worktrees():
@@ -147,26 +161,11 @@ def main():
         taste_text, taste_warns = _collect_taste()
         warnings.extend(taste_warns)
 
-        sections = [
-            pol,
-            _collect_workflow_config(),
-            project_text,
-            _collect_pointers(payload, state),
-            _collect_handoff(),
-            taste_text,
-            add_text,
-        ]
-        if warnings:
-            sections.append("\n".join(warnings))
-
-        parts, used = [], 0
-        for sec in sections:
-            if not sec:
-                continue
-            if used + len(sec) + 2 <= TOTAL_CAP or not parts:
-                parts.append(sec)
-                used += len(sec) + 2
-        context = "\n\n".join(parts)
+        context = _fit_sections(
+            [pol, _collect_workflow_config(), project_text, _collect_pointers(payload, state)],
+            fwlib.collect_handoff("# Handoff (`.firstwright/handoff.md`)", HANDOFF_CAP),
+            [taste_text, add_text, "\n".join(warnings)],
+        )
         out = {}
         if context:
             out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": context}

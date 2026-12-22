@@ -117,6 +117,24 @@ def test_session_start_uses_workspace_paths_and_user_taste_fallback(tmp_path):
     assert "Handoff from workspacePaths." in ctx
 
 
+@pytest.mark.parametrize(("size", "loaded"), [(1_500, True), (2_600, False)])
+def test_session_start_loads_the_whole_handoff_or_points_to_it(tmp_path, size, loaded):
+    home = tmp_path / "home"
+    home.mkdir()
+    proj = tmp_path / "proj"
+    (proj / ".firstwright").mkdir(parents=True)
+    note = "NOTE-START " + "n" * size + " NOTE-END"
+    (proj / ".firstwright" / "handoff.md").write_text(note, encoding="utf-8")
+
+    proc = _run_hook_cli("session-start", json.dumps({"cwd": str(proj)}), cwd=tmp_path, home=home)
+    assert proc.returncode == 0, proc.stderr
+    ctx = json.loads(proc.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert (note in ctx) is loaded
+    assert ("NOTE-START" in ctx) is loaded
+    assert (str(proj / ".firstwright" / "handoff.md") in ctx) is not loaded
+    assert ("read the whole file and catch up" in ctx) is not loaded
+
+
 def _seed_tickets(proj: Path, tickets: list[dict]) -> None:
     env = {k: os.environ[k] for k in _PASSTHROUGH if k in os.environ}
     env["CLAUDE_PROJECT_DIR"] = str(proj)

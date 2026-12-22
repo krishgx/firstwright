@@ -21,6 +21,7 @@ PROJECT_MEMORY_FILE = "project.md"
 PROJECT_MEMORY_CAP = 2_000
 TASTE_FILE = "taste.md"
 TASTE_CAP = 1_500
+HANDOFF_FILE = "handoff.md"
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -236,6 +237,24 @@ def collect_taste(project_dir_override=None):
     if "project" in kept:
         lines += ["", "## Project taste", kept["project"]]
     return "\n".join(lines), warns
+
+
+def collect_handoff(heading, cap, project_dir_override=None):
+    """Return (whole_note, pointer) for `.firstwright/handoff.md`, each under `heading`.
+
+    A handoff note is never cut: callers load `whole_note` when it fits and `pointer`
+    otherwise. `whole_note` is "" when the note is over `cap`; both are "" with no note.
+    """
+    folder = (Path(project_dir_override) / ".firstwright") if project_dir_override else project_folder()
+    path = folder / HANDOFF_FILE
+    body = _read_text(path)
+    if not body:
+        return "", ""
+    pointer = (
+        f"{heading}\nNot loaded here: the note ({len(body):,} chars) is too long to load at session start. "
+        f"Before any other work, read the whole file and catch up from it: `{path}`"
+    )
+    return (f"{heading}\n{body}" if len(body) <= cap else ""), pointer
 
 
 # --- scratch paths -----------------------------------------------------------
