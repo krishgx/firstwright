@@ -21,8 +21,10 @@ TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_te
 _ENV_ASSIGN, _CMD_SUB = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)")
 # Codex's `setup.py remove` as one line: by path, as a module, or imported in `python3 -c` code. Not worktree_setup.py.
 _SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\n([^\n]*\.)?setup\n(.*\n)?remove(\n|$)|(^|\n)-c\n.*\b(import|from)\b[^\n;]*\bsetup\b.*remove", re.DOTALL)
-# Quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
-_COMMENT_OR_JOIN = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
+# $'...' text, or quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
+_COMMENT_OR_JOIN = re.compile(r"""\$'(?:\\.|[^'\\])*'|('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
+_HEREDOC = re.compile(r"((?<!<)<<-?[ \t]*(['\"]?)([\w.-]+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|$)", re.DOTALL)
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # a command follows
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
 SEPS, REDIRS = {";", "&", "&&", "||", "|", "\n", "(", ")", "`"}, {">", ">>", ">|", "&>", "&>>", "<>"}
@@ -78,6 +80,18 @@ def _under(path, root):
     return p == r or p.startswith(r + "/")
 
 
+def _own_ws(path, ws):
+    """The agent worktree that holds path, because it is a project of its own; else ws."""
+    for top in (".firstwright", ".claude"):
+        trees = os.path.normpath(os.path.join(ws, top, "worktrees"))
+        rest = os.path.normpath(path)[len(trees):].replace("\\", "/").strip("/") if _under(path, trees) else ""
+        if rest:
+            folders = [os.path.join(trees, *rest.split("/")[:n]) for n in range(1, rest.count("/") + 2)]
+            # Its name can hold a slash, so look for the folder with .git.
+            return _own_ws(path, next((f for f in folders if os.path.lexists(os.path.join(f, ".git"))), folders[0]))
+    return ws
+
+
 def _protected(raw, cwd, ws, env, allow_ws=False):
     full, home = _expand(raw, cwd, env), env.get("HOME") or os.path.expanduser("~")
     xdg = env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
@@ -100,9 +114,10 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
         is_ws = os.path.normpath(cand).replace("\\", "/").lower() in ws_cands
         if any(_under(cand, r) or (not (allow_ws and is_ws) and _under(r, cand)) for r in exp_roots):
             return True
-        if _under(cand, os.path.join(ws, ".firstwright")) and not _under(cand, os.path.join(ws, ".firstwright", "tickets")):
-            return True
-        if _under(cand, os.path.join(ws, ".claude")) and not _under(cand, os.path.join(ws, ".claude", "worktrees")):
+        if (own := _own_ws(cand, ws)) != ws:
+            if _protected(cand, cwd, own, env, allow_ws and _under(cwd, own)):
+                return True
+        elif _under(cand, os.path.join(ws, ".claude")) or (_under(cand, os.path.join(ws, ".firstwright")) and not _under(cand, os.path.join(ws, ".firstwright", "tickets"))):
             return True
     return False
 
@@ -120,7 +135,8 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
     real_ws = os.path.realpath(ws)
     if any(not (_under(c, ws) or _under(c, real_ws)) for c in (os.path.abspath(full), os.path.realpath(full))):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
-    rel = os.path.relpath(os.path.realpath(full), real_ws).replace("\\", "/")
+    ws = _own_ws(os.path.realpath(full), real_ws)  # every rule below is about the project that holds the file
+    rel = os.path.relpath(os.path.realpath(full), ws).replace("\\", "/")
     if rel.lower() == ".git" or rel.lower().startswith(("..", ".git/")):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
     if mode == "designdocs":
@@ -149,10 +165,19 @@ def _split_shell(cmd, depth=0):
     if depth > 4:
         return
     yield from _read_shell(cmd, "#", depth)
-    # shlex drops the line break after a comment and does not join continued lines. So read the
-    # command as a shell does too; both readings count, which can only add denials.
-    if "#" in cmd or "\\\n" in cmd:
-        yield from _read_shell(_COMMENT_OR_JOIN.sub(lambda m: m.group(1) or "", cmd), "", depth)
+    # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and
+    # heredoc text for real ones. So read the command as a shell does too, with and without its heredoc text,
+    # which can itself be a script. Every reading counts, so a new one can only add denials.
+    if any(mark in cmd for mark in ("#", "\\\n", "<<", "$'")):
+        rest = _HEREDOC.sub(r"\1", _HEREDOC.sub(r"\1", cmd))  # twice, for two heredocs that start on one line
+        for text in dict.fromkeys((cmd, rest)):
+            yield from _read_shell(_COMMENT_OR_JOIN.sub(_as_read, text), "", depth)
+
+
+def _as_read(match):
+    """What a shell reads for a _COMMENT_OR_JOIN match; $'...' becomes a plain quoted word."""
+    text = match.group()
+    return match.group(1) or ("'" + re.sub(r"\\.", "_", text[2:-1], flags=re.DOTALL) + "'" if text[0] == "$" else "")
 
 
 def _read_shell(cmd, commenters, depth):
@@ -197,7 +222,7 @@ def _read_shell(cmd, commenters, depth):
 def _unwrap(argv):
     i = 0
     while i < len(argv):
-        if _ENV_ASSIGN.match(argv[i]):
+        if argv[i] in KEYWORDS or _ENV_ASSIGN.match(argv[i]):
             i += 1
         elif (base := os.path.basename(argv[i])) in WRAPPERS or base == "timeout":
             i += 1

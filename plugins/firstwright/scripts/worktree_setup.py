@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -172,6 +173,24 @@ def bootstrap(worktree_path: Path, source_path: Path | None = None, *, dry_run: 
     return OK
 
 
+def _hide_from_git(src: Path, target: Path) -> None:
+    """List a worktree folder inside the project in this clone's own exclude file, unless git ignores it already."""
+    if not _within(target, src) or _git(src, "check-ignore", "-q", str(target), check=False).returncode == 0:
+        return
+    rel = target.resolve().relative_to(src.resolve())
+    if rel.parent.as_posix() in (".firstwright/worktrees", ".claude/worktrees"):
+        rel = rel.parent  # one line for every agent worktree
+    line = "/" + re.sub(r"([\\*?\[\]])", r"\\\1", rel.as_posix()) + "/\n"
+    exclude = src / _git(src, "rev-parse", "--git-path", "info/exclude").stdout.strip()
+    try:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        text = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        with exclude.open("a", encoding="utf-8") as file:
+            file.write(("\n" if text and not text.endswith("\n") else "") + line)
+    except (OSError, UnicodeError) as exc:
+        print(f"warning: could not add {line.strip()} to {exclude}, so git shows the worktree as untracked: {exc}", file=sys.stderr)
+
+
 def create(worktree_path: Path, branch: str, start_ref: str | None = None, *, dry_run: bool = False) -> int:
     src = _toplevel(fwlib.project_dir())
     target = worktree_path if worktree_path.is_absolute() else (src / worktree_path)
@@ -193,6 +212,7 @@ def create(worktree_path: Path, branch: str, start_ref: str | None = None, *, dr
     if start_ref:
         args.append(start_ref)
     _git(src, *args)
+    _hide_from_git(src, target)
     print(f"created worktree {target} on branch {branch}")
     return bootstrap(target, src, dry_run=False)
 

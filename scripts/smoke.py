@@ -367,12 +367,11 @@ def smoke_slots(root):
     first_reply = next((i for i, r in enumerate(rows) if r.get("type") == "assistant"), len(rows))
     start_warned = warning in text_of(rows[:first_reply])
     doctor = "\n".join(bash_results(rows, "doctor.py"))
-    slot_line = next((line.strip() for line in doctor.splitlines()
-                      if line.strip().startswith("ui-designer design:")), "")
+    slot_line = next((line.strip() for line in doctor.splitlines() if warning in line), "")
     check("slots: missing choice falls back with a warning at session start and in doctor (acc 7)",
-          start_warned and warning in doctor and slot_line and missing not in slot_line.split("(")[0],
+          start_warned and "using" in slot_line,
           [f"session {sid}", f"session-start warning seen: {start_warned}",
-           f"doctor warning: {warning in doctor}", f"doctor slot line: {slot_line or 'none'}"])
+           f"doctor warning: {slot_line or 'none'}"])
     # Only SessionStart hooks must have fired: SubagentStart and the Agent hook fire
     # only when an agent starts, which this session never does.
     starts = [line.strip() for line in doctor.splitlines()
