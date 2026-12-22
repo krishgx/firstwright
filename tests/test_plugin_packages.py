@@ -171,6 +171,7 @@ def test_generated_files_have_no_personal_content_or_em_dashes(package):
     files = [package / "hooks.json", package / ".antigravity-plugin" / "plugin.json"]
     files += [package / ".codex-plugin" / "plugin.json", package / "adapters" / "codex" / "hooks.json"]
     files += [package / ".agents" / "plugins" / "marketplace.json"]
+    files += [package / ".agents" / "skills" / "firstwright-setup" / "SKILL.md"]
     files += [p for p in (package / "agents").rglob("*") if p.is_file()]
     for path in files:
         text = path.read_text(encoding="utf-8")
@@ -190,7 +191,7 @@ def test_antigravity_validates_the_repository_root(clean_env):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads(proc.stdout)
     counts = report["components"]
-    assert (counts["agents"], counts["skills"], counts["hooks"]) == (5, 11, 1)
+    assert (counts["agents"], counts["skills"], counts["hooks"]) == (5, 12, 1)
     assert '"severity": "error"' not in json.dumps(report)
 
 
@@ -289,7 +290,37 @@ def test_codex_manifest_takes_name_and_version_from_the_core(package):
     core = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     manifest = json.loads((package / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
     assert (manifest["name"], manifest["version"]) == (core["name"], core["version"])
-    assert len(list((package / manifest["skills"]).glob("*/SKILL.md"))) == 11
+    assert len(list((package / manifest["skills"]).glob("*/SKILL.md"))) == 12
+
+
+def _run_codex_setup(plugin: Path, folder: Path, env: dict, *args: str, code: int = 0) -> str:
+    """Run the setup script from the plugin root, found from the setup skill's own path."""
+    [skill] = plugin.glob(".agents/skills/firstwright-setup/SKILL.md")
+    proc = subprocess.run(
+        [sys.executable, str(skill.parents[3] / "adapters" / "codex" / "setup.py"), *args],
+        cwd=folder,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == code, proc.stdout + proc.stderr
+    return proc.stdout
+
+
+def test_codex_setup_works_from_the_package(package, project, clean_env, tmp_path):
+    env = {**clean_env, "CODEX_HOME": str(tmp_path / "codex home"), "PATH": "/usr/bin:/bin"}
+    _run_codex_setup(package, project, env)
+    assert {p.name for p in (tmp_path / "codex home" / "agents").iterdir()} == {f"fw-{r}.toml" for r in ROLES}
+
+    [command] = [line for line in _run_codex_setup(package, project, env, "probe").splitlines() if line.startswith("touch ")]
+    who = {"agent_id": "a1", "agent_type": "fw-surgeon-reviewer"}
+    assert _run_codex_hook(package, project, env, "PreToolUse", **who, **_codex_shell(command))
+    [record] = (tmp_path / "codex home").glob("plugins/data/*/probe.json")
+    assert json.loads(record.read_text(encoding="utf-8"))["denied_by"] == str(package / "plugins" / "firstwright")
+    # No codex command here, so setup cannot confirm the approval.
+    assert "did not confirm" in _run_codex_setup(package, project, env, "verify", code=1)
 
 
 @pytest.mark.skipif(shutil.which("codex") is None, reason="codex CLI not installed")
@@ -322,8 +353,11 @@ def test_codex_installs_the_plugin_with_two_commands(tmp_path, clean_env):
     # Codex leaves links out of the installed copy, so check what the manifest names in there.
     [path] = codex_home.glob("plugins/cache/**/.codex-plugin/plugin.json")
     manifest, installed = json.loads(path.read_text(encoding="utf-8")), path.parents[1]
-    assert len(list((installed / manifest["skills"]).glob("*/SKILL.md"))) == 11
+    assert len(list((installed / manifest["skills"]).glob("*/SKILL.md"))) == 12
     assert (installed / manifest["hooks"]).is_file()
+
+    # Nobody has approved the hooks in this new Codex home, and the real codex says so.
+    assert "guard is OFF" in _run_codex_setup(installed, tmp_path, {**clean_env, "CODEX_HOME": str(codex_home)})
 
 
 # --- Generator check mode ---
@@ -390,7 +424,7 @@ def test_check_names_a_drifted_file_and_sync_repairs_it(tmp_path, clean_env, nam
 
     assert _sync(repo, clean_env).returncode == 0
     assert _sync(repo, clean_env, "--check").returncode == 0
-    assert len(list((repo / ".agents" / "skills").iterdir())) == 11
+    assert len(list((repo / ".agents" / "skills").iterdir())) == 12
 
 
 def test_check_names_every_manifest_after_a_core_version_change(tmp_path, clean_env):

@@ -16,6 +16,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
+# Skills for the other tools only. They stay out of the core plugin, so Claude Code never loads them.
+ADAPTER_SKILLS = REPO_ROOT / "adapters" / "skills"
+ADAPTER_ONLY_SKILLS = ("firstwright-setup",)
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -36,13 +39,13 @@ def _portable_text(rel_path: Path, raw: str) -> str:
 def expected_skill_files() -> dict[Path, bytes]:
     """Map relative paths under .agents/skills/ to their expected bytes."""
     out: dict[Path, bytes] = {}
-    src_root = PLUGIN_ROOT / "skills"
-    for name in PORTABLE_SKILLS:
-        skill_dir = src_root / name
+    sources = [PLUGIN_ROOT / "skills" / name for name in PORTABLE_SKILLS]
+    sources += [ADAPTER_SKILLS / name for name in ADAPTER_ONLY_SKILLS]
+    for skill_dir in sources:
         for path in sorted(skill_dir.rglob("*")):
             if not path.is_file():
                 continue
-            rel = path.relative_to(src_root)
+            rel = path.relative_to(skill_dir.parent)
             try:
                 text = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
@@ -85,7 +88,7 @@ def sync(check: bool = False) -> list[str]:
 
     if not check and dest_root.is_dir():
         for d in sorted(dest_root.iterdir()):
-            if d.is_dir() and d.name not in PORTABLE_SKILLS:
+            if d.is_dir() and d.name not in (*PORTABLE_SKILLS, *ADAPTER_ONLY_SKILLS):
                 shutil.rmtree(d)
 
     return diffs

@@ -28,8 +28,8 @@ def test_agents_md_is_tool_neutral_and_within_budget():
 def test_agents_skills_have_valid_frontmatter_and_no_claude_namespace():
     skills_root = REPO_ROOT / ".agents" / "skills"
     found = sorted(p.name for p in skills_root.iterdir() if p.is_dir())
-    assert found == sorted(sync_advisory.PORTABLE_SKILLS)
-    for name in sync_advisory.PORTABLE_SKILLS:
+    assert found == sorted([*sync_advisory.PORTABLE_SKILLS, "firstwright-setup"])
+    for name in found:
         skill_md = (skills_root / name / "SKILL.md").read_text(encoding="utf-8")
         assert skill_md.startswith("---\n"), f"{name}: missing YAML frontmatter"
         assert re.search(rf"^name:\s*{re.escape(name)}\s*$", skill_md, re.MULTILINE), f"{name}: name mismatch"
