@@ -19,6 +19,8 @@ import fwlib
 TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress|playwright|__snapshots__|__mocks__|fixtures|testdata|test-utils|[A-Za-z0-9_]+Tests|[A-Za-z0-9_]+UITests)(/|$)")
 TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_test\.(py|go|rb|exs?)$)|(Tests?\.(swift|kt|java|cs)$)|(^conftest\.py$)|(^(playwright|vitest|jest|cypress|karma)\.config\.[cm]?[jt]s$)|(^(jest|vitest)\.setup\.[cm]?[jt]s$)|(^pytest\.ini$)|(\.log$)")
 _ENV_ASSIGN, _CMD_SUB = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)")
+# Quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
+_COMMENT_OR_JOIN = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
 SEPS, REDIRS = {";", "&", "&&", "||", "|", "\n", "(", ")", "`"}, {">", ">>", ">|", "&>", "&>>", "<>"}
@@ -144,9 +146,17 @@ def _sh_c(argv):
 def _split_shell(cmd, depth=0):
     if depth > 4:
         return
+    yield from _read_shell(cmd, "#", depth)
+    # shlex drops the line break after a comment and does not join continued lines. So read the
+    # command as a shell does too; both readings count, which can only add denials.
+    if "#" in cmd or "\\\n" in cmd:
+        yield from _read_shell(_COMMENT_OR_JOIN.sub(lambda m: m.group(1) or "", cmd), "", depth)
+
+
+def _read_shell(cmd, commenters, depth):
     try:
         lx = shlex.shlex(cmd, posix=True, punctuation_chars=";&|><()\n`")
-        lx.whitespace, lx.whitespace_split = " \t\r", True
+        lx.whitespace, lx.whitespace_split, lx.commenters = " \t\r", True, commenters
         raw_tokens = list(lx)
     except ValueError:
         raw_tokens = cmd.split()
@@ -262,6 +272,9 @@ def _check_cmd(argv, redirs, mode, role, cwd, ws, event, env):
     if not (argv := _unwrap(argv)):
         return None
     base, args = os.path.basename(argv[0]), argv[1:]
+    # It takes guard hooks away. Reading the script is fine; the names can also be inside `python3 -c` code.
+    if base not in ("grep", "rg", "sed") and all(any(word in a for a in argv) for word in ("remove_old_install", "--remove")):
+        return "`remove_old_install.py --remove` is blocked for subagents; the main session runs it."
     if base == "git":
         return _check_git(args, mode, cwd, ws, env)
     if base in DEPLOY_CLIS and next((a for a in args if not a.startswith("-")), args[0] if args else "") not in DEPLOY_READ:

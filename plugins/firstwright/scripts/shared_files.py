@@ -128,12 +128,17 @@ def with_section(path, body):
     return text + gap + section + newline
 
 
+def visible(text):
+    """text with every control character written out, so that it cannot act on a terminal or fake a line."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 def unique_keys(pairs):
     """object_pairs_hook for json.loads: refuse a repeated key, which would drop the first value."""
     data = {}
     for key, value in pairs:
         if key in data:
-            raise ValueError(f'the key "{key}" appears twice in one object')
+            raise ValueError(f'the key "{visible(key)}" appears twice in one object')
         data[key] = value
     return data
 
@@ -156,20 +161,26 @@ def _without_own_handlers(groups):
     return kept
 
 
+def read_hooks(path):
+    """The JSON object in a hooks file; empty when there is no file."""
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        data = json.loads(text, object_pairs_hook=unique_keys)
+    except ValueError as exc:
+        raise _refuse(path, f"is not usable JSON ({exc})") from exc
+    if not isinstance(data, dict):
+        raise _refuse(path, "must hold a JSON object at the top level")
+    return data
+
+
 def with_codex_hooks(path, own):
     """The JSON text of a Codex hooks.json: the user's entries, then own's entries once.
 
     own has the same shape as the file: {"hooks": {event: [group, ...]}}.
     """
-    text = _read(path)
-    data = {}
-    if text is not None:
-        try:
-            data = json.loads(text, object_pairs_hook=unique_keys)
-        except ValueError as exc:
-            raise _refuse(path, f"is not usable JSON ({exc})") from exc
-    if not isinstance(data, dict):
-        raise _refuse(path, "must hold a JSON object at the top level")
+    data = read_hooks(path)
     events = data.get("hooks", {})
     if not isinstance(events, dict):
         raise _refuse(path, 'must hold a JSON object under "hooks"')

@@ -683,7 +683,9 @@ def test_verify_refuses_a_probe_that_another_copy_of_firstwright_blocked(box):
     for part in ("adapters/codex", "plugins/firstwright"):
         shutil.copytree(REPO_ROOT / part, box / "other" / part)
     assert _run_guard(box, _open_probe(box), script=box / "other" / "adapters" / "codex" / "codex_guard.py")
-    _assert_not_ready(_setup(box, "verify"), "different copy")
+    proc = _setup(box, "verify")
+    _assert_not_ready(proc, "different copy")
+    assert "old script install" in proc.stdout.split("Next: ")[1]
 
 
 def test_verify_refuses_when_the_probe_file_exists_and_leaves_the_file(box):

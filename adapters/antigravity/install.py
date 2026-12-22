@@ -26,6 +26,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import policy  # noqa: E402
 import portable  # noqa: E402
+import role_files  # noqa: E402
 import shared_files  # noqa: E402
 
 AGY_ROLE_PREFIX = "fw-"
@@ -47,6 +48,24 @@ PRETOOL_MATCHER = (
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---\n?", re.DOTALL)
 _DESC_LINE = re.compile(r"^description:\s*(.*?)\s*$", re.MULTILINE)
+_MODEL_LINE = re.compile(rf"^model: (?:{'|'.join(VALID_MODEL_TIERS)})$".encode(), re.MULTILINE)
+
+# SHA-256 of every role file released without a marker (kept in tests/fixtures/unmarked_antigravity_installs),
+# with "model: inherit" as its model line.
+_OLD_ROLES = frozenset(
+    (
+        "c051becc591eaf6edef6f4a3499c8e868e5ba80bf1a5b4179f65654d9b58e605",
+        "1fbea60a142dfc7ae223cfd2b690f7cca164d3f2bb3f10439e6532fe3eec4c55",
+        "8a210fa89eafb4737d2c73d83347da73a6e8c1fca2b9262f1fefb186eb0d3736",
+        "959e73a93eb01fcc76dcefbb5342b478ae319d9e098b8ba8b372fed9307a5b48",
+        "80fb209f23b07c380e98589129e10f5f74052037c6a2686869932f284e8e8715",
+        "5da93bc968f0653a914dc50aa10eb6238b9dd0a7f4c79fa79371106554a9ac9f",
+        "40286a4fb83d667a77fe853e855b03f84345944796dd7baaf9ad1ae0a394d2f3",
+        "7954e5b55acb70cf59f4676b7c091b9597d12c8e4f7d129df349da41f436568b",
+        "d8e66514d3f42430c3aea5e3ab02e79bda87d21531bf4ad57030880d579c127c",
+        "e7c70696dbe4a915d5f248c89b0dd93962c7eda6d22600fe5b8fb220a5f73b1f",
+    )
+)
 
 
 def _default_user_config_dir() -> Path:
@@ -54,10 +73,14 @@ def _default_user_config_dir() -> Path:
     return (Path(base) if base else Path.home() / ".config") / "firstwright"
 
 
-def _default_agy_user_dir() -> Path:
+def agy_user_dir() -> Path:
+    """The user's Antigravity folder."""
     override = os.environ.get("FIRSTWRIGHT_AGY_USER_DIR", "").strip()
     if override:
-        return Path(override).expanduser().resolve()
+        folder = Path(override).expanduser()
+        if not folder.is_absolute():
+            raise ValueError(f"FIRSTWRIGHT_AGY_USER_DIR must be a full path, not {folder}.")
+        return folder.resolve()
     return (Path.home() / ".gemini" / "config").resolve()
 
 
@@ -255,7 +278,24 @@ def render_agent_markdown(
         body + boundary_note,
         "",
     ]
-    return "\n".join(lines)
+    return role_files.with_marker("\n".join(lines))
+
+
+def role_texts(folder: Path) -> dict[Path, str]:
+    """The path in folder and the current text of every role file, with the inherited model."""
+    return {
+        folder / f"{AGY_ROLE_PREFIX}{role}.md": render_agent_markdown(role, spec, PLUGIN_ROOT / "agents")
+        for role, spec in _load_roles().items()
+    }
+
+
+def role_file_state(path: Path, text: str) -> str:
+    """The state of the role file at path, as role_files.role_file_state describes it."""
+
+    def is_released(data: bytes) -> bool:
+        return role_files.sha256(_MODEL_LINE.sub(b"model: inherit", data, count=1)) in _OLD_ROLES
+
+    return role_files.role_file_state(path, text, is_released)
 
 
 def build_role_hooks_json(role_key: str, adapter_dir: Path | str = ADAPTER_DIR) -> dict:
@@ -446,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         cli_role_models = parse_role_model_args(args.role_model, set(roles_data.keys()))
 
         if args.scope == "user":
-            agy_dir = _default_agy_user_dir()
+            agy_dir = agy_user_dir()
             project_dir = None
             write_agents_md = False
         else:

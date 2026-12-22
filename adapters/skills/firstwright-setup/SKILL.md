@@ -5,21 +5,21 @@ description: "Set up firstwright in any tool other than Claude Code. In Codex: w
 
 # Set up firstwright
 
-This file is `<root>/.agents/skills/firstwright-setup/SKILL.md`, so `<root>` is three folders above the folder that holds it.
+`<root>` is the nearest folder above this file that contains `adapters/codex/setup.py`.
+If there is none, only the skills were copied.
 Follow only the part for the tool you are running in:
 
-- **Codex**, and `<root>/adapters/codex/setup.py` exists: follow "Codex" below.
-- **Codex**, and that script does not exist: only the skills were copied.
-  Say that role limits need the Codex plugin, give the user these two commands, and stop:
+- **Codex**, and `<root>` exists: follow "Codex" below.
+- **Codex**, and there is no `<root>`:
+  say that role limits need the Codex plugin, give the user these two commands, and stop:
 
   ```bash
   codex plugin marketplace add krishgx/firstwright
   codex plugin add firstwright@firstwright
   ```
 
-- **Antigravity**: the plugin brings the roles, the hooks and the policy.
-  If you have the `fw-` roles, say that there is nothing to set up, and stop.
-  If not, give the user `agy plugin install https://github.com/krishgx/firstwright`, and stop.
+- **Antigravity**, and `<root>` exists: follow "Antigravity" below.
+- **Antigravity**, and there is no `<root>`: give the user `agy plugin install https://github.com/krishgx/firstwright`, and stop.
 - **Claude Code**: tell the user to run `/firstwright:setup`, which comes with the Claude Code plugin, and stop.
   If they do not have that command, give them these two first: `/plugin marketplace add krishgx/firstwright` and `/plugin install firstwright@firstwright`.
 - **Any other tool**: follow "Any other tool" below.
@@ -42,7 +42,26 @@ python3 "<root>/adapters/codex/setup.py"
 If it prints an error, pass it on and stop.
 If it says that the guard is OFF, that approval is UNKNOWN or that Codex must be restarted, pass on its steps and stop.
 
-### 2. Test the guard
+### 2. Offer to remove an old script install
+
+Do this only after setup said that the hooks are approved.
+Until then, the old hooks are the only guard.
+
+```bash
+python3 "<root>/adapters/remove_old_install.py" codex
+```
+
+If it prints an error, pass it on and stop.
+If it would remove something, show the user the whole list, ask whether to remove it, and wait for the answer.
+
+- Yes: run the same command with `--remove`.
+  If it refuses or prints an error, pass that on and stop.
+  Otherwise pass on what it says, tell the user to restart Codex and run this setup again, and stop.
+- No: go on.
+
+If it would remove nothing, tell the user about anything it keeps, and go on.
+
+### 3. Test the guard
 
 ```bash
 python3 "<root>/adapters/codex/setup.py" probe
@@ -59,10 +78,31 @@ python3 "<root>/adapters/codex/setup.py" verify
 
 If the verdict asks for one new probe, run this step once more.
 
-### 3. Report
+### 4. Report
 
 Give the user the script's verdict and its next step, unchanged.
 If it is not ready, do not try to get around it.
+
+## Antigravity
+
+An installed plugin brings the roles, the hooks and the policy, so only an old script install can need work.
+That `<root>` exists does not show that the plugin is installed: a clone of firstwright has one too.
+Run this from the user's project folder:
+
+```bash
+python3 "<root>/adapters/remove_old_install.py" antigravity
+```
+
+If it prints an error, pass it on and stop.
+If it would remove something, show the user the whole list, ask whether to remove it, and wait for the answer.
+
+- Yes: run the same command with `--remove`.
+  If it refuses or prints an error, pass that on and stop: without the plugin, the old hooks are the only guard.
+  Otherwise pass on what it says, and tell the user to start a new session.
+- No: say that with the plugin installed, firstwright's hooks run more than once until the old install is gone.
+
+If it would remove nothing, tell the user about anything it keeps.
+Say that an installed plugin needs no other setup, and that `agy plugin list` shows whether it is installed and enabled.
 
 ## Any other tool
 

@@ -546,3 +546,77 @@ def test_shell_separator_inplace_and_ws_root_regressions(repo, cmd):
     assert not run_shell("fullstack-developer", cmd, repo).allowed
     assert not run_shell("surgeon-reviewer", cmd, repo).allowed
 
+
+CLEANUP = "python3 '/a plugin/adapters/remove_old_install.py' codex"
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"{CLEANUP} --remove",
+        "python3 adapters/remove_old_install.py --remove antigravity",
+        "cd adapters && ./remove_old_install.py codex --remove",
+        "env HOME=/x uv run adapters/remove_old_install.py codex --remove",
+        "bash -c 'python3 adapters/remove_old_install.py codex --remove'",
+        "python3 -m adapters.remove_old_install codex --remove",
+        "python3 -c 'import remove_old_install as r; r.main([\"codex\", \"--remove\"])'",
+        f"{CLEANUP} \\\n  --remove",
+    ],
+)
+def test_no_role_may_remove_the_old_install(repo, role, cmd):
+    decision = run_shell(role, cmd, repo)
+    assert not decision.allowed and "remove_old_install.py" in decision.reason
+    assert guard_core.decide(NormalizedEvent("shell", "", False, command=cmd, cwd=str(repo[0])), env=repo[2]).allowed
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_a_role_may_list_the_old_install_and_search_its_script(repo, role):
+    for cmd in (CLEANUP, "grep -n -- --remove adapters/remove_old_install.py", "pytest -q tests/test_remove_old_install.py"):
+        assert run_shell(role, cmd, repo).allowed, cmd
+
+
+def test_a_command_over_two_lines_is_one_command(repo):
+    assert not run_shell("fullstack-developer", "git \\\n  push", repo).allowed
+
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls # list\ngit push",
+        "cd . # go\ngit commit -m x",
+        "# note \\\ngit push",
+        "# build the thing \\\nrm -rf .",
+        "echo a#b \\\n && git push",
+        "echo ${#x} \\\n && git reset --hard",
+        "curl -s http://localhost/x#top \\\n ; git commit -m x",
+        "echo done \\\\\ngit push",
+        "printf %s C:\\\\\ngit commit -m x",
+        "git \\\npush",
+        "git pu\\\nsh",
+        "echo 'it is # not a comment' && git push",
+        'echo "a # b" # c\ngit push',
+        "bash -c 'ls # list\ngit push'",
+        "echo $(ls # list\ngit push)",
+    ],
+)
+def test_comments_and_continued_lines_hide_no_command(repo, command):
+    for role in ALL_ROLES:
+        assert not run_shell(role, command, repo).allowed, (role, command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls # then git push",
+        "# git push\nls",
+        "ls \\\n  -la # git commit -m x",
+        "echo 'git push # later'",
+        "git log --oneline # git push\ngit status",
+        "grep -n '#' README.md",
+    ],
+)
+def test_text_in_comments_and_quotes_is_not_a_command(repo, command):
+    for role in ALL_ROLES:
+        assert run_shell(role, command, repo).allowed, (role, command)

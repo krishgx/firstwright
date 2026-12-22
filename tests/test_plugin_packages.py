@@ -307,11 +307,35 @@ def test_codex_manifest_takes_name_and_version_from_the_core(package):
     assert len(list((package / manifest["skills"]).glob("*/SKILL.md"))) == 12
 
 
+def _root_of(skill: Path) -> Path:
+    """The plugin root by the setup skill's own rule."""
+    assert skill.is_file()
+    return next(folder for folder in skill.parents if (folder / "adapters" / "codex" / "setup.py").is_file())
+
+
+# Codex keeps the skills in .agents/skills. Antigravity copies the link, so there they are in skills.
+@pytest.mark.parametrize(("tool", "skills"), [("codex", ".agents/skills"), ("antigravity", "skills")])
+def test_the_old_install_check_works_from_the_package(package, project, clean_env, tool, skills):
+    root = _root_of(package / skills / "firstwright-setup" / "SKILL.md")
+    assert root == package
+    proc = subprocess.run(
+        [sys.executable, str(root / "adapters" / "remove_old_install.py"), tool],
+        cwd=project,
+        env={**clean_env, "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith("No old ")
+
+
 def _run_codex_setup(plugin: Path, folder: Path, env: dict, *args: str, code: int = 0) -> str:
     """Run the setup script from the plugin root, found from the setup skill's own path."""
-    [skill] = plugin.glob(".agents/skills/firstwright-setup/SKILL.md")
+    root = _root_of(plugin / ".agents" / "skills" / "firstwright-setup" / "SKILL.md")
     proc = subprocess.run(
-        [sys.executable, str(skill.parents[3] / "adapters" / "codex" / "setup.py"), *args],
+        [sys.executable, str(root / "adapters" / "codex" / "setup.py"), *args],
         cwd=folder,
         env=env,
         capture_output=True,

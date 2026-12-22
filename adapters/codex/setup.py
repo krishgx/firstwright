@@ -177,7 +177,7 @@ def verify() -> int:
         step = "run one new probe. If that gives the same answer, restart Codex and run setup again."
     elif probe["denied_by"] != str(install.PLUGIN_ROOT):
         problem = f"a different copy of firstwright blocked the probe: {probe['denied_by']}."
-        step = "restart Codex, then run setup again."
+        step = "restart Codex, then run setup again. If it finds an old script install, let it remove that."
     else:
         print("Ready: the guard blocked the reviewer's probe, so the roles have their limits.")
         return 0

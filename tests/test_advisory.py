@@ -78,6 +78,8 @@ def test_setup_skill_covers_every_kind_of_tool():
         "scripts/add_policy.py",
         "context.fileName",  # Gemini CLI and Aider do not read AGENTS.md until the user sets it
         "read: AGENTS.md",
+        'python3 "<root>/adapters/remove_old_install.py" codex',
+        'python3 "<root>/adapters/remove_old_install.py" antigravity',
     ):
         assert command in text
 
