@@ -85,6 +85,26 @@ def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
     assert "invalid value 'bogus'" in out
 
 
+def test_tracker_check_uses_the_saved_option_when_the_skill_command_has_no_option_env(run_script, sandbox, tmp_path):
+    claude = sandbox.home / ".claude"
+    (claude / "plugins").mkdir(parents=True)
+    addon = "firstwright-mintask@firstwright"
+    (claude / "settings.json").write_text(json.dumps({"enabledPlugins": {addon: False}}), encoding="utf-8")
+    (claude / "plugins" / "installed_plugins.json").write_text(
+        json.dumps({"version": 2, "plugins": {addon: [{"scope": "user", "installPath": str(tmp_path / "addon")}]}}),
+        encoding="utf-8",
+    )
+    # Hooks get the options in their environment; the doctor's shell command does not.
+    session = {"hook_event_name": "SessionStart", "session_id": "S1", "source": "startup"}
+    run_script("session_start.py", session, options={"tracker": "mintask"})
+
+    out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", "--session", "S1", "--json")
+    checks = {c["id"]: c for c in json.loads(out)["checks"]}
+    assert "  tracker: mintask" in checks["options"]["lines"]
+    assert any(line.startswith("Tracker warning: the tracker option is `mintask`") for line in checks["policy"]["lines"])
+    assert checks["policy"]["status"] == "warn"
+
+
 def test_doctor_does_not_scan_claude_projects_folder(run_script, sandbox, tmp_path):
     projects = sandbox.home / ".claude" / "projects"
     projects.mkdir(parents=True)

@@ -143,12 +143,15 @@ def _check_policy(installed):
     return (WARN if slot_warns else status), lines
 
 
-def _check_options(beats, session):
+def _load_options(beats, session):
+    """Export the options a hook last recorded: skill commands do not get them from Claude Code."""
     chosen = [r for r in beats.values() if session and r.get("session_id") == session] or list(beats.values())
-    if chosen:
-        latest = max(chosen, key=lambda r: float(r.get("time") or 0))
-        for k, v in (latest.get("options") or {}).items():
-            os.environ.setdefault(f"CLAUDE_PLUGIN_OPTION_{k.upper()}", str(v))
+    latest = max(chosen, key=lambda r: float(r.get("time") or 0), default={})
+    for k, v in (latest.get("options") or {}).items():
+        os.environ.setdefault(f"CLAUDE_PLUGIN_OPTION_{k.upper()}", str(v))
+
+
+def _check_options():
     lines, status = ["Options:"], OK
     for key, spec in fwlib.load_roles()["options"].items():
         raw = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
@@ -179,9 +182,10 @@ def main(argv=None):
     elif (not os.environ.get("CLAUDE_PLUGIN_DATA") or "$" in os.environ["CLAUDE_PLUGIN_DATA"]) and (found := default_data_dir()):
         os.environ["CLAUDE_PLUGIN_DATA"] = str(found)
     beats, installed = fwlib.read_heartbeats(), slotlib.Installed(args.transcript)
+    _load_options(beats, session)
     version = json.loads((fwlib.plugin_root() / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version", "unknown")
     specs = [("claude_version", _check_claude(args.claude_version)), ("python", _check_python()),
-             ("hooks", _check_hooks(session, beats)), ("policy", _check_policy(installed)), ("options", _check_options(beats, session))]
+             ("hooks", _check_hooks(session, beats)), ("policy", _check_policy(installed)), ("options", _check_options())]
     checks = [{"id": cid, "status": st, "lines": lines} for cid, (st, lines) in specs]
     print(json.dumps({"plugin_version": version, "checks": checks}, indent=2) if args.json else
           "\n\n".join("\n".join(lines) for lines in [[f"firstwright doctor (plugin {version})"]] + [c["lines"] for c in checks]))
