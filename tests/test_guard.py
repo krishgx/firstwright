@@ -247,6 +247,52 @@ def test_developer_allows_non_protected_agents_paths(repo, path):
         assert d.allowed, f"fullstack-developer should allow {cmd!r}, got: {d.reason}"
 
 
+@pytest.mark.parametrize("path", (".codex/hooks.json", ".codex/config.toml", ".codex/agents/fw-surgeon-reviewer.toml"))
+def test_codex_project_config_is_protected(repo, path):
+    for kind in ("edit", "write"):
+        d = run_edit("fullstack-developer", path, repo, kind=kind)
+        assert not d.allowed and "protected" in d.reason.lower(), (kind, d.reason)
+    for role in ALL_ROLES:
+        for cmd in (f"echo x > {path}", f"rm -f {path}", f"git add {path}", "rm -rf .codex"):
+            assert not run_shell(role, cmd, repo).allowed, (role, cmd)
+
+
+@pytest.mark.parametrize("path", (".codex/skills/mine/SKILL.md", "adapters/codex/hooks.json", "agents/a.md", "config.toml"))
+def test_developer_can_edit_project_files_that_look_like_codex_config(repo, path):
+    assert run_edit("fullstack-developer", path, repo).allowed
+    assert run_shell("fullstack-developer", f"echo x > {path}", repo).allowed
+
+
+CODEX_PLUGIN = "plugins/cache/firstwright/firstwright/0.5.0"
+
+
+@pytest.mark.parametrize("moved", (False, True), ids=("home-is-the-project", "codex-home-in-the-project"))
+@pytest.mark.parametrize(
+    "path",
+    (
+        "hooks.json",
+        "config.toml",
+        "agents/fw-surgeon-reviewer.toml",
+        f"{CODEX_PLUGIN}/adapters/codex/codex_guard.py",
+        f"{CODEX_PLUGIN}/adapters/codex/hooks.json",
+        f"{CODEX_PLUGIN}/.codex-plugin/plugin.json",
+    ),
+)
+def test_codex_home_inside_the_workspace_is_protected(repo, moved, path):
+    proj, _, env = repo
+    codex_home = proj / ("codex-home" if moved else ".codex")
+    env = {**env, "CODEX_HOME": str(codex_home)} if moved else {**env, "HOME": str(proj)}
+    events = (
+        NormalizedEvent("edit", "fullstack-developer", True, paths=(str(codex_home / path),), cwd=str(proj)),
+        NormalizedEvent("shell", "fullstack-developer", True, command=f"rm -rf '{codex_home / path}'", cwd=str(proj)),
+    )
+    for event in events:
+        d = guard_core.decide(event, env=env)
+        assert not d.allowed and "protected" in d.reason.lower(), (event, d.reason)
+    own_file = NormalizedEvent("edit", "fullstack-developer", True, paths=("src/app.py",), cwd=str(proj))
+    assert guard_core.decide(own_file, env=env).allowed
+
+
 def test_guard_core_hardening_paths_workspace_and_empty_paths(repo, tmp_path):
     import getpass
 

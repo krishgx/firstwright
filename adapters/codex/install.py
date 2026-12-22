@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -22,12 +23,17 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import policy  # noqa: E402
+import portable  # noqa: E402
 import shared_files  # noqa: E402
 
 CODEX_ROLE_PREFIX = "fw-"
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---\n?", re.DOTALL)
 _DESC_LINE = re.compile(r'^description:\s*"?(.*?)"?\s*$', re.MULTILINE)
+
+
+def _load_roles() -> dict[str, dict]:
+    return json.loads((PLUGIN_ROOT / "roles.json").read_text(encoding="utf-8"))["roles"]
 
 
 def _toml_basic(text: str) -> str:
@@ -55,7 +61,10 @@ def parse_agent_markdown(path: Path) -> tuple[str, str]:
 
 def render_agent_toml(role_key: str, role_spec: dict, agents_dir: Path) -> str:
     agent_md = agents_dir / f"{role_key}.md"
-    desc, body = parse_agent_markdown(agent_md)
+    roles = _load_roles()
+    desc, body = (
+        portable.portable_names(text, roles, CODEX_ROLE_PREFIX) for text in parse_agent_markdown(agent_md)
+    )
     name = f"{CODEX_ROLE_PREFIX}{role_key}"
     desc = desc or f"firstwright {role_key} role"
     guard_spec = role_spec.get("guard") or {}
@@ -72,10 +81,11 @@ def render_agent_toml(role_key: str, role_spec: dict, agents_dir: Path) -> str:
     )
 
 
-def build_hooks_json(adapter_dir: Path | None = None) -> dict:
-    ad = (adapter_dir or ADAPTER_DIR).resolve()
-    guard_cmd = f'python3 "{ad / "codex_guard.py"}"'
-    hooks_cmd = f'python3 "{ad / "codex_hooks.py"}"'
+def build_hooks_json(adapter_dir: Path | str = ADAPTER_DIR, env: str = "") -> dict:
+    """Codex hooks. adapter_dir and env (shell assignments) go into the commands as given."""
+    python = f"{env} python3" if env else "python3"
+    guard_cmd = f'{python} "{os.path.join(adapter_dir, "codex_guard.py")}"'
+    hooks_cmd = f'{python} "{os.path.join(adapter_dir, "codex_hooks.py")}"'
     return {
         "hooks": {
             "SessionStart": [
@@ -118,7 +128,7 @@ def install(
     include_security: bool = True,
     write_agents_md: bool = False,
 ) -> list[Path]:
-    roles_data = json.loads((PLUGIN_ROOT / "roles.json").read_text(encoding="utf-8"))["roles"]
+    roles_data = _load_roles()
 
     # Read and check the files the user also writes before writing anything.
     hooks_path = codex_dir / "hooks.json"

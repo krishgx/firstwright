@@ -46,8 +46,7 @@ def _translate_agent_type(raw: object) -> str | None:
         return fwlib.PLUGIN_PREFIX + name[len(CODEX_ROLE_PREFIX):]
     if name.startswith(fwlib.PLUGIN_PREFIX):
         return name
-    roles = fwlib.load_roles()["roles"]
-    return (fwlib.PLUGIN_PREFIX + name) if name in roles else None
+    return None  # a bare role name is the user's own agent
 
 
 def _read_trimmed(path: Path, cap: int | None = None) -> str:

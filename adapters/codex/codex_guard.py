@@ -33,7 +33,10 @@ _INTERACTIVE_SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "python", "py
 
 
 def resolve_role(agent_type: object, roles: dict) -> str | None:
-    """Map Codex agent_type (`fw-<role>`, `firstwright:<role>`, or `<role>`) to a role key."""
+    """Map Codex agent_type (`fw-<role>` or `firstwright:<role>`) to a role key.
+
+    A bare role name is the user's own agent, which the guard must leave alone.
+    """
     if not isinstance(agent_type, str) or not agent_type.strip():
         return None
     raw = agent_type.strip()
@@ -41,7 +44,7 @@ def resolve_role(agent_type: object, roles: dict) -> str | None:
         if raw.startswith(prefix):
             cand = raw[len(prefix):]
             return cand if cand in roles else None
-    return raw if raw in roles else None
+    return None
 
 
 def extract_patch_paths(patch_text: str) -> tuple[str, ...]:

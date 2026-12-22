@@ -32,4 +32,5 @@ npx skills add krishgx/firstwright
 - **Role identity**: Live-verified on `codex-cli 0.170.0`: Codex sends `agent_id` and `agent_type` matching the custom TOML `name` (`fw-fullstack-developer`, `fw-surgeon-reviewer`, `fw-test-automator`, `fw-ui-designer`, `fw-security-reviewer`) inside subagent `PreToolUse` hooks.
 - **Fail-closed wrapper**: Because Codex fails open on non-zero hook exits, `codex_guard.py` catches malformed input and unexpected errors for subagents and emits explicit `permissionDecision: "deny"` with exit code `0`.
 - **Interactive shells**: Because `write_stdin` skips `PreToolUse`, `codex_guard.py` blocks launching bare interactive shells/REPLs inside subagents.
+- **Installing the plugin from a local folder**: Codex copies the whole folder into its plugin cache, including git-ignored files such as `.env` and private notes. Use a local folder only for development, and install from a clean export of the tracked files.
 - **Not a sandbox**: Use Codex's native `--sandbox` for untrusted repositories.

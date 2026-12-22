@@ -23,14 +23,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 
 # Folders that hold only generated files, so anything else in them is reported as extra.
-GENERATED_DIRS = (".antigravity-plugin", "agents")
-# Relative links, by path. Tools copy a linked folder into the installed plugin as a real one.
+# .agents/plugins is not listed: a project can keep its own plugins there.
+GENERATED_DIRS = (".antigravity-plugin", ".codex-plugin", "agents")
+# Relative links, by path. Antigravity copies a linked folder into the installed plugin as a real one.
 LINKS = {"skills": ".agents/skills"}
 
 # Antigravity runs role hooks from agents/hooks/ and root hooks from the plugin root. It
 # ignores a hook that exits non-zero, so a wrong path here silently turns the guard off.
 AGY_FROM_ROLE_HOOKS = "../../adapters/antigravity"
 AGY_FROM_ROOT = "./adapters/antigravity"
+
+# Codex runs hooks through a shell with PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT both set to this
+# repository's root. The core reads CLAUDE_PLUGIN_ROOT as its own folder, so each command resets it.
+CODEX_ADAPTER = "${PLUGIN_ROOT}/adapters/codex"
+CODEX_HOOK_ENV = 'CLAUDE_PLUGIN_ROOT="${PLUGIN_ROOT}/plugins/firstwright"'
 
 
 def _load_adapter(tool: str) -> ModuleType:
@@ -46,18 +52,48 @@ def _json(data: dict) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
-def antigravity_files() -> dict[str, str]:
-    agy = _load_adapter("antigravity")
+def _manifest(tool: str) -> dict[str, str]:
+    """The manifest fields every tool shares, with name and version from the core plugin."""
     core = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    roles = json.loads((PLUGIN_ROOT / "roles.json").read_text(encoding="utf-8"))["roles"]
-    manifest = {
+    return {
         "name": core["name"],
         "version": core["version"],
         "description": (
-            "Orchestrated multi-agent workflow for Antigravity: a developer, reviewers, "
+            f"Orchestrated multi-agent workflow for {tool}: a developer, reviewers, "
             "a tester and a designer with a shared policy and a tool guard."
         ),
     }
+
+
+def codex_files() -> dict[str, str]:
+    codex = _load_adapter("codex")
+    hooks = "adapters/codex/hooks.json"
+    # Name both paths. Codex leaves links out of the installed plugin, so ./skills would be missing,
+    # and the root hooks.json is Antigravity's.
+    manifest = {**_manifest("Codex"), "skills": "./.agents/skills/", "hooks": f"./{hooks}"}
+    marketplace = {
+        "name": manifest["name"],
+        "interface": {"displayName": manifest["name"]},
+        "plugins": [
+            {
+                "name": manifest["name"],
+                "source": {"source": "local", "path": "./"},
+                "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+                "category": "Productivity",
+            }
+        ],
+    }
+    return {
+        ".codex-plugin/plugin.json": _json(manifest),
+        ".agents/plugins/marketplace.json": _json(marketplace),
+        hooks: _json(codex.build_hooks_json(CODEX_ADAPTER, CODEX_HOOK_ENV)),
+    }
+
+
+def antigravity_files() -> dict[str, str]:
+    agy = _load_adapter("antigravity")
+    roles = json.loads((PLUGIN_ROOT / "roles.json").read_text(encoding="utf-8"))["roles"]
+    manifest = _manifest("Antigravity")
     files = {
         ".antigravity-plugin/plugin.json": _json(manifest),
         "hooks.json": _json({"firstwright": agy.build_root_firstwright_hooks(AGY_FROM_ROOT)}),
@@ -71,7 +107,7 @@ def antigravity_files() -> dict[str, str]:
 
 def expected_files() -> dict[str, str]:
     """Every generated file as path to text. A new tool adds its files here."""
-    return antigravity_files()
+    return {**antigravity_files(), **codex_files()}
 
 
 def sync(check: bool = False) -> list[str]:

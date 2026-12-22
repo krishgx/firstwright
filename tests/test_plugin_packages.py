@@ -22,7 +22,7 @@ ROLES = ("fullstack-developer", "surgeon-reviewer", "test-automator", "ui-design
 
 
 def _copy_package(dest: Path, *, keep_links: bool = False) -> Path:
-    """Copy what a commit of this tree would hold; tools copy a linked folder as a real one."""
+    """Copy what a commit of this tree would hold; Antigravity copies a linked folder as a real one."""
     listed = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=REPO_ROOT,
@@ -169,6 +169,8 @@ def test_antigravity_manifest_takes_name_and_version_from_the_core(package):
 
 def test_generated_files_have_no_personal_content_or_em_dashes(package):
     files = [package / "hooks.json", package / ".antigravity-plugin" / "plugin.json"]
+    files += [package / ".codex-plugin" / "plugin.json", package / "adapters" / "codex" / "hooks.json"]
+    files += [package / ".agents" / "plugins" / "marketplace.json"]
     files += [p for p in (package / "agents").rglob("*") if p.is_file()]
     for path in files:
         text = path.read_text(encoding="utf-8")
@@ -190,6 +192,138 @@ def test_antigravity_validates_the_repository_root(clean_env):
     counts = report["components"]
     assert (counts["agents"], counts["skills"], counts["hooks"]) == (5, 11, 1)
     assert '"severity": "error"' not in json.dumps(report)
+
+
+# --- Codex hooks ---
+
+
+def _codex_hooks(package: Path) -> dict[str, str]:
+    """Event to command, from the hooks file the Codex manifest names."""
+    manifest = json.loads((package / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    hooks = json.loads((package / manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
+    return {event: handler["command"] for event, [group] in hooks.items() for handler in group["hooks"]}
+
+
+def _run_codex_hook(package: Path, project: Path, env: dict, event: str, **fields) -> dict:
+    """Run a hook the way Codex does. No output means Codex goes ahead."""
+    env = {**env, "PLUGIN_ROOT": str(package), "CLAUDE_PLUGIN_ROOT": str(package)}
+    payload = {"session_id": "s1", "cwd": str(project), "hook_event_name": event, **fields}
+    proc = subprocess.run(
+        _codex_hooks(package)[event],
+        shell=True,
+        cwd=project,
+        env=env,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)["hookSpecificOutput"] if proc.stdout.strip() else {}
+
+
+def _codex_shell(command: str) -> dict:
+    return {"tool_name": "Bash", "tool_input": {"command": command}}
+
+
+CODEX_PATCH = {
+    "tool_name": "apply_patch",
+    "tool_input": {"command": "*** Begin Patch\n*** Add File: src/app.py\n+x = 1\n*** End Patch"},
+}
+CODEX_SPAWN = {"tool_name": "spawn_agent", "tool_input": {"agent_type": "fw-surgeon-reviewer", "message": "Review it."}}
+
+
+def test_every_codex_hook_command_runs(package, project, clean_env):
+    assert set(_codex_hooks(package)) == {"SessionStart", "PreToolUse", "SubagentStart", "SubagentStop"}
+    for event in _codex_hooks(package):
+        role = {} if event == "SessionStart" else {"agent_id": "a1", "agent_type": "fw-fullstack-developer"}
+        _run_codex_hook(package, project, clean_env, event, **role, **_codex_shell("git status"))
+
+
+@pytest.mark.parametrize(
+    ("role", "call", "denied"),
+    [
+        ("surgeon-reviewer", _codex_shell("echo x > src/app.py"), True),
+        ("surgeon-reviewer", CODEX_PATCH, True),
+        ("security-reviewer", _codex_shell("echo x > src/app.py"), True),
+        ("security-reviewer", CODEX_PATCH, True),
+        ("fullstack-developer", _codex_shell("git commit -m x"), True),
+        ("fullstack-developer", _codex_shell("echo x > src/app.py"), False),
+        ("fullstack-developer", CODEX_PATCH, False),
+        (None, CODEX_SPAWN, False),
+    ],
+)
+def test_codex_guard_decides_by_role(package, project, clean_env, role, call, denied):
+    who = {"agent_id": "a1", "agent_type": f"fw-{role}"} if role else {}
+    out = _run_codex_hook(package, project, clean_env, "PreToolUse", **who, **call)
+    if denied:
+        assert out["permissionDecision"] == "deny"
+        assert "BLOCKED" in out["permissionDecisionReason"]
+    else:
+        assert out == {}
+
+
+def test_codex_guard_leaves_the_users_own_agents_alone(package, project, clean_env):
+    who = {"agent_id": "a1", "agent_type": "security-reviewer"}
+    assert _run_codex_hook(package, project, clean_env, "PreToolUse", **who, **_codex_shell("git commit -m x")) == {}
+
+
+def test_codex_session_start_returns_the_policy(package, project, clean_env):
+    out = _run_codex_hook(package, project, clean_env, "SessionStart")
+    assert "# firstwright orchestration policy" in out["additionalContext"]
+
+
+def test_codex_subagent_start_returns_the_project_memory(package, project, clean_env):
+    (project / ".firstwright").mkdir()
+    (project / ".firstwright" / "project.md").write_text("Uses Postgres.\n", encoding="utf-8")
+    role = {"agent_id": "a1", "agent_type": "fw-fullstack-developer"}
+    out = _run_codex_hook(package, project, clean_env, "SubagentStart", **role)
+    assert "Uses Postgres." in out["additionalContext"]
+
+
+# --- Codex manifest and install ---
+
+
+def test_codex_manifest_takes_name_and_version_from_the_core(package):
+    core = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    manifest = json.loads((package / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert (manifest["name"], manifest["version"]) == (core["name"], core["version"])
+    assert len(list((package / manifest["skills"]).glob("*/SKILL.md"))) == 11
+
+
+@pytest.mark.skipif(shutil.which("codex") is None, reason="codex CLI not installed")
+def test_codex_installs_the_plugin_with_two_commands(tmp_path, clean_env):
+    package = _copy_package(tmp_path / "first wright", keep_links=True)
+    codex_home = tmp_path / "codex home"
+    codex_home.mkdir()
+
+    def codex(*args: str) -> str:
+        proc = subprocess.run(
+            ["codex", "plugin", *args],
+            env={**clean_env, "CODEX_HOME": str(codex_home)},
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return proc.stdout
+
+    codex("marketplace", "add", str(package))
+    codex("add", "firstwright@firstwright")
+
+    core = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    [row] = [line for line in codex("list").splitlines() if line.startswith("firstwright@firstwright")]
+    assert "installed" in row and "not installed" not in row
+    assert core["version"] in row.split()
+
+    # Codex leaves links out of the installed copy, so check what the manifest names in there.
+    [path] = codex_home.glob("plugins/cache/**/.codex-plugin/plugin.json")
+    manifest, installed = json.loads(path.read_text(encoding="utf-8")), path.parents[1]
+    assert len(list((installed / manifest["skills"]).glob("*/SKILL.md"))) == 11
+    assert (installed / manifest["hooks"]).is_file()
 
 
 # --- Generator check mode ---
@@ -225,10 +359,9 @@ def _replace_link(path: Path) -> None:
     shutil.copytree(path.parent / ".agents" / "skills", path)
 
 
-def _bump_core_version(path: Path) -> None:
-    core = path.parents[1] / "plugins" / "firstwright" / ".claude-plugin" / "plugin.json"
-    data = json.loads(core.read_text(encoding="utf-8"))
-    core.write_text(json.dumps({**data, "version": "99.0.0"}), encoding="utf-8")
+def _drifted(proc: subprocess.CompletedProcess) -> list[str]:
+    assert proc.returncode == 1
+    return [line.split()[1] for line in proc.stderr.splitlines() if line.startswith("  - ")]
 
 
 @pytest.mark.parametrize(
@@ -240,7 +373,11 @@ def _bump_core_version(path: Path) -> None:
         ("agents/hooks/fw-surgeon-reviewer.hooks.json", Path.unlink),
         ("agents/fw-extra.md", _add),
         (".antigravity-plugin/extra.json", _add),
-        (".antigravity-plugin/plugin.json", _bump_core_version),
+        (".codex-plugin/plugin.json", _edit),
+        (".codex-plugin/extra.json", _add),
+        (".agents/plugins/marketplace.json", Path.unlink),
+        ("adapters/codex/hooks.json", _edit),
+        ("adapters/codex/hooks.json", Path.unlink),
         ("skills", Path.unlink),
         ("skills", _replace_link),
     ],
@@ -249,13 +386,29 @@ def test_check_names_a_drifted_file_and_sync_repairs_it(tmp_path, clean_env, nam
     repo = _copy_package(tmp_path / "repo", keep_links=True)
     change(repo / name)
 
-    proc = _sync(repo, clean_env, "--check")
-    assert proc.returncode == 1
-    assert [line.split()[1] for line in proc.stderr.splitlines() if line.startswith("  - ")] == [name]
+    assert _drifted(_sync(repo, clean_env, "--check")) == [name]
 
     assert _sync(repo, clean_env).returncode == 0
     assert _sync(repo, clean_env, "--check").returncode == 0
     assert len(list((repo / ".agents" / "skills").iterdir())) == 11
+
+
+def test_check_names_every_manifest_after_a_core_version_change(tmp_path, clean_env):
+    repo = _copy_package(tmp_path / "repo", keep_links=True)
+    core = repo / "plugins" / "firstwright" / ".claude-plugin" / "plugin.json"
+    data = json.loads(core.read_text(encoding="utf-8"))
+    core.write_text(json.dumps({**data, "version": "99.0.0"}), encoding="utf-8")
+    manifests = [".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json"]
+    assert _drifted(_sync(repo, clean_env, "--check")) == manifests
+
+
+def test_sync_keeps_other_plugins_in_the_shared_plugins_folder(tmp_path, clean_env):
+    repo = _copy_package(tmp_path / "repo", keep_links=True)
+    mine = repo / ".agents" / "plugins" / "mine" / "plugin.json"
+    _add(mine)
+    assert _sync(repo, clean_env, "--check").returncode == 0
+    assert _sync(repo, clean_env).returncode == 0
+    assert mine.is_file()
 
 
 def test_check_ignores_finder_files(tmp_path, clean_env):

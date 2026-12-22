@@ -73,6 +73,12 @@ def test_install_generates_valid_codex_agents_and_hooks(tmp_path):
     hooks = json.loads((target / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     assert set(hooks) == {"SessionStart", "PreToolUse", "SubagentStart", "SubagentStop"}
 
+    # Role text uses the names that exist in Codex
+    agents = {p.stem: p.read_text(encoding="utf-8") for p in (target / ".codex" / "agents").glob("*.toml")}
+    assert not [name for name, text in agents.items() if "firstwright:" in text]
+    assert "(default `test-first`)" in agents["fw-fullstack-developer"]
+    assert "fw-security-reviewer" in agents["fw-surgeon-reviewer"]
+
     # Optional role filtering
     target2 = tmp_path / "proj2"
     target2.mkdir()

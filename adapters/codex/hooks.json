@@ -1,0 +1,49 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CLAUDE_PLUGIN_ROOT=\"${PLUGIN_ROOT}/plugins/firstwright\" python3 \"${PLUGIN_ROOT}/adapters/codex/codex_hooks.py\" session-start",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CLAUDE_PLUGIN_ROOT=\"${PLUGIN_ROOT}/plugins/firstwright\" python3 \"${PLUGIN_ROOT}/adapters/codex/codex_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CLAUDE_PLUGIN_ROOT=\"${PLUGIN_ROOT}/plugins/firstwright\" python3 \"${PLUGIN_ROOT}/adapters/codex/codex_hooks.py\" subagent-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CLAUDE_PLUGIN_ROOT=\"${PLUGIN_ROOT}/plugins/firstwright\" python3 \"${PLUGIN_ROOT}/adapters/codex/codex_hooks.py\" subagent-stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

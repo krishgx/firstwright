@@ -84,6 +84,11 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
         os.path.join(ws, ".mcp.json"), os.path.join(ws, ".agents", "hooks.json"),
         os.path.join(ws, ".agents", "agents"), os.path.join(ws, ".agents", "mcp_config.json"),
         os.path.join(ws, ".agents", "plugins", "firstwright"),
+    ] + [
+        # The project's Codex folder and the user's, which holds the installed plugin and its guard.
+        os.path.join(folder, name)
+        for folder in (os.path.join(ws, ".codex"), env.get("CODEX_HOME") or os.path.join(home, ".codex"))
+        for name in ("hooks.json", "config.toml", "agents", "plugins")
     ] + [_expand(env[k], cwd, env) for k in ("CLAUDE_PLUGIN_DATA", "FIRSTWRIGHT_AGY_USER_DIR") if env.get(k)]
     exp_roots = [p for r in roots for p in (os.path.abspath(r), os.path.realpath(r))]
     ws_cands = {os.path.normpath(p).replace("\\", "/").lower() for p in (os.path.abspath(ws), os.path.realpath(ws))}
