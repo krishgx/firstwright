@@ -100,7 +100,7 @@ MISTAKES = {
         "Git mutation `git push`",
     ),
     "worktree judged as the main project": (
-        [("ws = _own_ws(os.path.realpath(full), real_ws)", "ws = real_ws")],
+        [("own = _own_ws(os.path.realpath(full), real_ws)", "own = real_ws")],
         '".firstwright/worktrees/M1-2/src/app.py"',
         "test-automator may only write test files",
     ),
