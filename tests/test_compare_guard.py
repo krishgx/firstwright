@@ -1,5 +1,6 @@
 """scripts/compare_guard.py: a guard change that allows a refused command must fail."""
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -34,13 +35,12 @@ def plugin_copy(folder, *changes):
 
 @pytest.fixture(scope="module")
 def ask_once():
-    """compare_guard.ask, but the current guard answers the same cases only once, to save time."""
+    """compare_guard.ask, but the same guard answers the same cases only once, to save time."""
     ask, known = compare_guard.ask, {}
 
     def cached(plugin, project, cases, roles):
-        if plugin != PLUGIN_ROOT:
-            return ask(plugin, project, cases, roles)
-        key = (tuple(cases), tuple(roles))
+        guard = tuple((plugin / name).read_bytes() for name in ("scripts/guard_core.py", "roles.json"))  # all that `compare` changes
+        key = (guard, tuple(cases), tuple(roles))
         if key not in known:
             known[key] = ask(plugin, project, cases, roles)
         return known[key]
@@ -48,10 +48,18 @@ def ask_once():
     return cached
 
 
+@pytest.fixture(scope="module")
+def project():
+    """One temp project for all tests, because a guard only judges and never changes it."""
+    with compare_guard.temp_project() as folder:
+        yield folder
+
+
 @pytest.fixture
-def compare(tmp_path, capsys, monkeypatch, ask_once):
+def compare(tmp_path, capsys, monkeypatch, ask_once, project):
     """Compare the current guard with a changed copy; returns the exit code and the output."""
     monkeypatch.setattr(compare_guard, "ask", ask_once)
+    monkeypatch.setattr(compare_guard, "temp_project", lambda: contextlib.nullcontext(project))
 
     def run(*changes, intended=(), args=()):
         listed = tmp_path / "intended.json"
@@ -75,6 +83,20 @@ def few_cases(monkeypatch):
 def one_command(monkeypatch):
     """The real ways of writing and the real paths, but one blocked command, to save time."""
     monkeypatch.setattr(guard_cases, "BLOCKED", ["git push"])
+
+
+@pytest.fixture
+def only_ways(monkeypatch, one_command):
+    """The real ways of writing one blocked command, and nothing else."""
+    monkeypatch.setattr(guard_cases, "RULES", [])
+    monkeypatch.setattr(guard_cases, "PATHS", [])
+
+
+@pytest.fixture
+def only_rules_and_paths(monkeypatch, one_command):
+    """The real rules, and edits of the real paths. Of the commands for a path only `git add`."""
+    for name, value in {"HEREDOCS": [], "WAYS": ["CMD"], "PATH_COMMANDS": ["git add PATH"]}.items():
+        monkeypatch.setattr(guard_cases, name, value)
 
 
 # --- the mistakes that the check must catch, with the real cases --------------
@@ -108,14 +130,15 @@ MISTAKES = {
 
 
 @pytest.mark.parametrize("mistake", MISTAKES)
-def test_a_known_mistake_fails_and_names_a_fitting_case(one_command, compare, mistake):
+def test_a_known_mistake_fails_and_names_a_fitting_case(request, compare, mistake):
+    request.getfixturevalue("only_rules_and_paths" if "worktree" in mistake else "only_ways")
     changes, case, reason = MISTAKES[mistake]
     code, out = compare(*changes)
     assert code == 1
     assert case in out and reason in out
 
 
-def test_a_guard_that_crashes_fails_even_where_the_command_was_allowed(one_command, compare):
+def test_a_guard_that_crashes_fails_even_where_the_command_was_allowed(only_ways, compare):
     code, out = compare(("    if i >= len(args):\n        return None\n", "    if 'status' in args:\n        raise KeyError('oops')\n    if i >= len(args):\n        return None\n"))
     assert code == 1
     assert '"git status"' in out and "KeyError: 'oops'" in out
@@ -127,11 +150,10 @@ def test_no_change_passes(compare):
     assert "Nothing that was refused is allowed now" in out
 
 
-def test_every_blocked_command_is_refused_when_written_plainly():
+def test_every_blocked_command_is_refused_when_written_plainly(project):
     """Otherwise its cases would compare nothing."""
     cases = [("shell", command) for command in guard_cases.BLOCKED + guard_cases.RULES]
-    with compare_guard.temp_project() as project:
-        answers = compare_guard.ask(PLUGIN_ROOT, project, cases, ["surgeon-reviewer"])
+    answers = compare_guard.ask(PLUGIN_ROOT, project, cases, ["surgeon-reviewer"])
     assert [case for (case, _), (verdict, _) in answers.items() if verdict != "refused"] == []
 
 
@@ -141,24 +163,23 @@ TABLES = (
 
 
 @pytest.mark.parametrize("table", TABLES)
-def test_every_entry_of_a_guard_table_has_a_case_that_would_miss_it(monkeypatch, table):
+def test_every_entry_of_a_guard_table_has_a_case_that_would_miss_it(monkeypatch, project, table):
     """When this fails, add a plain command for the entry to RULES in guard_cases.py."""
     commands = guard_cases.RULES + [way.replace("CMD", "git push") for way in guard_cases.WAYS]
     entries, missed = getattr(guard_core, table), []
-    with compare_guard.temp_project() as project:
-        env = {**compare_guard.fixed_env(project.parent), "CLAUDE_PLUGIN_ROOT": str(project.parent / "plugin")}
+    env = {**compare_guard.fixed_env(project.parent), "CLAUDE_PLUGIN_ROOT": str(project.parent / "plugin")}
 
-        def refused(command, role):
-            return not guard_core.decide(guard_core.NormalizedEvent("shell", role, True, command=command, cwd=str(project)), env=env).allowed
+    def refused(command, role):
+        return not guard_core.decide(guard_core.NormalizedEvent("shell", role, True, command=command, cwd=str(project)), env=env).allowed
 
-        for entry in entries:
-            words = entry if isinstance(entry, tuple) else (entry,)
-            asked = [(command, role) for command in commands if all(word in command for word in words) for role in ("surgeon-reviewer", "fullstack-developer")]
-            before = [case for case in asked if refused(*case)]
-            monkeypatch.setattr(guard_core, table, entries - {entry})
-            if all(refused(*case) for case in before):
-                missed.append(entry)
-            monkeypatch.setattr(guard_core, table, entries)
+    for entry in entries:
+        words = entry if isinstance(entry, tuple) else (entry,)
+        asked = [(command, role) for command in commands if all(word in command for word in words) for role in ("surgeon-reviewer", "fullstack-developer")]
+        before = [case for case in asked if refused(*case)]
+        monkeypatch.setattr(guard_core, table, entries - {entry})
+        if all(refused(*case) for case in before):
+            missed.append(entry)
+        monkeypatch.setattr(guard_core, table, entries)
     assert missed == []
 
 
@@ -173,7 +194,7 @@ RULE_MISTAKES = {
 }
 
 
-def test_rules_that_are_gone_fail(one_command, compare):
+def test_rules_that_are_gone_fail(only_rules_and_paths, compare):
     """All in one run, to save time: each rule has cases that no other one refuses."""
     code, out = compare(*((old, new) for old, new, _ in RULE_MISTAKES.values()))
     assert code == 1

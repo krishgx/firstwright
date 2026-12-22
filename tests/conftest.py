@@ -18,6 +18,17 @@ SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 _PASSTHROUGH = ("PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL")
 
 
+def fake_command(path, script):
+    """Put a command at path that runs this script, by the interpreter in its first line.
+
+    The command is a link to one shared program: macOS checks every new program file when it first
+    runs, one at a time and for about 0.3 seconds each.
+    """
+    path.with_name(f"{path.name}.script").write_text(script, encoding="utf-8")
+    path.unlink(missing_ok=True)
+    path.symlink_to(Path(__file__).with_name("fake_command"))
+
+
 @dataclass
 class ScriptResult:
     code: int

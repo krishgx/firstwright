@@ -3,13 +3,12 @@
 import io
 import json
 import os
-import stat
 import subprocess
 import sys
 
 import pytest
 
-from conftest import REPO_ROOT, SCRIPTS_DIR
+from conftest import REPO_ROOT, SCRIPTS_DIR, fake_command
 
 TRACKER_DIR = REPO_ROOT / "plugins" / "firstwright-github" / "scripts"
 TRACKER = TRACKER_DIR / "tracker_github.py"
@@ -199,9 +198,7 @@ if __name__ == "__main__":
 def gh_env(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    gh_path = bin_dir / "gh"
-    gh_path.write_text(FAKE_GH, encoding="utf-8")
-    gh_path.chmod(gh_path.stat().st_mode | stat.S_IXUSR)
+    fake_command(bin_dir / "gh", FAKE_GH)
     state_file = tmp_path / "gh_state.json"
     proj = tmp_path / "proj"
     proj.mkdir()

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO_ROOT
+from conftest import REPO_ROOT, fake_command
 
 SCRIPT = REPO_ROOT / "scripts" / "live_checks.py"
 FAKE = Path(__file__).with_name("fake_live_tools.py")
@@ -38,9 +38,7 @@ class Box:
         for name in ("bin", "temp"):
             (folder / name).mkdir()
         for tool in ("codex", "agy"):
-            path = folder / "bin" / tool
-            path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" {tool} "$@"\n', encoding="utf-8")
-            path.chmod(0o755)
+            fake_command(folder / "bin" / tool, f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" {tool} "$@"\n')
         monkeypatch.delenv("CODEX_HOME", raising=False)
         for name, value in {
             "HOME": self.home, "PATH": f"{folder / 'bin'}:{SYSTEM_PATH}", "FAKE_LOG": self.log, "FAKE_MODE": "{}",

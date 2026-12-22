@@ -2,11 +2,10 @@
 
 import json
 import os
-import stat
 import subprocess
 import sys
 
-from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR
+from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR, fake_command
 
 NONE_SCRIPT = SCRIPTS_DIR / "tracker_none.py"
 MINTASK_SCRIPT = REPO_ROOT / "plugins" / "firstwright-mintask" / "scripts" / "tracker_mintask.py"
@@ -143,9 +142,7 @@ def test_merge_worktree_moves_ticket_to_in_review_and_fails_open_without_ref(san
 def test_tracker_sync_works_with_mintask_and_fails_open_without_ref(run_script, sandbox, tmp_path):
     bin_dir = tmp_path / "mtbin"
     bin_dir.mkdir()
-    shim = bin_dir / "mt"
-    shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n')
-    shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+    fake_command(bin_dir / "mt", f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n')
     sandbox.project_config.mkdir(parents=True, exist_ok=True)
     (sandbox.project_config / "config.json").write_text(json.dumps({"mintask": {"project": "FW"}}))
 

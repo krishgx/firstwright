@@ -103,7 +103,7 @@ def temp_project():
 
 def ask(plugin, project, cases, roles):
     """{(case, role): (verdict, reason)} from the guard in plugin, asked in processes of its own."""
-    count = min(os.cpu_count() or 2, 5, len(cases))  # more processes only wait for the file system
+    count = min(os.cpu_count() or 2, 5, 1 + len(cases) // 200)  # more processes only wait for the file system
     command = [sys.executable, str(Path(__file__).resolve()), "--answer", str(Path(plugin).resolve())]
 
     def run(part):

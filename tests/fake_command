@@ -1,0 +1,4 @@
+#!/bin/sh
+# Every fake command in the tests is a link to this file, and runs the script beside the link.
+IFS= read -r first < "$0.script"
+exec ${first#??} "$0.script" "$@"

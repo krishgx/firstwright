@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import fake_command
+
 SCRIPT = Path(__file__).resolve().parent.parent / "plugins" / "firstwright" / "scripts" / "merge_worktree.py"
 BRANCH = "agent-work"
 
@@ -420,17 +422,16 @@ def test_worktree_that_moves_during_the_merge_is_rolled_back(repo, tmp_path, git
     real = shutil.which("git", path=git_env.get("PATH"))
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    wrapper = bindir / "git"
     # The agent commits again just as the edits are applied to main.
-    wrapper.write_text(
+    fake_command(
+        bindir / "git",
         "#!/bin/sh\n"
         'case " $* " in *" apply "*)\n'
         '  case " $* " in *" --check "*|*" --reverse "*) ;;\n'
         f'    *) "{real}" -C "{r.wt}" commit -q --allow-empty -m late ;; esac ;;\n'
         "esac\n"
-        f'exec "{real}" "$@"\n'
+        f'exec "{real}" "$@"\n',
     )
-    wrapper.chmod(0o755)
     git_env["PATH"] = f"{bindir}{os.pathsep}{git_env.get('PATH', '')}"
     (r.wt / "b.txt").write_text("changed\n")
     (r.wt / "n.txt").write_text("new\n")

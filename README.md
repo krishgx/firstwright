@@ -321,7 +321,7 @@ Your addenda in `~/.config/firstwright/` and any `.firstwright/` project folders
 ## Development
 
 ```bash
-python3 -m pytest -q                         # unit and process tests
+python3 -m pytest -q -n auto                 # unit and process tests, side by side (needs pytest-xdist)
 ruff check .                                 # lint
 claude plugin validate --strict .            # marketplace; repeat for each folder in plugins/
 claude plugin test plugins/firstwright-panel # panel tests
