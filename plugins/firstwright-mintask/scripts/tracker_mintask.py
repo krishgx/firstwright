@@ -1,7 +1,8 @@
 """The mintask ticket tracker: the firstwright tracker contract on a mintask board.
 
 Every operation runs the mintask CLI with --json and maps its replies back to the
-contract's ticket shape (refs, not mintask keys; notes as dated strings). The
+contract's ticket shape (refs, not mintask keys; notes as dated strings). A ticket
+made on the board has no ref, so its board key (like FW-96) stands in for one. The
 project key is `mintask.project` in the merged firstwright config, where the
 project's `.firstwright/config.json` wins over the user's
 `~/.config/firstwright/config.json` (or `$XDG_CONFIG_HOME/firstwright/`).
@@ -147,9 +148,15 @@ def mt(*args, text=None):
         raise TrackerError(f"mt {args[0]} gave a reply that is not JSON") from None
 
 
+def is_board_key(key, ref):
+    """True for this project's own ticket keys, like FW-96."""
+    return re.fullmatch(rf"{key}-[0-9]+", ref) is not None
+
+
 def ticket_id(key, ref):
+    """The id mt takes. Tickets made on the board have no ref, so `public` shows their board key."""
     check_ref(ref)
-    return f"{key}:{ref}"
+    return ref if is_board_key(key, ref) else f"{key}:{ref}"
 
 
 def check_ref(value, what="ref"):
@@ -235,6 +242,8 @@ def prepare(data, key):
         if unknown:
             raise TrackerError(f"unknown ticket field(s): {', '.join(unknown)}")
         check_ref(raw.get("ref"))
+        if is_board_key(key, raw["ref"]):
+            raise TrackerError(f"invalid ref {raw['ref']!r}: it reads as a {key} board key; pick another ref")
         if raw["ref"] in seen:
             raise TrackerError(f"ticket {raw['ref']} appears twice in the import")
         seen.add(raw["ref"])
