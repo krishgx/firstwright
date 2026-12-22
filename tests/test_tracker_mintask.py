@@ -319,6 +319,50 @@ def test_show_maps_keys_back_to_refs(tracker, chain):
     }
 
 
+@pytest.fixture
+def board_ticket(tracker, mt, chain):
+    """A ticket made on the board itself: it has no ref, only its board key."""
+    state = json.loads(mt.state.read_text())
+    project = state["projects"]["FW"]
+    row = dict.fromkeys(project["tickets"][0]) | {
+        "number": project["next"], "kind": "task", "title": "Made on the board", "body": "",
+        "status": "backlog", "blocked_by": [], "notes": [],
+    }
+    project["next"] += 1
+    project["tickets"].append(row)
+    mt.state.write_text(json.dumps(state))
+    return f"FW-{row['number']}"
+
+
+def test_every_operation_takes_the_board_key_that_backlog_lists(tracker, mt, board_ticket):
+    listed = json.loads(tracker("backlog", "--json").stdout)
+    assert [t["ref"] for t in listed] == [board_ticket]
+    mt.log.unlink()
+    url = "https://github.com/acme/app/pull/7"
+    for args in (["show", board_ticket], ["move", board_ticket, "todo"], ["note", board_ticket, "Hi."], ["link-pr", board_ticket, url]):
+        result = tracker(*args, "--json")
+        assert result.returncode == 0, result.stderr
+        shown = json.loads(result.stdout)
+        assert (shown["ref"], shown["title"]) == (board_ticket, "Made on the board")
+    assert (shown["status"], shown["pr_url"], len(shown["notes"])) == ("todo", url, 1)
+    assert {c["argv"][1] for c in mt.calls()} == {board_ticket}
+
+
+@pytest.mark.parametrize("ref", ["FW-x", "FW-1a", "AB-1"])
+def test_refs_that_only_resemble_a_board_key_stay_refs(tracker, mt, ref):
+    create(tracker, dict(MILESTONE, ref=ref))
+    result = tracker("show", ref, "--json")
+    assert result.returncode == 0, result.stderr
+    assert mt.calls()[-1]["argv"][1] == f"FW:{ref}"
+
+
+def test_create_refuses_a_ref_that_reads_as_a_board_key(tracker, mt):
+    result = tracker("create", "-", stdin=import_json(MILESTONE, ticket("FW-1")))
+    assert result.returncode == 1
+    assert "'FW-1'" in result.stderr and "board key" in result.stderr
+    assert mt.calls() == []
+
+
 def test_unknown_status_is_refused_before_mt_runs(tracker, mt, chain):
     result = tracker("move", "M3-1", "finished")
     assert result.returncode == 1

@@ -39,6 +39,8 @@ The board's project key is `mintask.project` in the firstwright config; the proj
 | Show one ticket (read-only) | `show REF` | `mt show KEY:REF --json` |
 
 - `FILE` is the contract's import JSON (or `-` for stdin); its `project` may be left out, and if given it must match the saved key.
+- A ticket made on the board itself has no ref: the lists show its board key (like `FW-96`), and every command takes that key as `REF`.
+  `create` refuses new refs that look like one.
 - `create` refuses when any ref already exists on the board, because `mt import` would overwrite it; pick a new milestone id and try again.
 - Add `--json` to any command for the contract's ticket shape: refs (not mintask keys) in `parent` and `blocked_by`, and `notes` as `YYYY-MM-DD: text` strings.
 
