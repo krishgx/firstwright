@@ -24,6 +24,8 @@ _SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\
 # $'...' text, or quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
 _COMMENT_OR_JOIN = re.compile(r"""\$'(?:\\.|[^'\\])*'|('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
 _HEREDOC = re.compile(r"((?<!<)<<-?[ \t]*(['\"]?)([\w.-]+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|$)", re.DOTALL)
+# Quoted heredoc text that `cat` or `python` takes: group 1 up to the text, then the text. No pipe or substitution before it.
+_SAVED_TEXT = re.compile(r"^((?:[^\n|()`]*[;&][ \t]*)?(?:cat|python3?)\b[^\n|;&<()`]*<<-?[ \t]*(['\"])([\w.-]+)\2[^\n|;&<()`]*\n)(.*?)(?=^[ \t]*\3[ \t]*$)", re.DOTALL | re.MULTILINE)
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # a command follows
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
@@ -168,6 +170,7 @@ def _sh_c(argv):
 def _split_shell(cmd, depth=0):
     if depth > 4:
         return
+    cmd = _SAVED_TEXT.sub(lambda m: m[1] + m[4].replace(">", " "), cmd)  # an arrow in saved text writes no file
     yield from _read_shell(cmd, "#", depth)
     # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and
     # heredoc text for real ones. So read the command as a shell does too, with and without its heredoc text,
@@ -200,18 +203,11 @@ def _read_shell(cmd, commenters, depth):
                 subs.extend(_sh_c(_unwrap(argv)))
                 yield argv, redirs
             argv, redirs, i = [], [], i + 1
-        elif t == "<&":
-            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
-            i += 2 if i + 1 < len(tokens) else 1
-        elif t == ">&":
-            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
-            if i + 1 < len(tokens) and tokens[i + 1] != "-" and not tokens[i + 1].isdigit():
-                redirs.append(tokens[i + 1])
-            i += 2 if i + 1 < len(tokens) else 1
-        elif t in REDIRS:
-            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
-            redirs.extend([tokens[i + 1]] if i + 1 < len(tokens) else [])
-            i += 2 if i + 1 < len(tokens) else 1
+        elif t in ("<&", ">&") or t in REDIRS:
+            argv, target = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv, tokens[i + 1 : i + 2]
+            if t in REDIRS or (t == ">&" and target and target[0] != "-" and not target[0].isdigit()):
+                redirs.extend(target)
+            i += 1 + len(target)
         else:
             subs.extend(_CMD_SUB.findall(t))
             argv.append(t)

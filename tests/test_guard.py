@@ -799,6 +799,51 @@ def test_ordinary_loops_and_multi_line_text_stay_allowed(repo, command):
         assert run_shell(role, command, repo).allowed, (role, command)
 
 
+SAVED_SCRIPT = """import { test } from "vitest";
+// a note
+const add = (a: number) => new Map([[a, `${a}`]]);
+export const load = async () => { await add(1); };
+"""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"cat > /tmp/probe.ts <<'EOF'\n{SAVED_SCRIPT}EOF",
+        f'cat <<"EOF" > /tmp/probe.ts\n{SAVED_SCRIPT}EOF',
+        f"mkdir -p /tmp/a && cat > /tmp/a/probe.ts <<'E'\n{SAVED_SCRIPT}E\nnode /tmp/a/probe.ts",
+        f"cat > /tmp/a.ts <<'A'\n{SAVED_SCRIPT}A\ncat > /tmp/b.ts <<'B'\n{SAVED_SCRIPT}B",
+        "python3 -I - <<'EOF'\nassert 2 > 1\nprint('(a) => b')\nEOF",
+    ],
+)
+def test_an_arrow_in_saved_text_is_not_a_file_write(repo, command):
+    for role in ALL_ROLES:
+        assert run_shell(role, command, repo).allowed, (role, command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > README.md <<'EOF'\na => b\nEOF",
+        "cat <<'EOF' > README.md\na => b\nEOF",
+        "cat > /tmp/a.ts <<'EOF'\na => b\nEOF\necho x > README.md",
+        "cat > /tmp/a.ts <<'EOF' ; echo x > README.md\na => b\nEOF",
+        "bash <<'EOF'\necho x > README.md\nEOF",
+        "cat <<'EOF' | bash\necho x > README.md\nEOF",
+        "cat <<'EOF' |\necho x > README.md\nEOF\nbash",
+        "bash -c \"$(cat <<'EOF'\necho x > README.md\nEOF\n)\"",
+        "bash <(cat <<'EOF'\necho x > README.md\nEOF\n)",
+        "echo cat; bash <<'EOF'\necho x > README.md\nEOF",
+        "cat <<EOF\n$(echo x > README.md)\nEOF",
+        "echo \"cat <<'EOF'\n\" ; echo x > README.md\necho 'EOF'",
+        "ls # cat <<'EOF'\necho x > README.md\nEOF",
+    ],
+)
+def test_a_real_write_around_saved_text_is_still_refused(repo, command):
+    for role in ("surgeon-reviewer", "security-reviewer"):
+        assert not run_shell(role, command, repo).allowed, (role, command)
+
+
 VARIABLE_HINT = "the guard cannot read shell variables"
 
 
