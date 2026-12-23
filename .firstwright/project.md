@@ -16,8 +16,8 @@ Claude Code is the reference runtime; Codex and Antigravity install the repo roo
 - Trackers implement all six operations in `trackers/contract.md`.
 
 ## Checks
-`python3 -m pytest -q -n auto`, `ruff check .`, `claude plugin validate --strict .` (and each `plugins/*`), `claude plugin test plugins/firstwright-panel`.
+The commands are in `README.md`, Development; validate each `plugins/*` too.
 `scripts/smoke.py` runs real Claude sessions: on demand only.
 
 ## Docs
-`README.md` (options, support matrix), `adapters/*/README.md`, `plugins/firstwright/trackers/contract.md`.
+`README.md` (install, skills), `docs/{configuration,support,guard,development}.md`, `adapters/*/README.md`, `plugins/firstwright/trackers/contract.md`.
