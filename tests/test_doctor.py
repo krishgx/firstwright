@@ -1,6 +1,7 @@
 """Tests for slim 5-check doctor.py (<= 200 lines, CLAUDE_CODE_SESSION_ID fallback, zero transcript scan)."""
 
 import json
+import re
 import subprocess
 
 from conftest import SCRIPTS_DIR
@@ -124,3 +125,34 @@ def test_doctor_runs_cleanly_on_stock_python39_if_present(tmp_path):
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
     assert len(data["checks"]) == 5
+
+
+def test_doctor_says_when_the_files_no_longer_fit_together(run_script, tmp_path, sandbox):
+    sandbox.project_config.mkdir(parents=True, exist_ok=True)
+    (sandbox.project_config / "policy.md").write_text("r" * 600, encoding="utf-8")
+    out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337")
+    assert "of 9,500 chars: ok." in out
+
+    (sandbox.project_config / "project.md").write_text("p" * 1_900, encoding="utf-8")
+    (sandbox.project_config / "taste.md").write_text("t" * 1_400, encoding="utf-8")
+    data = json.loads(run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", "--json"))
+    [check] = [check for check in data["checks"] if check["id"] == "policy"]
+    assert check["status"] == "warn"
+    assert any("not enough room" in line and "taste.md" in line for line in check["lines"])
+    [total] = [line for line in check["lines"] if line.startswith("Session start: ")]
+    needed, over = (int(number.replace(",", "")) for number in re.findall(r"needs ([\d,]+) of 9,500 chars, ([\d,]+) too many", total)[0])
+    assert needed - over == 9_500
+
+
+def test_doctor_counts_the_warnings_that_every_session_shows(run_script, tmp_path, sandbox):
+    """They take room too. Without them the doctor said ok, and the next session was short of room."""
+    sandbox.project_config.mkdir(parents=True, exist_ok=True)
+    sandbox.user_config.mkdir(parents=True, exist_ok=True)
+    (sandbox.user_config / "taste.md").write_text("u" * 1_600, encoding="utf-8")
+    (sandbox.project_config / "project.md").write_text("p" * 2_000, encoding="utf-8")
+    run_script("session_start.py", {"session_id": "s0", "source": "startup"})  # announces the install
+    for size in range(1_700, 2_100, 20):
+        (sandbox.project_config / "policy.md").write_text("r" * size, encoding="utf-8")
+        message = run_script("session_start.py", {"session_id": "s1", "source": "startup"}).json.get("systemMessage", "")
+        doctor = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337")
+        assert ("not enough room" in message) is ("too many" in doctor), size

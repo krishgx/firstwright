@@ -7,7 +7,6 @@ process defaults to its code page, so a missing explicit UTF-8 shows up here too
 
 import json
 import os
-import stat
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR
+from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR, fake_command
 
 MINTASK_SCRIPT = REPO_ROOT / "plugins" / "firstwright-mintask" / "scripts" / "tracker_mintask.py"
 NONE_SCRIPT = SCRIPTS_DIR / "tracker_none.py"
@@ -53,9 +52,7 @@ def plant_mt(folder):
         shim = folder / "mt.cmd"
         shim.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
     else:
-        shim = folder / "mt"
-        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
-        shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+        fake_command(folder / "mt", f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
 
 
 def base_env(sandbox, **extra):

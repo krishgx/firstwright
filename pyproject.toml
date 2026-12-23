@@ -1,5 +1,5 @@
 # Test and lint configuration only. The plugin itself is stdlib-only Python;
-# pytest and ruff are dev-only dependencies.
+# pytest, pytest-xdist and ruff are dev-only dependencies.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

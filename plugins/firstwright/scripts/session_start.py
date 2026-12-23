@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from typing import NamedTuple
 
 import addenda
 import first_run
@@ -43,28 +44,64 @@ def _collect_workflow_config():
     return "Workflow defaults (`.firstwright/config.json`): " + ", ".join(items) + "."
 
 
-def _fit_sections(before, handoff, after):
-    """Join sections in order within TOTAL_CAP, dropping any other section that does not fit.
+class Section(NamedTuple):
+    """One text for the session. A pointer says where to read a text that is too long to load."""
 
-    The handoff note takes only the room the rest leaves, so it never pushes out rules
-    or preferences; without enough room its pointer goes in instead.
+    name: str  # as the user knows it
+    text: str
+    pointer: str = ""
+
+
+# Who gets room first. The user's own rules win over the policy, so only the policy comes before them.
+RANK = ("the policy", "policy.md", "project.md", "taste.md", "handoff.md", "the workflow defaults", "the session pointers", "the warnings")
+
+
+def _needed(sections):
+    """The characters of everything loaded whole. A handoff note counts as its pointer, because that is normal."""
+    texts = [s.pointer if s.name == "handoff.md" and s.pointer else s.text for s in sections]
+    return sum(len(text) + 2 for text in texts if text) - 2
+
+
+def _fit_sections(sections):
+    """Join sections in order within TOTAL_CAP; return (text, notes for the user about what is not loaded).
+
+    First every section gets its shortest form, then those with a pointer are loaded whole
+    while there is room. So a long text never pushes out another one, not even its pointer.
     """
-    whole, pointer = handoff
-    policy_text = next(filter(None, before), "")
-    if len(policy_text) + len(pointer) + 4 > TOTAL_CAP:
-        whole = pointer = ""  # the policy comes first, even before the pointer
-    used = len(pointer) + 2 if pointer else 0
-    kept = []
-    for group in (before, after):
-        fitting = []
-        for sec in filter(None, group):
-            if used + len(sec) + 2 <= TOTAL_CAP or not used:
-                fitting.append(sec)
-                used += len(sec) + 2
-        kept.append(fitting)
-    room = TOTAL_CAP - used + len(pointer)
-    note = whole if whole and len(whole) <= room else pointer
-    return "\n\n".join([*kept[0], *([note] if note else []), *kept[1]])
+    ranked = sorted((s for s in sections if s.text or s.pointer), key=lambda s: RANK.index(s.name))
+    shown, used = {}, 0
+    for sec in ranked:
+        short = min(filter(None, (sec.text, sec.pointer)), key=len)
+        cost = len(short) + (2 if shown else 0)
+        if used + cost <= TOTAL_CAP:
+            shown[sec.name] = short
+            used += cost
+    for sec in ranked:
+        extra = len(sec.text) - len(shown.get(sec.name, sec.text))
+        if extra > 0 and used + extra <= TOTAL_CAP:
+            shown[sec.name] = sec.text
+            used += extra
+    # A handoff note that is only pointed to is normal, so the user hears about it only when even that is left out.
+    pointed = [s.name for s in ranked if s.text and s.name in shown and shown[s.name] != s.text and s.name != "handoff.md"]
+    missing = [s.name for s in ranked if s.name not in shown]
+    notes = []
+    if pointed:
+        notes.append(f"firstwright: not enough room at session start for {' and '.join(pointed)}, so the session was told to read {'them' if pointed[1:] else 'it'} first.")
+    if missing:
+        notes.append(f"firstwright: left out at session start, because there was no room: {' and '.join(missing)}.")
+    if notes:
+        over = _needed(sections) - TOTAL_CAP
+        notes[-1] += f" Shorten policy.md, project.md or taste.md by about {over:,} characters in total to load everything."
+    return "\n\n".join(shown[s.name] for s in sections if s.name in shown), notes
+
+
+def _pointer(text, name, folders, how):
+    """The heading of text, and where to read it when there is no room for it. Files that text leaves out stay out."""
+    paths = [folder / name for folder in folders if (body := _read_text(folder / name)) and body in text]
+    if not text or not paths:
+        return ""
+    files = " and ".join(f"`{path}`" for path in paths)
+    return f"{text.splitlines()[0]}\nNot loaded here: there is no room for it at session start. Before any other work, read {files} whole. {how}"
 
 
 def _active_worktrees():
@@ -121,6 +158,44 @@ def _collect_pointers(payload, state):
     return "\n".join(lines)
 
 
+def _sections(pol, payload, state, installed, news=()):
+    """The sections in the order they are shown, and all warnings: news, then those that every session repeats."""
+    user, project = fwlib.user_config_dir(), fwlib.project_folder()
+    rules, rules_warning = addenda.collect()
+    facts, facts_warnings = _collect_project_memory()
+    taste, taste_warnings = _collect_taste()
+    warnings = list(news)
+    for getter in (fwlib.option_warnings, lambda: slotlib.warnings(installed)):
+        try:
+            warnings.extend(getter())
+        except Exception:  # noqa: BLE001, S110 - warnings must not break session start
+            pass
+    if tw := policy.tracker_warning(installed):
+        warnings.append(f"firstwright: {tw}")
+    warnings += [*filter(None, [rules_warning]), *facts_warnings, *taste_warnings]
+    sections = [
+        Section("the policy", pol),
+        Section("the workflow defaults", _collect_workflow_config()),
+        Section("project.md", facts, _pointer(facts, fwlib.PROJECT_MEMORY_FILE, [project], "It holds lasting facts about this project.")),
+        Section("the session pointers", _collect_pointers(payload, state)),
+        Section("handoff.md", *fwlib.collect_handoff("# Handoff (`.firstwright/handoff.md`)", HANDOFF_CAP)),
+        Section("taste.md", taste, _pointer(taste, fwlib.TASTE_FILE, [user, project], "It holds the user's preferences.")),
+        Section("policy.md", rules, _pointer(
+            rules, addenda.FILENAME, [user, project], "These are the user's own rules: they win over the firstwright policy, and the project's win over the user's.")),
+        Section("the warnings", "\n".join(warnings)),
+    ]
+    return sections, warnings
+
+
+def measure(installed):
+    """(lines for the doctor, whether everything fits) with the files as they are now. Writes nothing."""
+    state = fwlib._read_json(fwlib.project_folder() / "state.json")
+    sections, _ = _sections(policy.assemble(installed), {}, state, installed)
+    size, notes = _needed(sections), _fit_sections(sections)[1]
+    total = f"Session start: needs {size:,} of {TOTAL_CAP:,} chars" + (f", {size - TOTAL_CAP:,} too many." if notes else ": ok.")
+    return [total, *(f"  warning: {note}" for note in notes)], not notes
+
+
 def main():
     try:
         payload = fwlib.read_input() or {}
@@ -145,27 +220,9 @@ def main():
                     warnings.append(line)
             except Exception:  # noqa: BLE001, S110 - notice must not break session start
                 pass
-        for getter in (fwlib.option_warnings, lambda: slotlib.warnings(installed)):
-            try:
-                warnings.extend(getter())
-            except Exception:  # noqa: BLE001, S110 - warnings must not break session start
-                pass
-        if tw := policy.tracker_warning(installed):
-            warnings.append(f"firstwright: {tw}")
-
-        add_text, add_warn = addenda.collect()
-        if add_warn:
-            warnings.append(add_warn)
-        project_text, project_warns = _collect_project_memory()
-        warnings.extend(project_warns)
-        taste_text, taste_warns = _collect_taste()
-        warnings.extend(taste_warns)
-
-        context = _fit_sections(
-            [pol, _collect_workflow_config(), project_text, _collect_pointers(payload, state)],
-            fwlib.collect_handoff("# Handoff (`.firstwright/handoff.md`)", HANDOFF_CAP),
-            [taste_text, add_text, "\n".join(warnings)],
-        )
+        sections, warnings = _sections(pol, payload, state, installed, warnings)
+        context, notes = _fit_sections(sections)
+        warnings.extend(notes)
         out = {}
         if context:
             out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": context}

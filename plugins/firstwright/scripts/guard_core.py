@@ -123,6 +123,12 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
 
 
 def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
+    why = _refuse_write(raw, mode, role, spec, cwd, ws, event, env)
+    unknown = why and event.tool_kind == "shell" and "$" in raw.replace("${HOME}", "").replace("$HOME", "")
+    return f"{why} (the guard cannot read shell variables: write out the full path)" if unknown else why
+
+
+def _refuse_write(raw, mode, role, spec, cwd, ws, event, env):
     if raw == "/dev/null":
         return None
     if _protected(raw, cwd, ws, env):
@@ -133,11 +139,9 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
     if mode == "readonly":
         return f"{role} is read-only and cannot write outside temp/scratch: {raw}"
     real_ws = os.path.realpath(ws)
-    if any(not (_under(c, ws) or _under(c, real_ws)) for c in (os.path.abspath(full), os.path.realpath(full))):
-        return f"Cannot write outside the project workspace or inside .git: {raw}"
-    ws = _own_ws(os.path.realpath(full), real_ws)  # every rule below is about the project that holds the file
-    rel = os.path.relpath(os.path.realpath(full), ws).replace("\\", "/")
-    if rel.lower() == ".git" or rel.lower().startswith(("..", ".git/")):
+    own = _own_ws(os.path.realpath(full), real_ws)  # every rule below is about the project that holds the file
+    rel = os.path.relpath(os.path.realpath(full), own).replace("\\", "/")
+    if any(not (_under(c, ws) or _under(c, real_ws)) for c in (os.path.abspath(full), os.path.realpath(full))) or rel.lower() == ".git" or rel.lower().startswith(("..", ".git/")):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
     if mode == "designdocs":
         folders = [f.strip("/") for f in spec.get("folders", []) if f]
@@ -147,7 +151,7 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
         if TEST_DIR.search(rel) or TEST_FILE.search(posixpath.basename(rel)):
             return None
         try:
-            if os.path.exists(os.path.join(ws, ".git")) and subprocess.run(["git", "-C", ws, "check-ignore", "-q", "--", rel], capture_output=True, timeout=3, check=False).returncode == 0:
+            if os.path.exists(os.path.join(own, ".git")) and subprocess.run(["git", "-C", own, "check-ignore", "-q", "--", rel], capture_output=True, timeout=3, check=False).returncode == 0:
                 return None
         except (OSError, subprocess.TimeoutExpired):
             pass

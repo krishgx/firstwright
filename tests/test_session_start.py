@@ -8,6 +8,7 @@ from conftest import SCRIPTS_DIR
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import session_start
+from session_start import Section
 
 
 def _start(run_script, source="startup", session_id="s1", **kwargs):
@@ -135,7 +136,102 @@ def test_handoff_never_pushes_out_later_sections(run_script, sandbox):
 def test_handoff_pointer_never_pushes_out_the_policy():
     pointer = "P" * 250
     for size in (5_500, 9_200, 9_400, 9_498):
-        ctx = session_start._fit_sections(["L" * size], ("", pointer), ["w" * 50])
+        ctx, _ = session_start._fit_sections([Section("the policy", "L" * size), Section("handoff.md", "", pointer), Section("the warnings", "w" * 50)])
         assert "L" * size in ctx
         assert (pointer in ctx) is (size <= 9_200)
         assert len(ctx) <= 9_500
+
+
+def _files(sandbox, user_policy="", **files):
+    sandbox.project_config.mkdir(parents=True, exist_ok=True)
+    for name, body in files.items():
+        (sandbox.project_config / f"{name}.md").write_text(body, encoding="utf-8")
+    if user_policy:
+        sandbox.user_config.mkdir(parents=True, exist_ok=True)
+        (sandbox.user_config / "policy.md").write_text(user_policy, encoding="utf-8")
+
+
+def _start_context(run_script):
+    out = _start(run_script)
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert len(ctx) <= 9_500
+    return ctx, out.get("systemMessage", "")
+
+
+def test_the_users_rules_load_when_the_notes_are_long(run_script, sandbox):
+    """Every file is within its own limit here, and the rules used to be dropped without a message."""
+    _files(sandbox, project="Fact. " + "p" * 1_894, taste="Taste. " + "t" * 1_393, policy="My rule. " + "r" * 591)
+    ctx, message = _start_context(run_script)
+    assert "My rule. " + "r" * 591 in ctx
+    for name, start in (("project.md", "Fact. "), ("taste.md", "Taste. ")):
+        loaded = start in ctx
+        assert loaded or str(sandbox.project_config / name) in ctx
+        assert (name in message.split("Shorten")[0]) is not loaded
+    assert "Fact. " not in ctx or "Taste. " not in ctx  # there is not enough room for both
+    assert "characters in total to load everything" in message
+
+
+def test_every_file_at_its_limit_is_loaded_or_named(run_script, sandbox):
+    _files(sandbox, user_policy="Mine. " + "u" * 1_994, project="p" * 2_000, taste="t" * 1_500, policy="r" * 2_000, handoff="h" * 2_400)
+    ctx, message = _start_context(run_script)
+    for path in (sandbox.user_config / "policy.md", *(sandbox.project_config / f"{name}.md" for name in ("policy", "project", "taste", "handoff"))):
+        assert path.read_text(encoding="utf-8") in ctx or str(path) in ctx, path
+    assert "win over the firstwright policy" in ctx
+    assert "policy.md" in message
+
+
+def test_files_that_fit_cause_no_message(run_script, sandbox):
+    _start(run_script)  # the first start announces the install
+    _files(sandbox, project="Fact.", taste="Taste.", policy="My rule.")
+    ctx, message = _start_context(run_script)
+    assert all(text in ctx for text in ("Fact.", "Taste.", "My rule."))
+    assert "room" not in message and "Not loaded here" not in ctx
+
+
+def test_the_rules_come_first_when_there_is_room_for_one():
+    sections = [Section("the policy", "L" * 7_000), Section("project.md", "p" * 2_000, "P"), Section("taste.md", "t" * 1_400, "T"), Section("policy.md", "r" * 2_000, "R")]
+    ctx, notes = session_start._fit_sections(sections)
+    assert ctx == "\n\n".join(["L" * 7_000, "P", "T", "r" * 2_000])
+    [note] = notes
+    assert "project.md and taste.md" in note and "policy.md and" not in note
+
+
+def test_a_section_with_no_room_at_all_is_named():
+    ctx, notes = session_start._fit_sections([Section("the policy", "L" * 9_400), Section("the workflow defaults", "c" * 200), Section("policy.md", "r" * 500, "R" * 300)])
+    assert ctx == "L" * 9_400
+    assert "policy.md" in " ".join(notes) and "the workflow defaults" in " ".join(notes)
+
+
+def test_project_memory_is_pointed_to_when_the_rules_need_its_room(run_script, sandbox):
+    _files(sandbox, project="Fact. " + "p" * 1_994, policy="My rule. " + "r" * 2_400)
+    ctx, message = _start_context(run_script)
+    assert "My rule. " in ctx and "Fact. " not in ctx
+    assert str(sandbox.project_config / "project.md") in ctx and "project.md" in message.split("Shorten")[0]
+
+
+def test_a_handoff_note_without_room_stays_silent(run_script, sandbox):
+    _start(run_script)  # the first start announces the install
+    _files(sandbox, project="p" * 1_900, handoff="NOTE-START " + "h" * 2_400)
+    ctx, message = _start_context(run_script)
+    _assert_pointer_only(ctx, sandbox)
+    assert "room" not in message
+
+
+def test_a_file_over_its_own_limit_is_not_pointed_to(run_script, sandbox):
+    """It was skipped, and the user was told so. The session must not be sent there after all."""
+    sandbox.user_config.mkdir(parents=True)
+    (sandbox.user_config / "taste.md").write_text("u" * 1_400, encoding="utf-8")
+    _files(sandbox, project="p" * 2_000, taste="t" * 1_400, policy="r" * 1_200)
+    ctx, message = _start_context(run_script)
+    assert "user taste.md" in message and "skipped" in message
+    assert str(sandbox.project_config / "taste.md") in ctx
+    assert str(sandbox.user_config / "taste.md") not in ctx
+
+
+def test_the_limit_is_exact_and_the_user_hears_how_much_to_cut():
+    for extra in (0, 1):
+        sections = [Section("the policy", "L" * 7_000), Section("project.md", "p" * (2_498 + extra), "P")]
+        ctx, notes = session_start._fit_sections(sections)
+        assert len(ctx) == (7_003 if extra else 9_500)
+        assert bool(notes) is bool(extra)
+    assert "by about 1 characters" in notes[0]

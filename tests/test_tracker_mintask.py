@@ -3,13 +3,12 @@
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 
 import pytest
 
-from conftest import PLUGIN_ROOT, REPO_ROOT
+from conftest import PLUGIN_ROOT, REPO_ROOT, fake_command
 
 ADDON_ROOT = REPO_ROOT / "plugins" / "firstwright-mintask"
 SCRIPT = ADDON_ROOT / "scripts" / "tracker_mintask.py"
@@ -40,11 +39,7 @@ class Mt:
                 encoding="utf-8",
             )
         else:
-            wrapper = self.bin / "mt"
-            wrapper.write_text(
-                f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n', encoding="utf-8"
-            )
-            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+            fake_command(self.bin / "mt", f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n')
 
     def calls(self):
         if not self.log.exists():

@@ -13,6 +13,7 @@ from pathlib import Path
 import addenda
 import fwlib
 import policy
+import session_start
 import slotlib
 
 MIN_CLAUDE, MIN_PYTHON = (2, 1, 334), (3, 9)
@@ -116,25 +117,24 @@ def _check_policy(installed):
         over = n > policy.HOOK_LIMIT or n > POLICY_BUDGET
         tag = "too long" if n > policy.HOOK_LIMIT else ("over budget" if n > POLICY_BUDGET else "ok")
         lines.append(f"Policy: {n:,} chars (budget {POLICY_BUDGET:,}, hook limit {policy.HOOK_LIMIT:,}): {tag}.")
-        status = WARN if over else status
+        start_lines, fits = session_start.measure(installed)
+        lines += start_lines
+        status = WARN if over or not fits else status
     except Exception as exc:  # noqa: BLE001
         lines.append(f"Policy: could not assemble ({exc}).")
         status = WARN
     parts = []
     for label, path in (("user", fwlib.user_config_dir() / "policy.md"), ("project", fwlib.project_folder() / "policy.md")):
         if path.is_file() and (size := len(path.read_text(encoding="utf-8").strip())):
-            over = " (over the cap)" if size > addenda.ADDENDA_CAP else ""
-            status = WARN if over else status
-            parts.append(f"{label} {size:,} chars{over}")
+            status = WARN if size > addenda.ADDENDA_CAP else status
+            parts.append(f"{label} {size:,} chars" + (" (over the cap)" if size > addenda.ADDENDA_CAP else ""))
     lines.append(f"Addenda: {', '.join(parts)}." if parts else "Addenda: none.")
-    for label, path in (("user", fwlib.user_config_dir() / "taste.md"), ("project", fwlib.project_folder() / "taste.md")):
-        if path.is_file() and (size := len(path.read_text(encoding="utf-8").strip())) > TASTE_CAP:
-            lines.append(f"Taste ({label}): {size:,} chars, over {TASTE_CAP:,}-char cap.")
+    user, project = fwlib.user_config_dir(), fwlib.project_folder()
+    for label, path, cap in (("Taste (user)", user / "taste.md", TASTE_CAP), ("Taste (project)", project / "taste.md", TASTE_CAP),
+                             ("Project memory", project / fwlib.PROJECT_MEMORY_FILE, PROJECT_CAP)):
+        if path.is_file() and (size := len(path.read_text(encoding="utf-8").strip())) > cap:
+            lines.append(f"{label}: {size:,} chars, over {cap:,}-char cap.")
             status = WARN
-    proj_mem = fwlib.project_folder() / fwlib.PROJECT_MEMORY_FILE
-    if proj_mem.is_file() and (size := len(proj_mem.read_text(encoding="utf-8").strip())) > PROJECT_CAP:
-        lines.append(f"Project memory: {size:,} chars, over {PROJECT_CAP:,}-char cap.")
-        status = WARN
     warn = policy.tracker_warning(installed)
     lines.append(warn or f"Tracker: {fwlib.option('tracker')}: ok.")
     status = WARN if warn else status

@@ -797,3 +797,34 @@ def test_no_way_of_writing_a_command_hides_it(repo, command):
 def test_ordinary_loops_and_multi_line_text_stay_allowed(repo, command):
     for role in ALL_ROLES:
         assert run_shell(role, command, repo).allowed, (role, command)
+
+
+VARIABLE_HINT = "the guard cannot read shell variables"
+
+
+@pytest.mark.parametrize(
+    ("command", "hint"),
+    [
+        ("echo x > $S/probe.py", True),
+        ('mkdir -p "${WORK}/a"', True),
+        ("touch $(mktemp -d)/a", True),
+        ("for f in a b; do rm $f; done", True),
+        ("cp a.py $D/b.py", True),
+        ("echo x > src/app.py", False),
+        ("echo x > $HOME/notes.md", False),
+        ("echo x > ${HOME}/notes.md", False),
+        ("echo $S > src/app.py", False),
+        ("git push $REMOTE", False),
+    ],
+)
+def test_a_path_with_a_shell_variable_is_refused_with_a_hint(repo, command, hint):
+    for role in ("surgeon-reviewer", "security-reviewer"):
+        decision = run_shell(role, command, repo)
+        assert not decision.allowed
+        assert (VARIABLE_HINT in decision.reason) is hint, decision.reason
+        assert not hint or "full path" in decision.reason
+
+
+def test_a_dollar_in_an_edited_file_name_is_no_variable(repo):
+    decision = run_edit("test-automator", "src/routes/$id.tsx", repo)
+    assert not decision.allowed and VARIABLE_HINT not in decision.reason
