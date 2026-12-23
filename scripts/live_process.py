@@ -17,7 +17,6 @@ import threading
 import time
 import uuid
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -102,23 +101,34 @@ def stop_all():
 
 
 @contextlib.contextmanager
+def stops_held_back():
+    """Ctrl+C and the other stop signals wait until the end of the block. They reach only the main thread."""
+    held, before = [], {}
+    try:
+        if threading.current_thread() is threading.main_thread():
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                if callable(signal.getsignal(number)):  # an ignored signal stays ignored
+                    before[number] = signal.signal(number, lambda number, _: held.append(number))
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+        for number in held[:1]:
+            before[number](number, None)
+
+
+@contextlib.contextmanager
 def started(command, env, **options):
     """A process in a group of its own. At the end it and everything it started are ended.
 
     One case is not found: a program of macOS itself, in a group of its own, whose parent has already ended.
     """
     mark = uuid.uuid4().hex
-
-    def start():
-        with LOCK:
+    try:
+        with stops_held_back(), LOCK:  # so that a stop cannot lose a process that is just starting
             if STOPPED.is_set():
                 raise Stop("the run was stopped")
             RUNNING[mark] = subprocess.Popen(command, env={**env, "FIRSTWRIGHT_LIVE_CHECK": mark}, start_new_session=True, **options)
-
-    try:
-        # In a thread, because Ctrl+C reaches only the main one: it cannot lose a process that is just starting.
-        with ThreadPoolExecutor(1) as pool:
-            pool.submit(start).result()
         yield RUNNING[mark]
     finally:
         if mark in RUNNING:
