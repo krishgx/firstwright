@@ -18,6 +18,8 @@ import guard_cases
 
 import guard_core
 
+ASK = compare_guard.ask
+
 
 def plugin_copy(folder, *changes):
     """A folder with a copy of the plugin's guard, after the (old, new) text changes to guard_core.py."""
@@ -144,7 +146,8 @@ def test_a_guard_that_crashes_fails_even_where_the_command_was_allowed(only_ways
     assert '"git status"' in out and "KeyError: 'oops'" in out
 
 
-def test_no_change_passes(compare):
+def test_no_change_passes(compare, monkeypatch):
+    monkeypatch.setattr(compare_guard, "ask", ASK)  # without ask_once, so that the unchanged copy answers for itself
     code, out = compare()
     assert code == 0, out
     assert "Nothing that was refused is allowed now" in out
