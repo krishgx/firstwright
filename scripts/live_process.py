@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -102,25 +103,39 @@ def stop_all():
 
 @contextlib.contextmanager
 def started(command, env, **options):
-    """A process in a group of its own. At the end it and everything it started are ended."""
+    """A process in a group of its own. At the end it and everything it started are ended.
+
+    One case is not found: a program of macOS itself, in a group of its own, whose parent has already ended.
+    """
     mark = uuid.uuid4().hex
-    with LOCK:
-        if STOPPED.is_set():
-            raise Stop("the run was stopped")
-        env = {**env, "FIRSTWRIGHT_LIVE_CHECK": mark}
-        proc = RUNNING[mark] = subprocess.Popen(command, env=env, start_new_session=True, **options)
+
+    def start():
+        with LOCK:
+            if STOPPED.is_set():
+                raise Stop("the run was stopped")
+            RUNNING[mark] = subprocess.Popen(command, env={**env, "FIRSTWRIGHT_LIVE_CHECK": mark}, start_new_session=True, **options)
+
     try:
-        yield proc
+        # In a thread, because Ctrl+C reaches only the main one: it cannot lose a process that is just starting.
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(start).result()
+        yield RUNNING[mark]
     finally:
-        kill_tree(proc)
-        proc.wait()
-        for _ in range(20):  # again, in case one of them just started another
-            pids = marked(mark)
-            if not pids:
-                break
-            kill(with_descendants(pids))
-            time.sleep(0.05)
-        del RUNNING[mark]
+        if mark in RUNNING:
+            end(mark)
+
+
+def end(mark):
+    """End the process with this mark and everything it started."""
+    kill_tree(RUNNING[mark])
+    RUNNING[mark].wait()
+    for _ in range(20):  # again, in case one of them just started another
+        pids = marked(mark)
+        if not pids:
+            break
+        kill(with_descendants(pids))
+        time.sleep(0.05)
+    del RUNNING[mark]
 
 
 def run(command, cwd, env, limit=None):

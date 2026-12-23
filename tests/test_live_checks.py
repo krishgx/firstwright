@@ -284,3 +284,26 @@ def test_stopping_the_script_ends_its_processes_and_no_other(box, number):
         script.kill()
         other.kill()
         other.wait()
+
+
+def test_a_stop_while_a_process_is_starting_still_ends_it(box):
+    live_process, pids = box.script.live_process, []
+
+    class StopWhileStarting(subprocess.Popen):
+        def __init__(self, command, **options):
+            super().__init__(command, **options)
+            if command[-1] == "import time; time.sleep(60)":
+                pids.append(self.pid)
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(0.1)
+
+    box.monkeypatch.setattr(live_process.subprocess, "Popen", StopWhileStarting)
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            live_process.run([sys.executable, "-c", "import time; time.sleep(60)"], box.folder, dict(os.environ))
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert len(pids) == 1
+    _wait_until_gone(pids[0])
+    assert not live_process.RUNNING
