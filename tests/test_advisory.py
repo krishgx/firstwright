@@ -81,7 +81,7 @@ def test_skills_carry_exact_copies_of_the_policy_and_core_code():
     assert (skills / "firstwright-setup" / "policy.md").read_bytes() == (REPO_ROOT / "AGENTS.md").read_bytes()
     assert (skills / "merge-worktree" / "roles.json").read_bytes() == (PLUGIN_ROOT / "roles.json").read_bytes()
     copies = [path for path in skills.glob("*/scripts/*.py") if path.name != "add_policy.py"]
-    assert {path.parts[-3] for path in copies} == {"firstwright-setup", "make-tickets", "merge-worktree"}
+    assert {path.parts[-3] for path in copies} == {"firstwright-setup", "handoff", "make-tickets", "merge-worktree"}
     for path in copies:
         assert path.read_bytes() == (SCRIPTS_DIR / path.name).read_bytes(), path
 

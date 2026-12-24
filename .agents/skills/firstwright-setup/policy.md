@@ -21,7 +21,7 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Grill open decisions (`grill-docs` in repo, `grill` outside); keep grill, spec, tickets in one session.
 - Tickets: `make-tickets` writes one Markdown file per milestone in `.firstwright/tickets/` and lists the ready frontier.
 - Orchestrator plans worktrees and distribution (never user): disjoint files only; put shared files (`package.json`, lockfiles, configs/schemas) in prep/integration slices.
-- Obey `.firstwright/config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip worktrees for tiny or sequential clean work, or when a dev depends on current uncommitted edits; if the checkout has unrelated dirty files, isolate devs in worktrees so agent edits stay separate. In a new worktree, first copy in the files that `.worktreeinclude` lists, then run the `worktree_setup` command from the config, if set.
+- Obey `.firstwright/config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip worktrees for tiny or sequential clean work, or when a dev depends on current uncommitted edits; if the checkout has unrelated dirty files, isolate devs in worktrees. In a new worktree, first copy in the files that `.worktreeinclude` lists, then run the `worktree_setup` command from the config, if set.
 - Check that the port is free on `127.0.0.1` and `::1` before servers or port tests; orchestrator owns long-running servers.
 - Merge worktrees via `merge-worktree` before reporting (resolve conflicts/ignored files by hand); leave zero worktrees.
 
@@ -39,7 +39,7 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Branch-aware Approval (after merging worktrees and report):
   - Feature branch: (1) Approve, commit, push, open PR, (2) Approve + commit locally, (3) Approve no commit, (4) Request fixes. On PR open: `link-pr`, list checks (name missing lint/typecheck/tests), offer Merge PR or Leave open.
   - `main`/`master`: (1) Approve + commit locally, (2) Approve, commit, push, (3) Approve no commit, (4) Request fixes.
-- After approval: run tracker `backlog`, offer `retro` (yes only), write `.firstwright/handoff.md` via `handoff`.
+- After approval: run tracker `backlog`, offer `retro` (yes only), write the handoff note via `handoff`.
 
 ## Advisory mode (portable)
 

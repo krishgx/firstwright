@@ -209,4 +209,4 @@ def test_subagent_stop_context_percent_thresholds(run_script, sandbox, tmp_path)
     # 80% even mid-milestone -> recommends /clear after handoff.
     _write_transcript(tpath, 160_000)
     out = run_script("subagent_stop.py", base).json
-    assert "/clear" in out["systemMessage"] and "80%" in out["systemMessage"] and ".firstwright/handoff.md" in out["systemMessage"]
+    assert "/clear" in out["systemMessage"] and "80%" in out["systemMessage"] and "handoff note" in out["systemMessage"]

@@ -2,7 +2,7 @@
 """Google Antigravity SessionStart, PreToolUse(invoke_subagent), and Stop hooks for firstwright.
 
 - session-start (SessionStart): injects compact Antigravity policy, .firstwright/project.md
-  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (whole when it
+  (<= 2,000 chars), taste.md (<= 1,500 chars), and the handoff note (whole when it
   fits in 2,000 chars and the space left, else a pointer to the file) into root
   conversations; for subagent sessions (conversationId != rootConversationId), suppresses
   orchestrator policy/handoff and injects only project memory, taste, and any matching role
@@ -142,7 +142,7 @@ def build_session_context(cwd: str | None = None) -> str:
     if taste:
         parts.append(f"## Taste preferences\n\n{taste}")
     text = "\n\n".join(parts)
-    whole, pointer = fwlib.collect_handoff("## Project handoff (.firstwright/handoff.md)\n", HANDOFF_CAP, base)
+    whole, pointer = fwlib.collect_handoff("## Project handoff\n", HANDOFF_CAP, base)
     note = whole if whole and len(text) + 2 + len(whole) <= AGY_CONTEXT_CAP else pointer
     limit = AGY_CONTEXT_CAP - (len(note) + 2 if note else 0)
     if len(text) > limit:

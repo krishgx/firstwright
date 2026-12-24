@@ -25,11 +25,21 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
 3. Filter candidates through the hard rules above (rule of two + real cost; prefer checks or deletions; no guard loopholes).
    Also check if any user preference or workflow choice repeated consistently across 2 to 3 sessions and should graduate to `taste.md` (<= 1,500 chars) or `.firstwright/config.json` (deterministic switches like `worktrees` or `keep_main_clean`).
 4. Present at most 3 ranked items (or report 0 items and finish).
-   Each item states: what went wrong (with evidence), proposed change (delete/check/edit), and target file (or "upstream issue").
+   Each item states: what went wrong (with evidence), proposed change (delete/check/edit), and where the fix belongs:
+   - **this project**: only this project can hit the problem; target file in the project.
+   - **the user's setup**: a personal habit or this computer; target file in `~/.config/firstwright/`.
+   - **upstream**: any firstwright user could hit it, so firstwright itself needs the fix (step 7).
 5. Use `AskUserQuestion` (or numbered options outside Claude Code) to ask which items to apply, including any proposed `taste.md` / `config.json` update. Apply only approved items.
 6. Before editing an existing file, back it up next to itself as `<file>.bak-<YYYY-MM-DD>`. Create missing override files and folders as needed.
-7. For chosen upstream items, show the drafted issue (title, trimmed evidence, proposed change, optional workaround); file it only if the user asks.
-8. Report what changed, checks run, drafted issues, and skipped items.
+7. Give every chosen upstream item a destination, so that no draft is forgotten:
+   - Draft the issue: title, trimmed evidence, proposed change.
+     Describe the project in general words ("a TypeScript project"): its name, people, paths, code and ticket ids stay private.
+   - Show the draft and ask where it goes: a public issue in firstwright's GitHub repository (`repository` in the plugin's `plugin.json`), a ticket on firstwright's own board (for its maintainers), or a draft in the project's private notes.
+     Post only after the user picks the destination.
+   - Offer a temporary rule until the fix is released: in the user's `policy.md`, or in `roles/<role>.md` when a subagent has to follow it.
+     Name the issue in the rule, so that it can be deleted after the release.
+   The fix itself is made, tested and released in firstwright's repository; updates overwrite changes to an installed copy.
+8. Report what changed, checks run, each upstream item with its destination, and skipped items.
 
 ## Categories
 
