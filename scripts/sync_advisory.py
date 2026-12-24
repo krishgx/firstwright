@@ -115,7 +115,7 @@ def expected_skill_files() -> dict[Path, bytes]:
     folders = [PLUGIN_ROOT / "skills" / name for name in PORTABLE_SKILLS]
     folders += [ADAPTER_SKILLS / name for name in ADAPTER_ONLY_SKILLS]
     for folder in folders:
-        sources.update({path.relative_to(folder.parent): path for path in folder.rglob("*") if path.is_file()})
+        sources.update({path.relative_to(folder.parent): path for path in folder.rglob("*") if path.is_file() and not _is_cache(path)})
     for skill, names in BUNDLES.items():
         sources.update({Path(skill) / name: PLUGIN_ROOT / name for name in names})
 

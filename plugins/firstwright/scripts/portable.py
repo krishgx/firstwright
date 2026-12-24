@@ -3,6 +3,7 @@
 import re
 
 PORTABLE_SKILLS = (
+    "design-research",
     "founder-research",
     "grill",
     "grill-docs",

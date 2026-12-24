@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The text comes from web pages, so only the script below may run. Change it, and update its sha256 here. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-9TUIAHk6P72dWKBVBon4KNFfvRXoyvx0Y1RRPdFolYI='; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference sites</title>
+<link rel="icon" href="data:,">
+<!-- Fill in this block. Write every < in a value as \u003c, because a closing script tag inside the text would end the block and run as HTML.
+     Pictures are paths below shots/. Never publish this page. -->
+<script type="application/json" id="references">
+{
+  "title": "Reference sites",
+  "question": "Which 2 or 3 feel right for this product, and what do you like in each? None is a good answer too.",
+  "sites": [
+    {"name": "Site name", "url": "https://example.com", "motion": "calm", "fits": "Why it fits this product and audience.", "look": "What to look at.",
+     "shots": [{"src": "shots/example-1.png", "alt": "First screen"}, {"src": "shots/example-2.png", "alt": "Another section"}]}
+  ]
+}
+</script>
+<style>
+/* Deliberately plain, so the page does not compete with the sites. */
+:root { color-scheme: light dark; --bg: light-dark(#e9e9e9, #1b1b1b); --panel: light-dark(#fff, #262626); --ink: light-dark(#161616, #f2f2f2); --soft: light-dark(#565656, #b4b4b4); --line: light-dark(#cfcfcf, #404040); }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 16px 24px; }
+h1 { font-size: 20px; line-height: 1.3; margin: 0; }
+header p { margin: 4px 0 0; color: var(--soft); max-width: 70ch; }
+main { padding: 32px 24px 64px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
+/* Shared rows keep neighbouring pictures and texts on one line. */
+section { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 12px; margin-bottom: 48px; }
+.main { display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
+.main img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.main img.phone { object-fit: contain; object-position: center; }
+.shots { display: flex; flex-wrap: wrap; gap: 8px; }
+.shots button { width: 96px; height: 60px; padding: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+.shots button[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+.shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+h2 { font-size: 20px; line-height: 1.3; margin: 0 0 4px; }
+section p { margin: 0 0 4px; max-width: 65ch; }
+.soft { color: var(--soft); font-size: 15px; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid #2f7bf6; outline-offset: 3px; }
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 16px 12px 40px; }
+  header { padding: 12px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <p id="question"></p>
+</header>
+<main id="main"></main>
+<script>
+{
+  const data = JSON.parse(document.getElementById("references").textContent);
+  const moves = { calm: "Calm, almost no motion", light: "Light motion", heavy: "Heavy motion" };
+
+  const make = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
+
+  // Only the project's own pictures, so a value can never become a script link.
+  const isPicture = (shot) => /^shots\/[\w./-]+$/.test(shot.src);
+
+  const picture = (shot) => {
+    const img = make("img");
+    img.src = shot.src;
+    img.alt = shot.alt;
+    // A tall picture is a phone screen: show all of it.
+    img.addEventListener("load", () => img.classList.toggle("phone", img.naturalWidth < 600));
+    return img;
+  };
+
+  const site = (s, index) => {
+    const section = make("section");
+    const main = make("a", "", "main");
+    main.target = "_blank";
+    const strip = make("div", "", "shots");
+    const show = (shot) => {
+      const img = picture(shot);
+      img.alt = s.name + ": " + shot.alt;
+      main.href = shot.src;
+      main.replaceChildren(img);
+      for (const button of strip.children) button.setAttribute("aria-pressed", String(button.dataset.src === shot.src));
+    };
+    const shots = s.shots.filter(isPicture);
+    for (const shot of shots) {
+      const button = make("button");
+      button.type = "button";
+      button.dataset.src = shot.src;
+      button.append(picture(shot));
+      button.addEventListener("click", () => show(shot));
+      strip.append(button);
+    }
+    if (shots.length) show(shots[0]);
+
+    const text = make("div");
+    const link = make("a", "Open the site");
+    if (/^https?:\/\//.test(s.url)) link.href = s.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const foot = make("p", "", "soft");
+    foot.append((moves[s.motion] || s.motion) + ". ", link);
+    text.append(make("h2", index + 1 + ". " + s.name), foot, make("p", s.fits), make("p", s.look, "soft"));
+    section.append(main, strip, text);
+    return section;
+  };
+
+  document.title = data.title;
+  document.getElementById("title").textContent = data.title;
+  document.getElementById("question").textContent = data.question;
+  document.getElementById("main").replaceChildren(...data.sites.map(site));
+}
+</script>
+</body>
+</html>

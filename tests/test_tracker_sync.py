@@ -247,6 +247,8 @@ def _window(model, size):
     # It describes the subagent, so a different model there says nothing about the main session.
     ("claude-opus-5-6", 132_000, _window("claude-haiku-4-5", 200_000), None),
     ("claude-haiku-4-5", 130_000, _window("claude-opus-5-6", 1_000_000), "65%"),
+    # More than the window holds: the size is wrong (an older model on 1M), so no false alarm.
+    ("claude-opus-4-6", 400_000, {}, None),
     # A malformed size is ignored.
     ("claude-opus-4-6", 130_000, _window("claude-opus-4-6", "big"), "65%"),
 ])

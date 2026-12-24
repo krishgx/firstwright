@@ -65,7 +65,9 @@ def _context_usage(payload):
             if used <= 0:
                 continue
             limit = _context_limit(str(msg.get("model") or "").lower(), payload)
-            return (round(used * 100 / limit), used, limit) if limit else None
+            if not limit or used > limit:  # more than the window holds: the size is wrong, so say nothing
+                return None
+            return round(used * 100 / limit), used, limit
     except OSError:
         return None
     return None

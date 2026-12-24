@@ -40,7 +40,7 @@ A **guard** hook checks every shell command and file edit an agent makes against
 Those calls stay with you and the orchestrator.
 
 firstwright is a set of Claude Code plugins, and its core also installs in Codex, Antigravity and other tools.
-There is no server, no account and no network call of its own: just a policy, five agents, sixteen skills and a few small Python scripts that use only the standard library.
+There is no server, no account and no network call of its own: just a policy, five agents, seventeen skills and a few small Python scripts that use only the standard library.
 
 ## Quick start
 
@@ -168,6 +168,7 @@ Every skill runs as `/firstwright:<name>`, or the orchestrator calls it at the r
 | `grill-docs` | The in-repo version: also records a glossary and decision notes as it goes. |
 | `research` | Gathers plain facts from primary sources into a cited note. |
 | `founder-research` | Researches a tool, vendor or approach like a founding engineer and recommends the best deal. |
+| `design-research` | Researches real sites and components, builds three UI directions to choose from, and locks your choice into `DESIGN.md`. |
 | `wayfinder` | Maps a foggy, multi-session goal as decision tickets resolved one at a time. |
 | `make-spec` | Turns the conversation into a build spec: pieces, file ownership, test seams, worktree plan, acceptance checks. |
 | `make-tickets` | Splits the spec into tracer-bullet tickets with blocking edges and publishes them to your tracker. |
@@ -224,6 +225,9 @@ firstwright is opinionated, but every opinion has an override that survives plug
   `/firstwright:skills` (or the `/firstwright` panel) clips any installed skill to a slot, at user or project level.
 - **Project memory, role addenda, and learned taste.**
   Keep stable product context, architecture, hard invariants, and key doc pointers in `.firstwright/project.md` (<= 2,000 chars) and settled preferences in `taste.md` (<= 1,500 chars); both auto-load into the orchestrator and every subagent. Add role-specific guidance in `.firstwright/roles/<role>.md` or `~/.config/firstwright/roles/<role>.md`, and deterministic workflow switches in `.firstwright/config.json`.
+- **Context reminder.**
+  When an agent finishes and your main session is past 60% of its context window, firstwright suggests `/compact` or `/clear`.
+  Set `FIRSTWRIGHT_CONTEXT_LIMIT` to a number of tokens to measure against that instead, for example `400000` if you want it before Claude Code compacts by itself.
 
 ## Add-ons
 

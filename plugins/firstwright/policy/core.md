@@ -11,6 +11,7 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Small (~30 lines, 1-2 files): inline and verify; no agents.
 - Medium: grill if unclear, short spec/tickets, build, review, test.
 - Large: full flow (`wayfinder` if foggy; `founder-research`/`research`/`prototype` as needed).
+- New UI or full revamp: offer `design-research` first (yes only); never for small UI changes.
 {if designer}- Designer: meaningful UI only (one spec/milestone).
 {if security_reviewer}- Security reviewer: auth, sessions, tokens, permissions, payments, secrets, crypto, deps; state threat model.
 - Briefs: 1 ticket, ~30 tool calls, <=6 files, <=5 acceptance items (<=3 fixes); split large diffs/fixes.
