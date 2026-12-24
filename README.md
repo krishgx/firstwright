@@ -217,7 +217,7 @@ The eleven workflow skills work in every tool.
 | `test-first` | Builds with a red, green, refactor loop at the agreed test seams |
 | `merge-worktree` | Merges an agent's worktree, proves that every change landed, then removes the worktree and its branch |
 | `retro` | After a milestone, suggests improvements to your setup and applies the ones you approve |
-| `handoff` | Writes `.firstwright/handoff.md` for the next session, and archives the earlier note |
+| `handoff` | Writes the branch's handoff note for the next session, in the main checkout so it outlives a worktree, and archives the earlier one |
 
 ### Set up
 

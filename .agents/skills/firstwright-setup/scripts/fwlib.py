@@ -8,6 +8,7 @@ import functools
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -22,6 +23,7 @@ PROJECT_MEMORY_CAP = 2_000
 TASTE_FILE = "taste.md"
 TASTE_CAP = 1_500
 HANDOFF_FILE = "handoff.md"
+HANDOFF_NOTES = "handoffs/branches"  # in the main checkout's .firstwright/, as <branch>.md
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -239,20 +241,86 @@ def collect_taste(project_dir_override=None):
     return "\n".join(lines), warns
 
 
-def collect_handoff(heading, cap, project_dir_override=None):
-    """Return (whole_note, pointer) for `.firstwright/handoff.md`, each under `heading`.
+@cache
+def worktrees(folder):
+    """[(path, branch), ...] of the repository at folder, the main checkout first; a detached one has branch "". [] without git."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(folder), "worktree", "list", "--porcelain"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=3, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found = []
+    for line in res.stdout.splitlines() if res.returncode == 0 else ():
+        if line.startswith("worktree "):
+            found.append((line[9:].strip(), ""))
+        elif line.startswith("branch refs/heads/"):
+            found[-1] = (found[-1][0], line[18:].strip())
+    return found
 
-    A handoff note is never cut: callers load `whole_note` when it fits and `pointer`
-    otherwise. `whole_note` is "" when the note is over `cap`; both are "" with no note.
+
+def handoff_place(root):
+    """(main checkout, this branch) of the git checkout at root (links resolved), or None without git."""
+    trees = worktrees(root)
+    if not trees:
+        return None
+    branch = next((b for path, b in trees if os.path.realpath(path) == root), "") or f"detached-{os.path.basename(root)}"
+    main = trees[0][0]  # a bare repository or a submodule has no main checkout there
+    return Path(main if os.path.exists(os.path.join(main, ".git")) else root), branch
+
+
+def _age(path):
+    """When a note was written; 0 for a missing or empty one."""
+    try:
+        info = path.stat()
+    except OSError:
+        return 0
+    return info.st_mtime if info.st_size else 0
+
+
+def _find_handoff(base):
+    """(this checkout's note or None, a newer or the only other note or None, where that one is from, this branch).
+
+    Notes live in the main checkout, one per branch, so they outlive the worktree that wrote them.
+    `.firstwright/handoff.md` is the place from before that. It still counts for its own checkout.
     """
-    folder = (Path(project_dir_override) / ".firstwright") if project_dir_override else project_folder()
-    path = folder / HANDOFF_FILE
-    body = _read_text(path)
+    old = base / ".firstwright" / HANDOFF_FILE
+    root = git_root(base / "_")
+    place = handoff_place(root) if root else None
+    if not place:
+        return old if _age(old) else None, None, "", ""
+    main, branch = place
+    folder = main / ".firstwright" / HANDOFF_NOTES
+    mine = max(folder / f"{branch}.md", old, key=_age)
+    newest = max([*folder.rglob("*.md"), main / ".firstwright" / HANDOFF_FILE], key=_age)
+    # Worktrees that run side by side need no word about each other. The main checkout does: work ends up there.
+    if _age(newest) <= _age(mine) or (_age(mine) and os.path.realpath(main) != root):
+        return mine if _age(mine) else None, None, "", branch
+    origin = f"branch `{newest.relative_to(folder).with_suffix('').as_posix()}`" if folder in newest.parents else "the main checkout"
+    day = time.strftime("%Y-%m-%d", time.localtime(_age(newest)))
+    return mine if _age(mine) else None, newest, f"{origin}, {day}", branch
+
+
+def collect_handoff(heading, cap, project_dir_override=None):
+    """Return (whole_note, pointer) for the handoff note, each under `heading`.
+
+    A handoff note is never cut: callers load `whole_note` when it fits and `pointer` otherwise.
+    `whole_note` is "" when the note is over `cap`; both are "" with no note. Without a note of its own,
+    a session gets the newest one of another branch: reading it there itself can need the user's permission.
+    """
+    path, other, origin, branch = _find_handoff(Path(project_dir_override) if project_dir_override else project_dir())
+    if path and other:
+        heading += f"\nThis project has a newer note, from {origin}: `{other}`. Read it too before you continue earlier work."
+    elif other:
+        path = other
+        heading += f"\nThis branch (`{branch}`) has no note. This is the project's newest one, from {origin}. Use it only to continue that work."
+    body = _read_text(path) if path else ""
     if not body:
         return "", ""
     pointer = (
         f"{heading}\nNot loaded here: the note ({len(body):,} chars) is too long to load at session start. "
-        f"Before any other work, read the whole file and catch up from it: `{path}`"
+        f"{'To continue it' if path == other else 'Before any other work'}, read the whole file and catch up from it: `{path}`"
     )
     return (f"{heading}\n{body}" if len(body) <= cap else ""), pointer
 

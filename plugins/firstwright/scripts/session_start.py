@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from typing import NamedTuple
 
 import addenda
@@ -108,17 +107,7 @@ def _active_worktrees():
     root = fwlib.project_dir()
     if not (root / ".git").exists():
         return []
-    try:
-        res = subprocess.run(
-            ["git", "-C", str(root), "worktree", "list", "--porcelain"],
-            capture_output=True, text=True, timeout=3, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if res.returncode != 0:
-        return []
-    paths = [line[9:].strip() for line in res.stdout.splitlines() if line.startswith("worktree ")]
-    return paths[1:]  # exclude primary checkout
+    return [path for path, _ in fwlib.worktrees(root)[1:]]  # exclude primary checkout
 
 
 def _update_state(payload):
@@ -154,7 +143,7 @@ def _collect_pointers(payload, state):
     if worktrees:
         lines.append("Active worktrees: " + ", ".join(worktrees))
     if source == "compact" and not worktrees and not active_tickets:
-        lines.append("Compaction occurred; check `.firstwright/handoff.md` and tracker state before continuing.")
+        lines.append("Compaction occurred; check the handoff note and tracker state before continuing.")
     return "\n".join(lines)
 
 
@@ -178,7 +167,7 @@ def _sections(pol, payload, state, installed, news=()):
         Section("the workflow defaults", _collect_workflow_config()),
         Section("project.md", facts, _pointer(facts, fwlib.PROJECT_MEMORY_FILE, [project], "It holds lasting facts about this project.")),
         Section("the session pointers", _collect_pointers(payload, state)),
-        Section("handoff.md", *fwlib.collect_handoff("# Handoff (`.firstwright/handoff.md`)", HANDOFF_CAP)),
+        Section("handoff.md", *fwlib.collect_handoff("# Handoff", HANDOFF_CAP)),
         Section("taste.md", taste, _pointer(taste, fwlib.TASTE_FILE, [user, project], "It holds the user's preferences.")),
         Section("policy.md", rules, _pointer(
             rules, addenda.FILENAME, [user, project], "These are the user's own rules: they win over the firstwright policy, and the project's win over the user's.")),

@@ -10,4 +10,4 @@
 - Absolute paths for git-ignored instructions; max one Playwright MCP tester at a time.
 - Stuck agents never report: while any run, wake every 15 min (background timer); no new edits or output -> message, or stop and split the rest.
 - Before saying nothing runs, check agents and background commands; stop your own leftovers.
-- Context: 60%-75% mid-milestone with state -> `/compact`; 75%+ or after `.firstwright/handoff.md` -> `/clear`.
+- Context: 60%-75% mid-milestone with state -> `/compact`; 75%+ or after the handoff note -> `/clear`.

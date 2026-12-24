@@ -79,19 +79,19 @@ def context_hint(transcript_path):
     if pct >= CLEAR_PCT:
         return (
             f"Context check: main session is at ~{pct}% ({used:,}/{limit:,} tokens). "
-            "Save `.firstwright/handoff.md` and run `/clear` for a fresh session "
-            "(policy, `project.md`, `taste.md`, and `.firstwright/handoff.md` auto-load on start)."
+            "Save the handoff note (`handoff` skill) and run `/clear` for a fresh session "
+            "(policy, `project.md`, `taste.md`, and the handoff note auto-load on start)."
         )
     if pct >= COMPACT_PCT:
         if _has_active_mid_milestone_state():
             return (
                 f"Context check: main session is at ~{pct}% ({used:,}/{limit:,} tokens) mid-milestone with active state. "
                 "Consider running `/compact` to keep milestone context intact "
-                "(policy, `project.md`, `taste.md`, `.firstwright/handoff.md`, and active pointers re-inject automatically)."
+                "(policy, `project.md`, `taste.md`, the handoff note, and active pointers re-inject automatically)."
             )
         return (
             f"Context check: main session is at ~{pct}% ({used:,}/{limit:,} tokens) at a clean boundary. "
-            "Consider saving `.firstwright/handoff.md` and running `/clear` before starting the next milestone."
+            "Consider saving the handoff note (`handoff` skill) and running `/clear` before starting the next milestone."
         )
     return None
 

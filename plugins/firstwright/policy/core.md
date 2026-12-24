@@ -39,4 +39,4 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Branch-aware Approval (after merging worktrees and report):
   - Feature branch: (1) Approve, commit, push, open PR, (2) Approve + commit locally, (3) Approve no commit, (4) Request fixes. On PR open: `link-pr`, list checks (name missing lint/typecheck/tests), offer Merge PR or Leave open.
   - `main`/`master`: (1) Approve + commit locally, (2) Approve, commit, push, (3) Approve no commit, (4) Request fixes.
-- After approval: run tracker `backlog`, offer `retro` (yes only), write `.firstwright/handoff.md` via `handoff`.
+- After approval: run tracker `backlog`, offer `retro` (yes only), write the handoff note via `handoff`.

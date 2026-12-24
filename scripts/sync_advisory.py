@@ -23,6 +23,7 @@ ADAPTER_ONLY_SKILLS = ("firstwright-setup",)
 # copies, at the same relative paths as in the core plugin.
 BUNDLES = {
     "firstwright-setup": ("scripts/shared_files.py", "scripts/fwlib.py"),
+    "handoff": ("scripts/save_handoff.py", "scripts/fwlib.py"),
     "make-tickets": ("scripts/tracker_none.py", "scripts/fwlib.py", "trackers/contract.md", "trackers/none.md"),
     # After a merge, tracker_sync.py moves the ticket through tracker_none.py, and reads its default from roles.json.
     "merge-worktree": (
@@ -44,6 +45,11 @@ FOLDER_NOTE = "In the commands and paths below, `<folder of this file>` is the f
 
 # What a file says differently outside Claude Code, where the tracker is always `none`.
 PORTABLE_EDITS = {
+    "handoff/SKILL.md": (
+        ('allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/save_handoff.py")\n', ""),
+        ("## Save it\n\n", f"## Save it\n\n{FOLDER_NOTE}\n"),
+        ("The branch's earlier note is the one loaded at session start; carry over", "Read the branch's earlier note first; carry over"),
+    ),
     "make-tickets/SKILL.md": (
         (
             ("**The active tracker is `${user_config.tracker}`.**\n"
