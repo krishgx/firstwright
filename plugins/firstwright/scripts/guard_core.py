@@ -24,8 +24,9 @@ _SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\
 # $'...' text, or quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
 _COMMENT_OR_JOIN = re.compile(r"""\$'(?:\\.|[^'\\])*'|('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
 _HEREDOC = re.compile(r"((?<!<)<<-?[ \t]*(['\"]?)([\w.-]+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|$)", re.DOTALL)
-# Quoted heredoc text that `cat` or `python` takes: group 1 up to the text, then the text. No pipe or substitution before it.
-_SAVED_TEXT = re.compile(r"^((?:[^\n|()`]*[;&][ \t]*)?(?:cat|python3?)\b[^\n|;&<()`]*<<-?[ \t]*(['\"])([\w.-]+)\2[^\n|;&<()`]*\n)(.*?)(?=^[ \t]*\3[ \t]*$)", re.DOTALL | re.MULTILINE)
+# Quoted heredoc text that `cat` or `python` takes: group 1 up to the text, then the text. And words that can run saved text as a script.
+_SAVED_TEXT = re.compile(r"^((?:[^\n|()`]*[;&][ \t]*)?(?:\w+=[^\s|;&()`]*[ \t]+)*(?:uv run )?(?:[\w./-]*/)?(?:cat|python3?)\b[^\n|;&<()`]*<<-?[ \t]*(['\"])([\w.-]+)\2[^\n<()`]*\n)(.*?)(?=^[ \t]*\3[ \t]*$)", re.DOTALL | re.MULTILINE)
+_RUNS_TEXT = re.compile(r"\w*sh\b|\b(source|eval|chmod)\b|(^|[\s;&|])\.\s|\$\{?SHELL")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # a command follows
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
@@ -170,7 +171,8 @@ def _sh_c(argv):
 def _split_shell(cmd, depth=0):
     if depth > 4:
         return
-    cmd = _SAVED_TEXT.sub(lambda m: m[1] + m[4].replace(">", " "), cmd)  # an arrow in saved text writes no file
+    if not _RUNS_TEXT.search(_SAVED_TEXT.sub(r"\1", cmd)):
+        cmd = _SAVED_TEXT.sub(lambda m: m[1] + m[4].replace(">", " "), cmd)  # an arrow in saved text writes no file
     yield from _read_shell(cmd, "#", depth)
     # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and
     # heredoc text for real ones. So read the command as a shell does too, with and without its heredoc text,

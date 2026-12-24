@@ -87,12 +87,13 @@ def test_a_long_note_of_the_branch_is_pointed_to(main):
     assert whole == "" and str(path) in pointer and "read the whole file and catch up" in pointer
 
 
-def test_a_detached_checkout_has_its_own_note(main):
-    detached = _worktree(main, "loose", None)
-    _note(main, "main", "Note main.", day=2)
-    assert "`main`" in _collect(detached)[1]
-    _note(main, "detached-loose", "Loose note.", day=1)
-    assert "Loose note." in _collect(detached)[0]
+def test_detached_checkouts_with_the_same_folder_name_keep_their_own_notes(main, run_script):
+    one, two = _worktree(main, "1a/app", None), _worktree(main, "3c/app", None)
+    _note(main, "main", "Note main.")
+    assert "`main`" in _collect(one)[1]
+    for tree, text in ((one, "Task one."), (two, "Task two.")):
+        assert _save(run_script, tree, text).code == 0
+    assert [_collect(tree)[0] for tree in (one, two)] == ["# Handoff\nTask one.", "# Handoff\nTask two."]
 
 
 def test_no_git_and_no_notes_still_work(tmp_path, main):
@@ -132,12 +133,26 @@ def test_an_archived_note_is_never_offered(main):
     assert _collect(main) == ("", "")
 
 
-def test_a_bare_repository_keeps_the_note_in_the_checkout(tmp_path, main):
-    bare = tmp_path / "bare.git"
-    subprocess.run(["git", "clone", "-q", "--bare", str(main), str(bare)], check=True, capture_output=True)
-    tree = _worktree(bare, "from-bare", "feat/bare")
-    _write(tree / ".firstwright" / "handoffs" / "branches" / "feat" / "bare.md", "Bare note.")
-    assert "Bare note." in _collect(tree)[0]
+@pytest.mark.parametrize("kind", ["bare", "submodule"])
+def test_a_note_outlives_its_worktree_without_a_main_checkout(tmp_path, main, run_script, kind):
+    if kind == "bare":
+        repo = tmp_path / "bare.git"
+        _git(tmp_path, "clone", "-q", "--bare", str(main), str(repo))
+    else:
+        repo = tmp_path / "super" / "sub"
+        _git(tmp_path, "init", "-q", "-b", "main", "super")
+        _git(repo.parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(main), "sub")
+        assert _save(run_script, repo, "Note of the submodule.").code == 0
+        assert "Note of the submodule." in _collect(repo)[0]
+    folder = tmp_path / "tree"
+    _git(repo, "worktree", "add", "-q", "-b", "feat/one", str(folder))
+    out = _save(run_script, folder, "Note of the worktree.")
+    assert out.code == 0 and "warning" not in out.stdout
+    assert _collect(folder)[0] == "# Handoff\nNote of the worktree."
+    _git(repo, "worktree", "remove", "--force", str(folder))
+    _git(repo, "worktree", "add", "-q", "-b", "feat/two", str(tmp_path / "next"))
+    whole = _collect(tmp_path / "next")[0]
+    assert whole.endswith("Note of the worktree.") and "`feat/one`" in whole
 
 
 def test_every_tool_shows_the_note_after_the_worktree_is_gone(main, run_script, monkeypatch, tmp_path):

@@ -814,6 +814,10 @@ export const load = async () => { await add(1); };
         f"mkdir -p /tmp/a && cat > /tmp/a/probe.ts <<'E'\n{SAVED_SCRIPT}E\nnode /tmp/a/probe.ts",
         f"cat > /tmp/a.ts <<'A'\n{SAVED_SCRIPT}A\ncat > /tmp/b.ts <<'B'\n{SAVED_SCRIPT}B",
         "python3 -I - <<'EOF'\nassert 2 > 1\nprint('(a) => b')\nEOF",
+        "python3 - <<'EOF' 2>&1 | tail -5\nassert 2 > 1\nEOF",
+        "PYTHONPATH=src .venv/bin/python - <<'EOF'\nassert 2 > 1\nEOF",
+        "uv run python - <<'EOF'\nassert 2 > 1\nEOF",
+        f"cat > /tmp/a.ts <<'EOF' && node /tmp/a.ts\n{SAVED_SCRIPT}EOF",
     ],
 )
 def test_an_arrow_in_saved_text_is_not_a_file_write(repo, command):
@@ -828,6 +832,10 @@ def test_an_arrow_in_saved_text_is_not_a_file_write(repo, command):
         "cat <<'EOF' > README.md\na => b\nEOF",
         "cat > /tmp/a.ts <<'EOF'\na => b\nEOF\necho x > README.md",
         "cat > /tmp/a.ts <<'EOF' ; echo x > README.md\na => b\nEOF",
+        "cat > /tmp/x.sh <<'EOF'\necho x > README.md\nEOF\nbash /tmp/x.sh",
+        "cat > /tmp/x <<'EOF'\necho x > README.md\nEOF\nchmod +x /tmp/x && /tmp/x",
+        "cat > /tmp/x <<'EOF'\necho x > README.md\nEOF\n. /tmp/x",
+        "cat > /tmp/x <<'EOF' && zsh /tmp/x\necho x > README.md\nEOF",
         "bash <<'EOF'\necho x > README.md\nEOF",
         "cat <<'EOF' | bash\necho x > README.md\nEOF",
         "cat <<'EOF' |\necho x > README.md\nEOF\nbash",

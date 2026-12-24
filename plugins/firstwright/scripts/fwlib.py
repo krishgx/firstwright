@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 cache = functools.cache
@@ -261,13 +262,17 @@ def worktrees(folder):
 
 
 def handoff_place(root):
-    """(main checkout, this branch) of the git checkout at root (links resolved), or None without git."""
+    """(folder that holds the project's notes, this branch) of the checkout at root (links resolved), or None without git.
+
+    The folder is the first one git lists, which all worktrees share: the main checkout, or the
+    repository itself when it is bare or a submodule. A submodule's own checkout is not in the list.
+    """
     trees = worktrees(root)
     if not trees:
         return None
-    branch = next((b for path, b in trees if os.path.realpath(path) == root), "") or f"detached-{os.path.basename(root)}"
-    main = trees[0][0]  # a bare repository or a submodule has no main checkout there
-    return Path(main if os.path.exists(os.path.join(main, ".git")) else root), branch
+    branch = {os.path.realpath(path): b for path, b in trees}.get(root, trees[0][1])
+    # Detached worktrees can have the same folder name, so the full path tells them apart.
+    return Path(trees[0][0]), branch or f"detached-{os.path.basename(root)}-{zlib.crc32(os.fsencode(root)):08x}"
 
 
 def _age(path):
