@@ -2,13 +2,12 @@
 
 import json
 import os
-import stat
 import subprocess
 import sys
 
 import pytest
 
-from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR
+from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR, fake_command
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -149,9 +148,7 @@ def test_merge_worktree_moves_ticket_to_in_review_and_fails_open_without_ref(san
 def test_tracker_sync_works_with_mintask_and_fails_open_without_ref(run_script, sandbox, tmp_path):
     bin_dir = tmp_path / "mtbin"
     bin_dir.mkdir()
-    shim = bin_dir / "mt"
-    shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n')
-    shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+    fake_command(bin_dir / "mt", f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_MT}" "$@"\n')
     sandbox.project_config.mkdir(parents=True, exist_ok=True)
     (sandbox.project_config / "config.json").write_text(json.dumps({"mintask": {"project": "FW"}}))
 
@@ -220,7 +217,7 @@ def test_subagent_stop_context_percent_thresholds(run_script, sandbox, tmp_path)
     # 80% even mid-milestone -> recommends /clear after handoff.
     _write_transcript(tpath, 160_000)
     out = run_script("subagent_stop.py", base).json
-    assert "/clear" in out["systemMessage"] and "80%" in out["systemMessage"] and ".firstwright/handoff.md" in out["systemMessage"]
+    assert "/clear" in out["systemMessage"] and "80%" in out["systemMessage"] and "handoff note" in out["systemMessage"]
 
 
 def _window(model, size):

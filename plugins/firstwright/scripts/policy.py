@@ -52,7 +52,7 @@ _NO_SCRIPTS = (
 _NO_HOOKS = (
     ("guard enforces role limits.", "keep each one within its limits in the table below."),
     (
-        "both auto-load into orchestrator and subagents so briefs stay focused on the current slice.",
+        "both auto-load into orchestrator and subagents.",
         "read both at session start, and give each subagent what it needs from them.",
     ),
 )

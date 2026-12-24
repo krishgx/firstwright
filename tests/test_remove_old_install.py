@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO_ROOT
+from conftest import REPO_ROOT, fake_command
 from test_codex_setup import FAKE_CODEX, _hooks, _listed
 
 ADAPTERS = REPO_ROOT / "adapters"
@@ -57,8 +57,7 @@ def _fake_command(box: Path, name: str, text: str | None) -> None:
     if text is None:
         path.unlink()
     else:
-        path.write_text(text, encoding="utf-8")
-        path.chmod(0o755)
+        fake_command(path, text)
 
 
 def _fake_codex(box: Path, reply: dict | str | None) -> None:
@@ -670,6 +669,7 @@ def test_a_removal_that_stops_partway_says_what_is_gone_and_can_be_finished(box,
     folder = _folders(box, tool)["project"]
     command =box.parent / "bin" / {"codex": "codex", "antigravity": "agy"}[tool]
     real = command.rename(command.with_name("real"))
+    command.with_name(f"{command.name}.script").rename(command.with_name("real.script"))
     # Another program takes a hooks file away after the plan is made.
     takes_away = f"rm -f {shlex.quote(str(folder / 'hooks.json'))}"
     _fake_command(box, command.name, f'#!/bin/sh\n{takes_away}\nexec {shlex.quote(str(real))} "$@"\n')

@@ -24,6 +24,9 @@ _SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\
 # $'...' text, or quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
 _COMMENT_OR_JOIN = re.compile(r"""\$'(?:\\.|[^'\\])*'|('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
 _HEREDOC = re.compile(r"((?<!<)<<-?[ \t]*(['\"]?)([\w.-]+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|$)", re.DOTALL)
+# Quoted heredoc text that `cat` or `python` takes: group 1 up to the text, then the text. And words that can run saved text as a script.
+_SAVED_TEXT = re.compile(r"^((?:[^\n|()`]*[;&][ \t]*)?(?:\w+=[^\s|;&()`]*[ \t]+)*(?:uv run )?(?:[\w./-]*/)?(?:cat|python3?)\b[^\n|;&<()`]*<<-?[ \t]*(['\"])([\w.-]+)\2[^\n<()`]*\n)(.*?)(?=^[ \t]*\3[ \t]*$)", re.DOTALL | re.MULTILINE)
+_RUNS_TEXT = re.compile(r"\w*sh\b|\b(source|eval|chmod)\b|(^|[\s;&|])\.\s|\$\{?SHELL")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # a command follows
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
@@ -123,6 +126,12 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
 
 
 def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
+    why = _refuse_write(raw, mode, role, spec, cwd, ws, event, env)
+    unknown = why and event.tool_kind == "shell" and "$" in raw.replace("${HOME}", "").replace("$HOME", "")
+    return f"{why} (the guard cannot read shell variables: write out the full path)" if unknown else why
+
+
+def _refuse_write(raw, mode, role, spec, cwd, ws, event, env):
     if raw == "/dev/null":
         return None
     if _protected(raw, cwd, ws, env):
@@ -133,11 +142,9 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
     if mode == "readonly":
         return f"{role} is read-only and cannot write outside temp/scratch: {raw}"
     real_ws = os.path.realpath(ws)
-    if any(not (_under(c, ws) or _under(c, real_ws)) for c in (os.path.abspath(full), os.path.realpath(full))):
-        return f"Cannot write outside the project workspace or inside .git: {raw}"
-    ws = _own_ws(os.path.realpath(full), real_ws)  # every rule below is about the project that holds the file
-    rel = os.path.relpath(os.path.realpath(full), ws).replace("\\", "/")
-    if rel.lower() == ".git" or rel.lower().startswith(("..", ".git/")):
+    own = _own_ws(os.path.realpath(full), real_ws)  # every rule below is about the project that holds the file
+    rel = os.path.relpath(os.path.realpath(full), own).replace("\\", "/")
+    if any(not (_under(c, ws) or _under(c, real_ws)) for c in (os.path.abspath(full), os.path.realpath(full))) or rel.lower() == ".git" or rel.lower().startswith(("..", ".git/")):
         return f"Cannot write outside the project workspace or inside .git: {raw}"
     if mode == "designdocs":
         folders = [f.strip("/") for f in spec.get("folders", []) if f]
@@ -147,7 +154,7 @@ def _check_write_path(raw, mode, role, spec, cwd, ws, event, env):
         if TEST_DIR.search(rel) or TEST_FILE.search(posixpath.basename(rel)):
             return None
         try:
-            if os.path.exists(os.path.join(ws, ".git")) and subprocess.run(["git", "-C", ws, "check-ignore", "-q", "--", rel], capture_output=True, timeout=3, check=False).returncode == 0:
+            if os.path.exists(os.path.join(own, ".git")) and subprocess.run(["git", "-C", own, "check-ignore", "-q", "--", rel], capture_output=True, timeout=3, check=False).returncode == 0:
                 return None
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -164,6 +171,8 @@ def _sh_c(argv):
 def _split_shell(cmd, depth=0):
     if depth > 4:
         return
+    if not _RUNS_TEXT.search(_SAVED_TEXT.sub(r"\1", cmd)):
+        cmd = _SAVED_TEXT.sub(lambda m: m[1] + m[4].replace(">", " "), cmd)  # an arrow in saved text writes no file
     yield from _read_shell(cmd, "#", depth)
     # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and
     # heredoc text for real ones. So read the command as a shell does too, with and without its heredoc text,
@@ -196,18 +205,11 @@ def _read_shell(cmd, commenters, depth):
                 subs.extend(_sh_c(_unwrap(argv)))
                 yield argv, redirs
             argv, redirs, i = [], [], i + 1
-        elif t == "<&":
-            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
-            i += 2 if i + 1 < len(tokens) else 1
-        elif t == ">&":
-            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
-            if i + 1 < len(tokens) and tokens[i + 1] != "-" and not tokens[i + 1].isdigit():
-                redirs.append(tokens[i + 1])
-            i += 2 if i + 1 < len(tokens) else 1
-        elif t in REDIRS:
-            argv = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv
-            redirs.extend([tokens[i + 1]] if i + 1 < len(tokens) else [])
-            i += 2 if i + 1 < len(tokens) else 1
+        elif t in ("<&", ">&") or t in REDIRS:
+            argv, target = argv[:-1] if argv and argv[-1] in ("0", "1", "2") else argv, tokens[i + 1 : i + 2]
+            if t in REDIRS or (t == ">&" and target and target[0] != "-" and not target[0].isdigit()):
+                redirs.extend(target)
+            i += 1 + len(target)
         else:
             subs.extend(_CMD_SUB.findall(t))
             argv.append(t)

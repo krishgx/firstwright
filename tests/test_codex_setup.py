@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO_ROOT
+from conftest import REPO_ROOT, fake_command
 
 SETUP = REPO_ROOT / "adapters" / "codex" / "setup.py"
 GUARD = SETUP.with_name("codex_guard.py")
@@ -581,9 +581,7 @@ for line in sys.stdin:
 
 
 def _fake_codex(box: Path, reply: dict | str) -> None:
-    path = box / "bin" / "codex"
-    path.write_text(FAKE_CODEX.format(python=sys.executable, reply=reply), encoding="utf-8")
-    path.chmod(0o755)
+    fake_command(box / "bin" / "codex", FAKE_CODEX.format(python=sys.executable, reply=reply))
 
 
 def _hooks(status: str = "trusted", **changed: dict) -> list[dict]:
@@ -656,7 +654,7 @@ def test_a_codex_that_hangs_is_ended_with_everything_it_started(box, state):
     start = time.monotonic()
     assert state(timeout=2) == "unknown"
     assert time.monotonic() - start < 20
-    pid = int((box / "bin" / "codex.pid").read_text())
+    pid = int((box / "bin" / "codex.script.pid").read_text())
     for _ in range(50):
         try:
             os.kill(pid, 0)

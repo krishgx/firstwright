@@ -797,3 +797,87 @@ def test_no_way_of_writing_a_command_hides_it(repo, command):
 def test_ordinary_loops_and_multi_line_text_stay_allowed(repo, command):
     for role in ALL_ROLES:
         assert run_shell(role, command, repo).allowed, (role, command)
+
+
+SAVED_SCRIPT = """import { test } from "vitest";
+// a note
+const add = (a: number) => new Map([[a, `${a}`]]);
+export const load = async () => { await add(1); };
+"""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"cat > /tmp/probe.ts <<'EOF'\n{SAVED_SCRIPT}EOF",
+        f'cat <<"EOF" > /tmp/probe.ts\n{SAVED_SCRIPT}EOF',
+        f"mkdir -p /tmp/a && cat > /tmp/a/probe.ts <<'E'\n{SAVED_SCRIPT}E\nnode /tmp/a/probe.ts",
+        f"cat > /tmp/a.ts <<'A'\n{SAVED_SCRIPT}A\ncat > /tmp/b.ts <<'B'\n{SAVED_SCRIPT}B",
+        "python3 -I - <<'EOF'\nassert 2 > 1\nprint('(a) => b')\nEOF",
+        "python3 - <<'EOF' 2>&1 | tail -5\nassert 2 > 1\nEOF",
+        "PYTHONPATH=src .venv/bin/python - <<'EOF'\nassert 2 > 1\nEOF",
+        "uv run python - <<'EOF'\nassert 2 > 1\nEOF",
+        f"cat > /tmp/a.ts <<'EOF' && node /tmp/a.ts\n{SAVED_SCRIPT}EOF",
+    ],
+)
+def test_an_arrow_in_saved_text_is_not_a_file_write(repo, command):
+    for role in ALL_ROLES:
+        assert run_shell(role, command, repo).allowed, (role, command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > README.md <<'EOF'\na => b\nEOF",
+        "cat <<'EOF' > README.md\na => b\nEOF",
+        "cat > /tmp/a.ts <<'EOF'\na => b\nEOF\necho x > README.md",
+        "cat > /tmp/a.ts <<'EOF' ; echo x > README.md\na => b\nEOF",
+        "cat > /tmp/x.sh <<'EOF'\necho x > README.md\nEOF\nbash /tmp/x.sh",
+        "cat > /tmp/x <<'EOF'\necho x > README.md\nEOF\nchmod +x /tmp/x && /tmp/x",
+        "cat > /tmp/x <<'EOF'\necho x > README.md\nEOF\n. /tmp/x",
+        "cat > /tmp/x <<'EOF' && zsh /tmp/x\necho x > README.md\nEOF",
+        "bash <<'EOF'\necho x > README.md\nEOF",
+        "cat <<'EOF' | bash\necho x > README.md\nEOF",
+        "cat <<'EOF' |\necho x > README.md\nEOF\nbash",
+        "bash -c \"$(cat <<'EOF'\necho x > README.md\nEOF\n)\"",
+        "bash <(cat <<'EOF'\necho x > README.md\nEOF\n)",
+        "echo cat; bash <<'EOF'\necho x > README.md\nEOF",
+        "cat <<EOF\n$(echo x > README.md)\nEOF",
+        "echo \"cat <<'EOF'\n\" ; echo x > README.md\necho 'EOF'",
+        "ls # cat <<'EOF'\necho x > README.md\nEOF",
+    ],
+)
+def test_a_real_write_around_saved_text_is_still_refused(repo, command):
+    for role in ("surgeon-reviewer", "security-reviewer"):
+        assert not run_shell(role, command, repo).allowed, (role, command)
+
+
+VARIABLE_HINT = "the guard cannot read shell variables"
+
+
+@pytest.mark.parametrize(
+    ("command", "hint"),
+    [
+        ("echo x > $S/probe.py", True),
+        ('mkdir -p "${WORK}/a"', True),
+        ("touch $(mktemp -d)/a", True),
+        ("for f in a b; do rm $f; done", True),
+        ("cp a.py $D/b.py", True),
+        ("echo x > src/app.py", False),
+        ("echo x > $HOME/notes.md", False),
+        ("echo x > ${HOME}/notes.md", False),
+        ("echo $S > src/app.py", False),
+        ("git push $REMOTE", False),
+    ],
+)
+def test_a_path_with_a_shell_variable_is_refused_with_a_hint(repo, command, hint):
+    for role in ("surgeon-reviewer", "security-reviewer"):
+        decision = run_shell(role, command, repo)
+        assert not decision.allowed
+        assert (VARIABLE_HINT in decision.reason) is hint, decision.reason
+        assert not hint or "full path" in decision.reason
+
+
+def test_a_dollar_in_an_edited_file_name_is_no_variable(repo):
+    decision = run_edit("test-automator", "src/routes/$id.tsx", repo)
+    assert not decision.allowed and VARIABLE_HINT not in decision.reason

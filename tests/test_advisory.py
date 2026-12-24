@@ -81,7 +81,7 @@ def test_skills_carry_exact_copies_of_the_policy_and_core_code():
     assert (skills / "firstwright-setup" / "policy.md").read_bytes() == (REPO_ROOT / "AGENTS.md").read_bytes()
     assert (skills / "merge-worktree" / "roles.json").read_bytes() == (PLUGIN_ROOT / "roles.json").read_bytes()
     copies = [path for path in skills.glob("*/scripts/*.py") if path.name != "add_policy.py"]
-    assert {path.parts[-3] for path in copies} == {"design-research", "firstwright-setup", "make-tickets", "merge-worktree"}
+    assert {path.parts[-3] for path in copies} == {"design-research", "firstwright-setup", "handoff", "make-tickets", "merge-worktree"}
     for path in copies:
         own = PLUGIN_ROOT / "skills" / path.relative_to(skills)  # a script that belongs to one skill
         source = own if own.is_file() else SCRIPTS_DIR / path.name

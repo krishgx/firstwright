@@ -2,7 +2,7 @@
 """OpenAI Codex SessionStart, SubagentStart, and SubagentStop hooks for firstwright.
 
 - SessionStart: injects compact Codex policy (<= 2,500 tokens), .firstwright/project.md
-  (<= 2,000 chars), taste.md (<= 1,500 chars), and .firstwright/handoff.md (whole when it
+  (<= 2,000 chars), taste.md (<= 1,500 chars), and the handoff note (whole when it
   fits in 2,000 chars and the space left, else a pointer to the file). As the plugin's
   hook it also updates the role files that setup wrote (role_refresh.py).
 - SubagentStart / SubagentStop: translates Codex agent_type (`fw-<role>`), calls core
@@ -103,7 +103,7 @@ def build_session_context(cwd: str | None = None) -> str:
     if taste:
         parts.append(f"## Taste preferences\n\n{taste}")
     text = "\n\n".join(parts)
-    whole, pointer = fwlib.collect_handoff("## Project handoff (.firstwright/handoff.md)\n", HANDOFF_CAP, base)
+    whole, pointer = fwlib.collect_handoff("## Project handoff\n", HANDOFF_CAP, base)
     note = whole if whole and len(text) + 2 + len(whole) <= CODEX_CONTEXT_CAP else pointer
     limit = CODEX_CONTEXT_CAP - (len(note) + 2 if note else 0)
     if len(text) > limit:

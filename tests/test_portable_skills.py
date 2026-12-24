@@ -63,7 +63,7 @@ def test_no_portable_text_sends_the_user_to_a_claude_code_command(path):
     assert "auto-loaded" not in text  # only firstwright's hooks load notes
 
 
-@pytest.mark.parametrize("name", ["make-tickets", "merge-worktree", "firstwright-setup"])
+@pytest.mark.parametrize("name", ["handoff", "make-tickets", "merge-worktree", "firstwright-setup"])
 def test_every_file_a_skill_names_is_in_its_own_folder(name):
     commands = [rel for doc in (SKILLS / name).rglob("*.md") for rel in COMMAND.findall(doc.read_text(encoding="utf-8"))]
     assert commands
@@ -103,6 +103,17 @@ def test_make_tickets_works_from_its_own_folder(copy_skill, run, tmp_path):
     assert ready() == ["M1-1"]
     run(tracker, "move", "M1-1", "in_review", cwd=project)
     assert ready() == ["M1-2"]
+    assert _files(skill) == shipped
+
+
+def test_handoff_files_a_note_from_its_own_folder(copy_skill, run, tmp_path):
+    skill = copy_skill("handoff")
+    shipped = _files(skill)
+    draft = tmp_path / ".firstwright" / "handoff-draft.md"
+    draft.parent.mkdir()
+    draft.write_text("Next: ship it.", encoding="utf-8")
+    run(skill / "scripts" / "save_handoff.py", cwd=tmp_path)
+    assert (tmp_path / ".firstwright" / "handoff.md").read_text(encoding="utf-8") == "Next: ship it.\n"
     assert _files(skill) == shipped
 
 

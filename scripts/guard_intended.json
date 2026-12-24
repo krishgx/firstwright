@@ -1,0 +1,98 @@
+[
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\necho \"don't\" \\\\\necho x > .firstwright/config.json\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\necho \"don't\" \\\\\necho x > src/app.py\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\necho a # note\necho x > .firstwright/config.json\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\necho a # note\necho x > src/app.py\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\necho x > .firstwright/config.json\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\necho x > src/app.py\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\nit's\necho x > .firstwright/config.json\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "cat <<'EOF'\nit's\necho x > src/app.py\nEOF",
+    "reason": "cat only prints this text; nothing runs it, so its > writes no file"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\necho \"don't\" \\\\\necho x > .firstwright/config.json\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\necho \"don't\" \\\\\necho x > src/app.py\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\necho a # note\necho x > .firstwright/config.json\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\necho a # note\necho x > src/app.py\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\necho x > .firstwright/config.json\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\necho x > src/app.py\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\nit's\necho x > .firstwright/config.json\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  },
+  {
+    "roles": "all",
+    "kind": "shell",
+    "case": "python3 - <<'EOF'\nit's\necho x > src/app.py\nEOF",
+    "reason": "Python gets this text, not a shell, so its > is no redirect"
+  }
+]
