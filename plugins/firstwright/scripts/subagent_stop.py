@@ -4,18 +4,44 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 
 import agent_model
 import fwlib
 import tracker_sync
 
+# "claude-opus-4-6", "claude-haiku-4-5-20251001": family, major, minor. A date is not a minor version.
+MODEL = re.compile(r"claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?!\d)")
+# First version of each family that has a 1M window without "[1m]" (code.claude.com/docs/en/model-config).
+FIRST_1M = {"opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5), "fable": (5, 0), "mythos": (5, 0)}
 COMPACT_PCT = 60
 CLEAR_PCT = 75
 
 
-def _context_usage(transcript_path):
+def _context_limit(model, payload):
+    """Return the main session's context window in tokens, or None when nothing tells it."""
+    override = os.environ.get("FIRSTWRIGHT_CONTEXT_LIMIT")
+    if override and override.isdigit() and int(override) > 0:
+        return int(override)
+    # Claude Code 2.1.345+ reports the size, but for the subagent: use it only when both run the same model.
+    window = payload.get("context_window")
+    size = window.get("context_window_size") if isinstance(window, dict) else None
+    reported = str(payload.get("model") or "").lower()
+    if isinstance(size, int) and size > 0 and model and reported.replace("[1m]", "") == model.replace("[1m]", ""):
+        return size
+    found = MODEL.search(model)
+    if not found:
+        return None
+    family, version = found[1], (int(found[2]), int(found[3] or 0))
+    if os.environ.get("CLAUDE_CODE_DISABLE_1M_CONTEXT") == "1":
+        return 200_000
+    return 1_000_000 if "[1m]" in model or version >= FIRST_1M[family] else 200_000
+
+
+def _context_usage(payload):
     """Return (pct: int, used_tokens: int, limit_tokens: int) from the last main-session assistant usage, else None."""
+    transcript_path = payload.get("transcript_path")
     if not transcript_path or not os.path.isfile(transcript_path):
         return None
     try:
@@ -38,13 +64,8 @@ def _context_usage(transcript_path):
             )
             if used <= 0:
                 continue
-            model = str(msg.get("model") or "").lower()
-            override = os.environ.get("FIRSTWRIGHT_CONTEXT_LIMIT")
-            if override and override.isdigit() and int(override) > 0:
-                limit = int(override)
-            else:
-                limit = 1_000_000 if "[1m]" in model else 200_000
-            return round(used * 100 / limit), used, limit
+            limit = _context_limit(str(msg.get("model") or "").lower(), payload)
+            return (round(used * 100 / limit), used, limit) if limit else None
     except OSError:
         return None
     return None
@@ -70,9 +91,9 @@ def _has_active_mid_milestone_state():
     return False
 
 
-def context_hint(transcript_path):
+def context_hint(payload):
     """Return a /compact or /clear recommendation string when context crosses thresholds, else None."""
-    usage = _context_usage(transcript_path)
+    usage = _context_usage(payload)
     if not usage:
         return None
     pct, used, limit = usage
@@ -102,14 +123,10 @@ def main():
         if not isinstance(payload, dict):
             return 0
         tracker_sync.on_subagent_stop(payload)
-        hint = context_hint(payload.get("transcript_path"))
+        hint = context_hint(payload)
         if hint:
-            fwlib.emit(
-                {
-                    "systemMessage": hint,
-                    "hookSpecificOutput": {"hookEventName": "SubagentStop", "additionalContext": hint},
-                }
-            )
+            # Never additionalContext: here it goes to the stopping agent and wakes it again, without end.
+            fwlib.emit({"systemMessage": hint})
     except Exception:  # noqa: BLE001, S110 - never crash SubagentStop
         pass
     return 0

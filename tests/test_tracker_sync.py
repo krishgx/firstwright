@@ -5,7 +5,13 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR, fake_command
+
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import subagent_stop
 
 NONE_SCRIPT = SCRIPTS_DIR / "tracker_none.py"
 MINTASK_SCRIPT = REPO_ROOT / "plugins" / "firstwright-mintask" / "scripts" / "tracker_mintask.py"
@@ -199,6 +205,8 @@ def test_subagent_stop_context_percent_thresholds(run_script, sandbox, tmp_path)
     _write_transcript(tpath, 130_000)
     out = run_script("subagent_stop.py", base).json
     assert "/clear" in out["systemMessage"] and "65%" in out["systemMessage"]
+    # Extra context on this event goes to the agent that is stopping and wakes it again, in a loop.
+    assert set(out) == {"systemMessage"}
 
     # 65% mid-milestone with active tickets -> recommends /compact.
     sandbox.project_config.mkdir(parents=True, exist_ok=True)
@@ -210,3 +218,51 @@ def test_subagent_stop_context_percent_thresholds(run_script, sandbox, tmp_path)
     _write_transcript(tpath, 160_000)
     out = run_script("subagent_stop.py", base).json
     assert "/clear" in out["systemMessage"] and "80%" in out["systemMessage"] and "handoff note" in out["systemMessage"]
+
+
+def _window(model, size):
+    return {"model": model, "context_window": {"context_window_size": size}}
+
+
+@pytest.mark.parametrize("model, used, extra, percent", [
+    # Models with 1M by default carry no "[1m]" in their name: 132k is 13%, not 66%.
+    ("claude-opus-5-6", 132_000, {}, None),
+    ("claude-opus-5-6", 650_000, {}, "65%"),
+    ("claude-opus-4-7", 132_000, {}, None),
+    ("claude-sonnet-5", 132_000, {}, None),
+    ("claude-haiku-5-5", 132_000, {}, None),
+    ("claude-fable-5-2", 132_000, {}, None),
+    # Older models stay at 200k, also with a date in the name.
+    ("claude-opus-4-6", 130_000, {}, "65%"),
+    ("claude-haiku-4-5-20251001", 130_000, {}, "65%"),
+    ("claude-opus-4-20250514", 130_000, {}, "65%"),
+    # An unknown model gives no guess.
+    ("some-gateway-alias", 900_000, {}, None),
+    # The size Claude Code reports wins, for any model it names.
+    ("some-gateway-alias", 65_000, _window("some-gateway-alias", 100_000), "65%"),
+    ("claude-opus-4-6", 130_000, _window("claude-opus-4-6[1m]", 1_000_000), None),
+    # It describes the subagent, so a different model there says nothing about the main session.
+    ("claude-opus-5-6", 132_000, _window("claude-haiku-4-5", 200_000), None),
+    ("claude-haiku-4-5", 130_000, _window("claude-opus-5-6", 1_000_000), "65%"),
+    # A malformed size is ignored.
+    ("claude-opus-4-6", 130_000, _window("claude-opus-4-6", "big"), "65%"),
+])
+def test_context_percent_uses_the_real_window(tmp_path, monkeypatch, model, used, extra, percent):
+    for name in ("FIRSTWRIGHT_CONTEXT_LIMIT", "CLAUDE_CODE_DISABLE_1M_CONTEXT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    tpath = tmp_path / "main.jsonl"
+    _write_transcript(tpath, used, model=model)
+    hint = subagent_stop.context_hint({"transcript_path": str(tpath), **extra})
+    assert (percent in hint) if percent else hint is None
+
+
+def test_context_limit_settings_win(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    tpath = tmp_path / "main.jsonl"
+    _write_transcript(tpath, 130_000, model="claude-opus-5-6")
+    payload = {"transcript_path": str(tpath)}
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1")
+    assert "65%" in subagent_stop.context_hint(payload)
+    monkeypatch.setenv("FIRSTWRIGHT_CONTEXT_LIMIT", "1000000")
+    assert subagent_stop.context_hint(payload) is None
