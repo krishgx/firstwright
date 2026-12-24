@@ -17,9 +17,14 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PLUGIN_ROOT, REPO_ROOT
+from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR
+
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from portable import PORTABLE_SKILLS
 
 ROLES = ("fullstack-developer", "surgeon-reviewer", "test-automator", "ui-designer", "security-reviewer")
+SKILL_COUNT = len(PORTABLE_SKILLS) + 1  # and firstwright-setup, which only the other tools get
 
 
 def _copy_package(dest: Path, *, keep_links: bool = False) -> Path:
@@ -193,7 +198,7 @@ def test_antigravity_validates_the_repository_root(clean_env):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads(proc.stdout)
     counts = report["components"]
-    assert (counts["agents"], counts["skills"], counts["hooks"]) == (5, 12, 1)
+    assert (counts["agents"], counts["skills"], counts["hooks"]) == (5, SKILL_COUNT, 1)
     assert '"severity": "error"' not in json.dumps(report)
 
 
@@ -304,7 +309,7 @@ def test_codex_manifest_takes_name_and_version_from_the_core(package):
     core = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     manifest = json.loads((package / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
     assert (manifest["name"], manifest["version"]) == (core["name"], core["version"])
-    assert len(list((package / manifest["skills"]).glob("*/SKILL.md"))) == 12
+    assert len(list((package / manifest["skills"]).glob("*/SKILL.md"))) == SKILL_COUNT
 
 
 def _root_of(skill: Path) -> Path:
@@ -391,7 +396,7 @@ def test_codex_installs_the_plugin_with_two_commands(tmp_path, clean_env):
     # Codex leaves links out of the installed copy, so check what the manifest names in there.
     [path] = codex_home.glob("plugins/cache/**/.codex-plugin/plugin.json")
     manifest, installed = json.loads(path.read_text(encoding="utf-8")), path.parents[1]
-    assert len(list((installed / manifest["skills"]).glob("*/SKILL.md"))) == 12
+    assert len(list((installed / manifest["skills"]).glob("*/SKILL.md"))) == SKILL_COUNT
     assert (installed / manifest["hooks"]).is_file()
 
     # Nobody has approved the hooks in this new Codex home, and the real codex says so.
@@ -462,7 +467,7 @@ def test_check_names_a_drifted_file_and_sync_repairs_it(tmp_path, clean_env, nam
 
     assert _sync(repo, clean_env).returncode == 0
     assert _sync(repo, clean_env, "--check").returncode == 0
-    assert len(list((repo / ".agents" / "skills").iterdir())) == 12
+    assert len(list((repo / ".agents" / "skills").iterdir())) == SKILL_COUNT
 
 
 def test_check_names_every_manifest_after_a_core_version_change(tmp_path, clean_env):

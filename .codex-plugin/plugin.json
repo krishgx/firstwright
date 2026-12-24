@@ -1,6 +1,6 @@
 {
   "name": "firstwright",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "Orchestrated multi-agent workflow for Codex: a developer, reviewers, a tester and a designer with a shared policy and a tool guard.",
   "skills": "./.agents/skills/",
   "hooks": "./adapters/codex/hooks.json"

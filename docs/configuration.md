@@ -74,6 +74,13 @@ A slot is a place where a role loads a skill that you can swap.
 
 Change a slot with `/firstwright:skills` or in the `/firstwright` panel, for one project or for all of them.
 
+## Context reminder
+
+Claude Code only.
+When an agent finishes and your main session is past 60% of its context window, firstwright suggests `/compact` or `/clear`.
+Set the environment variable `FIRSTWRIGHT_CONTEXT_LIMIT` to a number of tokens to measure against that instead.
+For example, `400000` brings the reminder before Claude Code compacts a 1M session by itself.
+
 ## Transcripts
 
 firstwright does not delete transcripts.

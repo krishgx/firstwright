@@ -81,9 +81,11 @@ def test_skills_carry_exact_copies_of_the_policy_and_core_code():
     assert (skills / "firstwright-setup" / "policy.md").read_bytes() == (REPO_ROOT / "AGENTS.md").read_bytes()
     assert (skills / "merge-worktree" / "roles.json").read_bytes() == (PLUGIN_ROOT / "roles.json").read_bytes()
     copies = [path for path in skills.glob("*/scripts/*.py") if path.name != "add_policy.py"]
-    assert {path.parts[-3] for path in copies} == {"firstwright-setup", "handoff", "make-tickets", "merge-worktree"}
+    assert {path.parts[-3] for path in copies} == {"design-research", "firstwright-setup", "handoff", "make-tickets", "merge-worktree"}
     for path in copies:
-        assert path.read_bytes() == (SCRIPTS_DIR / path.name).read_bytes(), path
+        own = PLUGIN_ROOT / "skills" / path.relative_to(skills)  # a script that belongs to one skill
+        source = own if own.is_file() else SCRIPTS_DIR / path.name
+        assert path.read_bytes() == source.read_bytes(), path
 
 
 @pytest.mark.parametrize(
@@ -178,3 +180,13 @@ def test_doctor_reports_support_level_and_surface_gaps(run_script, tmp_path):
     assert "Support level: Full (Claude Code)" in res.stdout
     assert "Desktop SSH/WSL" in res.stdout
     assert "--bare" in res.stdout
+
+
+def test_cache_files_beside_a_skills_own_script_are_not_copied():
+    cache = PLUGIN_ROOT / "skills" / "design-research" / "scripts" / "__pycache__" / "advisory-test.pyc"
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_bytes(b"\x00")
+    try:
+        assert not [path for path in sync_advisory.expected_skill_files() if "__pycache__" in path.parts]
+    finally:
+        cache.unlink()

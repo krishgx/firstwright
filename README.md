@@ -196,7 +196,7 @@ In Codex and Antigravity the same roles have an `fw-` prefix, such as `fw-surgeo
 ## Skills
 
 The main session calls these at the right step, and you can call them yourself: type `/firstwright:<name>` in Claude Code, or ask for the skill by name in other tools.
-The eleven workflow skills work in every tool.
+The twelve workflow skills work in every tool.
 
 ### Plan
 
@@ -206,6 +206,7 @@ The eleven workflow skills work in every tool.
 | `grill-docs` | The same inside a repository, and records a glossary and decision notes as it goes |
 | `research` | Gathers facts from primary sources into a cited note |
 | `founder-research` | Researches a tool, vendor or approach and recommends the best deal for your product |
+| `design-research` | Finds reference sites you pick from, builds three UI directions to compare, and turns your choice into a design system that later UI work follows |
 | `wayfinder` | Maps a large, unclear goal as decision tickets, resolved one at a time |
 | `make-spec` | Turns the conversation into a build spec: pieces, file ownership, test seams, worktree plan and acceptance checks |
 | `make-tickets` | Splits the spec into small end-to-end tickets with blockers, and publishes them to your tracker |
