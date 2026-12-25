@@ -52,9 +52,10 @@ PORTABLE_EDITS = {
     ),
     "make-tickets/SKILL.md": (
         (
-            ("**The active tracker is `${user_config.tracker}`.**\n"
-            "Use it for every step below.\n"
-            "If that value is empty or still reads as a placeholder, the tracker is `none`.\n"),
+            ("**The active tracker is the one that the `tracker:` line of this command names:**\n\n"
+            '```bash\npython3 "${CLAUDE_PLUGIN_ROOT}/scripts/settings.py" show --data-dir "${CLAUDE_PLUGIN_DATA}"\n```\n\n'
+            "Run it once, before step 1, and use that tracker for every step below.\n"
+            "If the command fails, the tracker is `none`.\n"),
             "**The tracker is `none`.**\n"
             "It needs no other tool and no account, and everything it uses is in this skill's own folder.\n" + FOLDER_NOTE,
         ),
@@ -90,7 +91,12 @@ PORTABLE_EDITS = {
     ),
     "retro/SKILL.md": (
         (" When override files changed, suggest `/firstwright:doctor`.", ""),
-        ("- **Slot choices**: `skills.json` (change via `/firstwright:skills`, never by hand).\n", ""),
+        ("taste.md, firstwright.conf, skill slots", "taste.md, config.json, skill slots"),
+        (
+            "`firstwright.conf` (deterministic switches: `create` and `keep_main_clean` under `[worktrees]`)",
+            "`config.json` (deterministic switches like `worktrees`, `keep_main_clean`)",
+        ),
+        ("- **Slot choices**: also in `firstwright.conf` (change via `/firstwright:skills`).\n", ""),
         ("auto-loaded into orchestrator and all subagents", "read at session start"),
         ("auto-loaded into orchestrator and subagents", "read at session start"),
     ),

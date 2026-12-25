@@ -1,4 +1,7 @@
-"""PreToolUse (Agent): run firstwright agents on the session model when `model` is "session".
+"""PreToolUse (Agent): give a firstwright agent the model and effort of the active fleet preset.
+
+An agent that the preset does not name runs on the session model when the `model` option is
+"session", else on its own. A mistake in fleet.conf that concerns the agent is told to the user.
 
 The session model comes from the last main-session assistant `message.model` or
 `model` attachment (`identity.modelId`) in the transcript, which follows `/model`
@@ -11,6 +14,7 @@ decision.
 import json
 import os
 
+import fleet
 import fwlib
 
 ALIASES = ("opus", "sonnet", "haiku", "fable")
@@ -79,19 +83,30 @@ def alias_of(model):
 def main():
     try:
         payload = fwlib.read_input()
-        if not payload or fwlib.option("model") != "session":
-            return 0
-        tool_input = payload.get("tool_input")
+        tool_input = payload.get("tool_input") if payload else None
         if not isinstance(tool_input, dict):
             return 0
-        agent = tool_input.get("subagent_type")
-        if fwlib.agent_role(agent) is None:
+        role = fwlib.agent_role(tool_input.get("subagent_type"))
+        if role is None:
             return 0
-        alias = session_alias(payload.get("transcript_path")) or alias_of(
-            fwlib.session_model(payload.get("session_id"))
-        )
-        if alias:
-            fwlib.emit_updated_input(dict(tool_input, model=alias))
+        crew = fleet.load()
+        changes = {}
+        if choice := crew.helpers.get(role):
+            # What the main session passes itself wins over the preset, each on its own.
+            changes = {k: v for k, v in choice._asdict().items() if v and not tool_input.get(k)}
+        elif fwlib.option("model") == "session":
+            changes = {"model": "session"}
+        if changes.get("model") == "session":
+            changes["model"] = session_alias(payload.get("transcript_path")) or alias_of(
+                fwlib.session_model(payload.get("session_id"))
+            )
+            if not changes["model"]:
+                del changes["model"]
+        message = "\n".join(fleet.messages(crew, role))
+        if changes:
+            fwlib.emit_updated_input({**tool_input, **changes}, message)
+        elif message:
+            fwlib.emit({"systemMessage": message})
     except Exception:  # noqa: BLE001, S110 - model override must never crash Agent calls
         pass
     return 0

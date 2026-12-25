@@ -22,7 +22,7 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Grill open decisions (`grill-docs` in repo, `grill` outside); keep grill, spec, tickets in one session.
 - {{tracker}}
 - Orchestrator plans worktrees and split (never user): disjoint files only; shared files (`package.json`, lockfiles, configs/schemas) in prep/integration slices.
-- Obey `.firstwright/config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip them for tiny or sequential clean work, or when a dev needs uncommitted edits; if the checkout has unrelated dirty files, isolate devs in worktrees. Bootstrap created worktrees with `worktree_setup.py` (copies `.worktreeinclude` and runs configured `worktree_setup`).
+- Obey `firstwright.conf`/`config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip them for tiny or sequential clean work, or when a dev needs uncommitted edits; if the checkout has unrelated dirty files, isolate devs in worktrees. Bootstrap created worktrees with `worktree_setup.py` (copies `.worktreeinclude` and runs configured `worktree_setup`).
 - Run `check_port.py` (`127.0.0.1` + `::1`) before servers or port tests; orchestrator owns long-running servers.
 - Merge worktrees via `merge-worktree` before reporting (conflicts/ignored files by hand); leave none.
 

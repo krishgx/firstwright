@@ -4,8 +4,8 @@
     skills_cmd.py set ROLE SLOT SKILL --scope user|project [--extras a,b] [--session ID] [--json]
     skills_cmd.py reset ROLE SLOT --scope user|project [--json]
 
-`set` and `reset` write `skills.json` in the user folder (~/.config/firstwright) or the
-project folder (.firstwright); the project choice wins per slot.
+`set` and `reset` write [skills] in `firstwright.conf`, in the user folder (~/.config/firstwright)
+or the project folder (.firstwright); the project choice wins per slot.
 With `--json` every command prints one JSON object with `ok`; failures print
 `{"ok": false, "errors": [...]}` and exit non-zero.
 """
@@ -16,6 +16,7 @@ import re
 import sys
 
 import fwlib
+import settings
 import slotlib
 
 MAX_CANDIDATES = 12
@@ -72,7 +73,7 @@ def listing(args):
     data = {
         "ok": True,
         "installed_source": installed.source,
-        "files": {scope: str(slotlib.scope_file(scope)) for scope in ("user", "project")},
+        "files": {scope: str(settings.path_for(scope)) for scope in ("user", "project")},
         "agents": agents,
     }
     if args.all:
@@ -123,10 +124,13 @@ def _validate(role, slot):
         raise CommandError(f"Agent '{role}' has no slot '{slot}'. Its slots: {listed}.")
 
 
-def _save(scope, data):
-    path = slotlib.scope_file(scope)
-    fwlib.write_atomic(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
-    return path
+def _save(args, choice):
+    """Save the slot's choice, or unset it with None; True when that changed anything."""
+    setting = settings.find(slotlib.SKILLS_FILE, args.role, args.slot)
+    try:
+        return settings.save(args.scope, setting, settings.text_of(setting, choice) if choice else "")
+    except (OSError, ValueError) as exc:
+        raise CommandError(str(exc)) from None
 
 
 def _effective(role, slot, args):
@@ -153,16 +157,14 @@ def _finish(args, result, message):
 def cmd_set(args):
     _validate(args.role, args.slot)
     skill = args.skill.strip()
-    if not skill or re.search(r"\s", skill):
+    if args.extras is None:  # keep the ones that count now, because the saved line says everything
+        extras = slotlib.extras_for(slotlib.load_choices(), args.role, args.slot, args.scope)[0]
+    else:
+        extras = [e.strip() for e in args.extras.split(",") if e.strip()]
+    if not skill or any(re.search(r"[\s,]", name) for name in (skill, *extras)):
         raise CommandError("A skill name must be one word, e.g. 'impeccable:impeccable' or 'builtin'.")
-    data = slotlib.load_choices()[args.scope]
-    entry = data.setdefault(args.role, {}).setdefault(args.slot, {})
-    if not isinstance(entry, dict):
-        entry = data[args.role][args.slot] = {}
-    entry["skill"] = skill
-    if args.extras is not None:
-        entry["extras"] = [e.strip() for e in args.extras.split(",") if e.strip()]
-    path = _save(args.scope, data)
+    path = settings.path_for(args.scope)
+    _save(args, {"skill": skill, "extras": extras})
     result = {"action": "set", "role": args.role, "slot": args.slot, "scope": args.scope,
               "skill": skill, "path": str(path), "changed": True}
     return _finish(args, result, f"Saved {args.role} {args.slot} = {skill} in {path}.")
@@ -170,15 +172,9 @@ def cmd_set(args):
 
 def cmd_reset(args):
     _validate(args.role, args.slot)
-    data = slotlib.load_choices()[args.scope]
-    role_entry = data.get(args.role)
-    path = slotlib.scope_file(args.scope)
-    changed = isinstance(role_entry, dict) and args.slot in role_entry
+    path = settings.path_for(args.scope)
+    changed = _save(args, None)
     if changed:
-        del role_entry[args.slot]
-        if not role_entry:
-            del data[args.role]
-        path = _save(args.scope, data)
         message = f"Removed the {args.scope} choice for {args.role} {args.slot} from {path}."
     else:
         message = f"No {args.scope} choice for {args.role} {args.slot}; nothing changed."

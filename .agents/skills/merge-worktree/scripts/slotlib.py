@@ -30,21 +30,27 @@ def _read_json(path):
     return data if isinstance(data, dict) else {}
 
 
-def scope_file(scope):
-    """The skills.json path for "user" or "project"."""
-    folder = fwlib.user_config_dir() if scope == "user" else fwlib.project_folder()
-    return folder / SKILLS_FILE
-
-
 def load_choices():
-    """{"user": {...}, "project": {...}} as stored; malformed files count as empty."""
-    return {scope: _read_json(scope_file(scope)) for scope in ("user", "project")}
+    """{"user": {...}, "project": {...}} from firstwright.conf and skills.json; malformed files count as empty."""
+    return {scope: fwlib.scope_config(scope, SKILLS_FILE) for scope in ("user", "project")}
 
 
 def _entry(choices, scope, role, slot):
     entry = choices.get(scope, {}).get(role, {})
     entry = entry.get(slot) if isinstance(entry, dict) else None
     return entry if isinstance(entry, dict) else {}
+
+
+def extras_for(choices, role, slot, scope="project"):
+    """(the extra skills that count for a choice in this scope, where they come from).
+
+    A choice without extras of its own takes over those of the user, else the slot's own.
+    """
+    for source in ("project", "user") if scope == "project" else ("user",):
+        extras = _entry(choices, source, role, slot).get("extras")
+        if isinstance(extras, list):
+            return [e for e in extras if isinstance(e, str)], source
+    return next(list(s.get("extras", [])) for s in role_slots(role) if s["name"] == slot), "default"
 
 
 # --- installed skills --------------------------------------------------------
@@ -378,11 +384,7 @@ def resolve(role, installed, choices=None):
             if isinstance(entry.get("skill"), str) and entry["skill"].strip():
                 chosen, source = entry["skill"].strip(), scope
                 break
-        extras, extras_source = list(slot.get("extras", [])), "default"
-        for scope, entry in (("project", project), ("user", user)):
-            if isinstance(entry.get("extras"), list):
-                extras, extras_source = [e for e in entry["extras"] if isinstance(e, str)], scope
-                break
+        extras, extras_source = extras_for(choices, role, name)
 
         warnings = []
         skill, final_source = chosen, source
@@ -390,7 +392,7 @@ def resolve(role, installed, choices=None):
             if source != "default":
                 warnings.append(
                     f"firstwright: {role} slot '{name}' is set to '{chosen}' in the {source} "
-                    f"skills.json, but that skill is not installed; using the default instead."
+                    f"settings, but that skill is not installed; using the default instead."
                 )
             skill, final_source = BUILTIN, "builtin"
             for candidate, label in (
@@ -407,7 +409,7 @@ def resolve(role, installed, choices=None):
                 if extras_source != "default":
                     warnings.append(
                         f"firstwright: {role} slot '{name}' extra '{extra}' from the "
-                        f"{extras_source} skills.json is not installed; skipping it."
+                        f"{extras_source} settings is not installed; skipping it."
                     )
             else:
                 kept.append(extra)

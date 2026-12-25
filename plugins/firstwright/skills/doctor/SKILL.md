@@ -27,6 +27,7 @@ Add a short plain summary naming only what needs action:
 - **SessionStart hook did not fire this session**: restart Claude Code so the plugin hooks load.
 - **Policy, addenda, or taste over cap**: shorten `.firstwright/policy.md`, `~/.config/firstwright/policy.md`, or `taste.md` (1,500-char cap).
 - **Tracker or skill slot warning**: install the missing add-on/skill or change the slot with `/firstwright:skills`.
-- **Invalid option value**: fix via `/plugin configure firstwright@firstwright` (also in `/config`).
+- **Mistake in `firstwright.conf` or `fleet.conf`**: fix the line that the warning names.
+- **Invalid option value, or settings in the older places**: run `/firstwright:setup`, which moves them into `firstwright.conf`.
 
 If all 5 checks are clear, say so in one line.

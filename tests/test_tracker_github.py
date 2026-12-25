@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -12,8 +13,10 @@ from conftest import REPO_ROOT, SCRIPTS_DIR, fake_command
 
 TRACKER_DIR = REPO_ROOT / "plugins" / "firstwright-github" / "scripts"
 TRACKER = TRACKER_DIR / "tracker_github.py"
-sys.path.insert(0, str(TRACKER_DIR))
+sys.path[:0] = [str(SCRIPTS_DIR), str(TRACKER_DIR)]
 import tracker_github  # noqa: E402
+
+import settings  # noqa: E402
 
 FAKE_GH = r'''#!/usr/bin/env python3
 """Stateful fake `gh` CLI backed by a JSON state file in FAKE_GH_STATE."""
@@ -399,7 +402,10 @@ def test_set_repo_and_error_paths(gh_env, monkeypatch):
     res = run_gh_inproc(gh_env, monkeypatch, "set-repo", "org/custom-repo", "--json")
     assert res.returncode == 0, res.stderr
     assert json.loads(res.stdout)["repo"] == "org/custom-repo"
-    assert (proj / ".firstwright" / "config.json").is_file()
+    conf = proj / ".firstwright" / "firstwright.conf"
+    assert json.loads(res.stdout)["path"] == str(conf)
+    assert conf.read_text() == f"{settings.PROJECT_HEAD}\n[tickets]\ngithub_repo = org/custom-repo\n"
+    assert [p.name for p in conf.parent.iterdir()] == ["firstwright.conf"]
 
     repo = run_gh_inproc(gh_env, monkeypatch, "repo")
     assert repo.returncode == 0
@@ -417,6 +423,61 @@ def test_set_repo_and_error_paths(gh_env, monkeypatch):
     res_bad = run_gh_inproc(gh_env, monkeypatch, "create", "-", stdin=json.dumps(bad_blocker))
     assert res_bad.returncode == 1
     assert "unknown ref" in res_bad.stderr
+
+
+@pytest.fixture()
+def places(gh_env):
+    """The project's and the user's firstwright folders."""
+    proj, _state, env = gh_env
+    project, user = proj / ".firstwright", Path(env["XDG_CONFIG_HOME"]) / "firstwright"
+    project.mkdir()
+    user.mkdir()
+    return project, user
+
+
+def test_repo_places_from_strongest_to_weakest(gh_env, monkeypatch, places):
+    files = []
+    for folder in places:
+        files += [folder / "firstwright.conf", folder / "config.json"]
+    for number, path in enumerate(files):
+        repo = f"org/place-{number}"
+        path.write_text(f"[tickets]\ngithub_repo = {repo}\n" if path.suffix == ".conf" else json.dumps({"github": {"repo": repo}}))
+    for number, path in enumerate(files):
+        assert run_gh_inproc(gh_env, monkeypatch, "repo").stdout.strip() == f"org/place-{number}"
+        path.unlink()
+    assert run_gh_inproc(gh_env, monkeypatch, "repo").stdout.strip() == "acme/demo"  # the git remote
+
+
+@pytest.mark.parametrize("content", [b"", b"[tickets]\ngithub_repo =\n", b"[tickets\ngithub_repo = a/b\n", b"\xff\xfe\x00"])
+def test_an_empty_or_broken_conf_leaves_the_choice_to_the_next_place(gh_env, monkeypatch, places, content):
+    project, user = places
+    (project / "firstwright.conf").write_bytes(content)
+    (project / "config.json").write_text('{"github": {"repo": "org/old"}}')
+    assert run_gh_inproc(gh_env, monkeypatch, "repo").stdout.strip() == "org/old"
+    (project / "config.json").write_text("{broken")
+    (user / "config.json").write_text('{"github": {"repo": "org/user"}}')
+    assert run_gh_inproc(gh_env, monkeypatch, "repo").stdout.strip() == "org/user"
+
+
+def test_set_repo_keeps_comments_and_drops_only_its_old_key(gh_env, monkeypatch, places):
+    project, _user = places
+    conf, config = project / "firstwright.conf", project / "config.json"
+    conf.write_text("# mine\n[tickets]\ntracker = github # issues\n")
+    config.write_text('{"github": {"repo": "org/old", "more": 1}, "mintask": {"project": "FW"}}')
+    res = run_gh_inproc(gh_env, monkeypatch, "set-repo", "org/new")
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == f"saved github repo org/new in {conf}"
+    assert conf.read_text() == "# mine\n[tickets]\ntracker = github # issues\ngithub_repo = org/new\n"
+    assert json.loads(config.read_text()) == {"github": {"more": 1}, "mintask": {"project": "FW"}}
+
+
+@pytest.mark.parametrize(("name", "content"), [("config.json", b"{broken"), ("firstwright.conf", b"\xff\xfe")])
+def test_set_repo_changes_nothing_when_a_file_is_broken(gh_env, places, name, content):
+    project, _user = places
+    (project / name).write_bytes(content)
+    res = run_gh_tracker(gh_env, "set-repo", "org/new")  # as its own process: nothing of the core on its path
+    assert res.returncode == 1 and res.stderr.startswith("error: ")
+    assert {p.name: p.read_bytes() for p in project.iterdir()} == {name: content}
 
 
 def test_tracker_sync_plugs_into_firstwright_github_including_bug_parent_reopen(gh_env, monkeypatch):

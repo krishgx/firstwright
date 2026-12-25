@@ -448,30 +448,44 @@ def test_set_at_user_and_project_scope_project_wins(cmd, sandbox, transcript):
     path = transcript(listing(["impeccable:impeccable", "acme:a", "acme:b"]))
     user = cmd("set", "ui-designer", "design", "acme:a", "--scope", "user", "--transcript", path)
     assert user.code == 0, user.stderr
-    assert json.loads((sandbox.user_config / "skills.json").read_text()) == {
-        "ui-designer": {"design": {"skill": "acme:a"}}
-    }
+    assert (sandbox.user_config / "firstwright.conf").read_text() == "[skills]\ndesign = acme:a\n"
     assert "design: acme:a (user)" in cmd("list", "--transcript", path).stdout
 
     project = cmd("set", "ui-designer", "design", "acme:b", "--scope", "project", "--extras", "x, y", "--transcript", path)
     assert project.code == 0, project.stderr
-    assert json.loads((sandbox.project_config / "skills.json").read_text()) == {
-        "ui-designer": {"design": {"skill": "acme:b", "extras": ["x", "y"]}}
-    }
+    conf = sandbox.project_config / "firstwright.conf"
+    assert conf.read_text().endswith("[skills]\ndesign = acme:b, x, y\n")
     assert "Now in effect: ui-designer design = acme:b (project)" in project.stdout
     assert "design: acme:b (project)" in cmd("list", "--transcript", path).stdout
 
     reset = cmd("reset", "ui-designer", "design", "--scope", "project", "--transcript", path)
-    assert reset.code == 0 and not (json.loads((sandbox.project_config / "skills.json").read_text()))
+    assert reset.code == 0 and conf.read_text().endswith("[skills]\ndesign =\n")
     assert "design: acme:a (user)" in cmd("list", "--transcript", path).stdout
 
 
 def test_set_keeps_other_entries(cmd, sandbox):
     choose(sandbox.user_config, "fullstack-developer", "motion", "animate")
+    choose(sandbox.user_config, "ui-designer", "design", "acme:old", ["extra"])
     assert cmd("set", "ui-designer", "design", "acme:a", "--scope", "user").code == 0
+    assert (sandbox.user_config / "firstwright.conf").read_text() == "[skills]\ndesign = acme:a, extra\n"
     data = json.loads((sandbox.user_config / "skills.json").read_text())
-    assert data["fullstack-developer"]["motion"]["skill"] == "animate"
-    assert data["ui-designer"]["design"]["skill"] == "acme:a"
+    assert data == {"fullstack-developer": {"motion": {"skill": "animate"}}}
+
+
+def test_set_without_extras_keeps_the_ones_that_count_now(cmd, sandbox):
+    choose(sandbox.user_config, "ui-designer", "design", "acme:a", ["x", "y"])
+    assert cmd("set", "ui-designer", "design", "acme:b", "--scope", "project").code == 0
+    conf = sandbox.project_config / "firstwright.conf"
+    assert conf.read_text().endswith("[skills]\ndesign = acme:b, x, y\n")
+    assert cmd("set", "ui-designer", "design", "acme:c", "--scope", "project", "--extras", "").code == 0
+    assert cmd("set", "ui-designer", "design", "acme:d", "--scope", "project").code == 0
+    assert conf.read_text().endswith("[skills]\ndesign = acme:d\n")
+
+
+def test_reset_removes_a_choice_that_is_still_in_skills_json(cmd, sandbox):
+    choose(sandbox.project_config, "ui-designer", "design", "acme:a")
+    assert cmd("reset", "ui-designer", "design", "--scope", "project", "--json").json["changed"] is True
+    assert list(sandbox.project_config.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -486,8 +500,8 @@ def test_set_keeps_other_entries(cmd, sandbox):
 def test_set_validates(cmd, sandbox, argv, message):
     result = cmd(*argv)
     assert result.code != 0 and message in result.stderr
-    assert not (sandbox.user_config / "skills.json").exists()
-    assert not (sandbox.project_config / "skills.json").exists()
+    assert not sandbox.user_config.exists()
+    assert not sandbox.project_config.exists()
 
 
 def test_set_warns_when_choice_is_missing(cmd, transcript):
@@ -512,8 +526,8 @@ def test_list_json_has_every_agent_slot_source_and_candidates(cmd, transcript, s
     assert data["ok"] is True
     assert data["installed_source"] == "transcript"
     assert data["files"] == {
-        "user": str(sandbox.user_config / "skills.json"),
-        "project": str(sandbox.project_config / "skills.json"),
+        "user": str(sandbox.user_config / "firstwright.conf"),
+        "project": str(sandbox.project_config / "firstwright.conf"),
     }
     roles = [a["role"] for a in data["agents"]]
     for role in ("fullstack-developer", "surgeon-reviewer", "test-automator", "ui-designer", "security-reviewer"):
@@ -530,7 +544,7 @@ def test_set_and_reset_json_change_what_list_shows(cmd, sandbox, transcript):
     path = transcript(listing(["impeccable:impeccable", "acme:a"]))
     result = cmd("set", "ui-designer", "design", "acme:a", "--scope", "project", "--json", "--transcript", path)
     assert result.code == 0, result.stderr
-    assert result.json["ok"] is True and result.json["path"] == str(sandbox.project_config / "skills.json")
+    assert result.json["ok"] is True and result.json["path"] == str(sandbox.project_config / "firstwright.conf")
     assert result.json["effective"]["skill"] == "acme:a" and result.json["effective"]["source"] == "project"
     after = slot_of(cmd("list", "--json", "--transcript", path).json, "ui-designer", "design")
     assert (after["skill"], after["source"]) == ("acme:a", "project")
@@ -554,4 +568,4 @@ def test_json_errors_are_json(cmd, sandbox, argv, message):
     result = cmd(*argv)
     assert result.code != 0
     assert result.json["ok"] is False and message in result.json["errors"][0]
-    assert not (sandbox.user_config / "skills.json").exists()
+    assert not sandbox.user_config.exists()

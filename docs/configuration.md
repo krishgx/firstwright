@@ -1,37 +1,203 @@
 # Configuration
 
 firstwright has defaults for everything, and your own settings survive updates.
+You change them in two text files: `firstwright.conf` for the settings, and `fleet.conf` for the model and effort of each helper.
 Some settings work in Claude Code only; each section says so.
 
-## Options
+## Settings: firstwright.conf
 
-Claude Code only.
-Change them with `/plugin configure firstwright@firstwright` (or `/plugin`, Installed, firstwright, Configure), then restart Claude Code.
-They also show in `/config`.
+Claude Code only; see [Codex and Antigravity](#codex-and-antigravity) for those tools.
+This is a full file.
+You only need the lines you want to change.
 
-| Option | Default | Choices |
+```ini
+[team]
+designer = on
+security_reviewer = on
+
+[safety]
+guard = enforce
+
+[tickets]
+tracker = mintask
+mintask_project = FW
+github_repo =
+
+[worktrees]
+create = ask
+keep_main_clean = no
+setup_command = npm ci
+
+[reminders]
+context = on
+suggest_compact_at = 60
+suggest_clear_at = 75
+
+[skills]
+test_first = firstwright:test-first
+motion = builtin
+browser_testing = builtin
+design = impeccable:impeccable
+```
+
+| Section | Setting | Default | What it does |
+|---|---|---|---|
+| `[team]` | `designer` | `on` | Includes the `ui-designer` role. |
+| | `security_reviewer` | `on` | Includes the `security-reviewer` role. |
+| `[safety]` | `guard` | `enforce` | `enforce` blocks what a role may not do; `warn` only reports it. |
+| `[tickets]` | `tracker` | `none` | `none` keeps one Markdown file per milestone in `.firstwright/tickets/`; `mintask` needs `firstwright-mintask`; `github` needs `firstwright-github`. |
+| | `mintask_project` | not set | The key of your mintask project, such as `FW`. |
+| | `github_repo` | not set | The GitHub repository, as `owner/name`. When it is not set, the repository's own GitHub remote is used. |
+| `[worktrees]` | `create` | `ask` | `ask` shows you the worktree plan once first; `auto` creates planned worktrees directly. |
+| | `keep_main_clean` | `no` | `yes` puts every developer in a worktree; `no` lets one work in a clean main checkout. |
+| | `setup_command` | not set | One command to run in each new worktree, such as `npm ci`. |
+| `[reminders]` | `context` | `on` | Suggests `/compact` or `/clear` when your main session fills up. See [Context reminder](#context-reminder). |
+| | `suggest_compact_at` | `60` | The first reminder comes when this percentage of the context is used. |
+| | `suggest_clear_at` | `75` | From this percentage on, the reminder suggests `/clear`. It must be above `suggest_compact_at`. |
+| `[skills]` | `test_first` | `firstwright:test-first` | The skill the developer loads to build test-first. See [Skill slots](#skill-slots). |
+| | `motion` | `builtin` | The skill the developer loads for motion. |
+| | `browser_testing` | `builtin` | The skill the tester loads for browser checks. |
+| | `design` | `impeccable:impeccable` | The skill the designer loads. |
+
+### Get the file
+
+Run `/firstwright:setup`.
+It writes a file with a comment above every setting, and takes over settings from the [older places](#older-places).
+You can then edit the file in any editor, or change the settings in the `/firstwright` pane of the [panel add-on](../plugins/firstwright-panel/README.md).
+
+From a copy of this repository you can also use the script:
+
+```sh
+python3 plugins/firstwright/scripts/settings.py init
+python3 plugins/firstwright/scripts/settings.py set worktrees.create auto
+python3 plugins/firstwright/scripts/settings.py show
+```
+
+`show` prints every setting, its value and the file and line it comes from.
+`init` and `set` take `--scope user` or `--scope project`.
+
+### Where it lives
+
+| Place | Counts for |
+|---|---|
+| `~/.config/firstwright/firstwright.conf` | All your projects |
+| `.firstwright/firstwright.conf` | One project |
+
+The project's file wins line by line: what it does not set comes from your own file.
+`guard` counts only in your own file, so that a project cannot switch it off.
+When a project's file switches off the security reviewer or sets anything under `[tickets]`, you are told once at session start, and again when those values change.
+
+If `XDG_CONFIG_HOME` is set, firstwright uses that folder instead of `~/.config` for all its files.
+
+### How to write it
+
+- An empty value means: not set.
+- For on and off you can write `on`, `yes` or `true`, and `off`, `no` or `false`.
+- Upper and lower case do not matter in section names, setting names and fixed choices.
+- A line that starts with `#` or `;` is a comment, and so is the rest of a line after a space and `#`.
+
+A mistake never stops firstwright.
+Only the wrong line is ignored, and the next place or the default counts instead.
+You are told the file and the line at session start and in `/firstwright:doctor`, for the first five mistakes in a file.
+A file over 64 KB, or one that is not a regular file, is ignored as a whole; this also goes for `fleet.conf`.
+
+### When a change counts
+
+Start a new session after a change, and everything counts.
+`guard` and `[reminders]` count at once, and `[skills]` from the next helper that starts.
+
+## Fleet presets
+
+Claude Code only; Codex and Antigravity do not read this file.
+A preset in `fleet.conf` sets the model and effort of each helper.
+The file lives in the same two places as `firstwright.conf`, and is written in the same way.
+
+```ini
+[fleet]
+use = balanced
+ask = no
+
+# Provider, model, effort
+[balanced]
+developer = claude, opus, medium
+reviewer  = claude, opus, high
+tester    = claude, sonnet, medium
+designer  = claude, opus, high
+security  = claude, sonnet, high
+
+[cheap]
+developer = claude, sonnet, medium
+tester    = claude, haiku
+```
+
+To get a first file with the built-in values, run `/firstwright:setup`, or `python3 plugins/firstwright/scripts/fleet.py init` from a copy of this repository.
+Add `--scope project` for a file in the current project.
+It never overwrites a file you already have.
+In the same way, `fleet.py show` prints the active preset, what each helper gets, and any mistakes.
+
+| Setting in `[fleet]` | Default | What it does |
 |---|---|---|
-| `tracker` | `none` | `none` keeps one Markdown file per milestone in `.firstwright/tickets/`; `mintask` needs `firstwright-mintask`; `github` needs `firstwright-github`. |
-| `designer` | `true` | Include the `ui-designer` agent. |
-| `security_reviewer` | `true` | Include the `security-reviewer` agent. |
-| `model` | `defaults` | `defaults`: each agent uses its own model. `session`: every agent uses the main session's model. |
-| `guard` | `enforce` | `enforce` blocks out-of-role actions; `warn` reports them without blocking. |
+| `use` | `default` | The name of the preset to use; `default` means none. |
+| `ask` | `no` | `yes`: the main session confirms the preset with you once before it builds. |
 
-In Codex and Antigravity you always get all five roles, the guard has no `warn` mode, and tickets are Markdown files.
-In Codex the guard works only after you [approve its hooks](guard.md#in-codex-approve-the-hooks).
-To leave out the optional roles there, use the script route for [Codex](../adapters/codex/README.md#advanced-install-with-the-script) or [Antigravity](../adapters/antigravity/README.md#advanced-install-with-the-script).
-Antigravity roles use your session's model unless you set [model tiers](../adapters/antigravity/README.md#model-tier-customization).
+Every other section is a preset, and you choose its name.
+Each line in it names a helper, then the provider, the model and the effort:
 
-## Workflow defaults
+| Part | Allowed values |
+|---|---|
+| Helper | `developer`, `reviewer`, `tester`, `designer`, `security`, or the full role name such as `surgeon-reviewer` |
+| Provider | `claude` |
+| Model | `opus`, `sonnet`, `haiku`, `fable`, `session` (the main session's model) or `default` |
+| Effort | `low`, `medium`, `high`, `xhigh`, `max` or `default` |
 
-These live in `.firstwright/config.json` for one project, or `~/.config/firstwright/config.json` for all of them.
-In Claude Code you can also change them in `/firstwright:setup`; the `/firstwright` panel edits the first two.
+If you leave out the model or effort, or write `default`, the helper keeps its built-in one.
 
-| Key | Default | What it does |
+What wins, from strongest to weakest:
+
+1. A model or effort you ask for in the chat, each on its own.
+2. The active preset, for the helpers it names.
+3. The older `model` [plugin option](#older-places), for all other helpers.
+4. The helper's built-in model and effort.
+
+With the `model` option on `session`, a helper that the preset does not name always runs on the session's model, whatever you ask for in the chat.
+
+A change to a model or effort counts from the next helper that starts, without a restart.
+The main session reads the list of models only when a session starts, so after a change it can show the old ones while your helpers already run on the new ones.
+
+A mistake never stops a helper.
+Only the wrong value falls back to the built-in one, and you are told the file and line at session start, in `/firstwright:doctor`, and when a helper it concerns starts.
+`codex` and `antigravity` are known as providers but not supported yet: such a helper runs on its built-in Claude model, and you are told each time.
+
+## Older places
+
+Before `firstwright.conf`, settings lived in three places.
+They still count for every setting that the new file does not set, so you do not have to move anything.
+
+| Older place | Setting there | Now |
 |---|---|---|
-| `worktrees` | `ask` | `auto` creates planned worktrees directly; `ask` shows you the plan once first. |
-| `keep_main_clean` | `false` | `true` puts every developer in a worktree; `false` lets one work in a clean main checkout. |
-| `worktree_setup` | none | One command to run in each new worktree, such as `pnpm install --frozen-lockfile --offline`. |
+| Plugin options, in `/config` | `tracker`, `designer`, `security_reviewer`, `guard` | The same names in `firstwright.conf` |
+| | `model` | A preset in [`fleet.conf`](#fleet-presets) |
+| `config.json` | `worktrees`, `keep_main_clean`, `worktree_setup` | `create`, `keep_main_clean` and `setup_command` under `[worktrees]` |
+| | `mintask.project`, `github.repo` | `mintask_project` and `github_repo` under `[tickets]` |
+| `skills.json` | Skill slots | `[skills]` |
+
+For each setting the first of these that has a value counts:
+
+1. The project's `firstwright.conf`.
+2. The project's `config.json` or `skills.json`, in `.firstwright/`.
+3. Your own `firstwright.conf`.
+4. Your own `config.json` or `skills.json`, in `~/.config/firstwright/`.
+5. The plugin option.
+6. The default.
+
+To move your settings, run `/firstwright:setup`.
+It copies them into `firstwright.conf`, keeps a backup of each JSON file it changes, and never replaces a value that the new file already has.
+The mintask project and the GitHub repository also stay in `config.json`, because an older version of the add-ons reads them there.
+
+A later release removes the plugin options.
+Antigravity's [model tiers](../adapters/antigravity/README.md#model-tier-customization) stay in `config.json`.
+
+## Worktree files
 
 List git-ignored files that a new worktree needs, such as `.env`, in a `.worktreeinclude` file at the root of the project.
 
@@ -58,8 +224,6 @@ A file that no longer fits is replaced by a note that tells the agent to read it
 
 In other tools, the policy in `AGENTS.md` tells the agent to read `project.md` and `taste.md` itself.
 
-If `XDG_CONFIG_HOME` is set, firstwright uses that folder instead of `~/.config`.
-
 ## Skill slots
 
 Claude Code only.
@@ -72,14 +236,30 @@ A slot is a place where a role loads a skill that you can swap.
 | `test-automator` | `browser-testing` | Built-in guidance |
 | `ui-designer` | `design` | `impeccable:impeccable` if you have it, else built-in guidance |
 
-Change a slot with `/firstwright:skills` or in the `/firstwright` panel, for one project or for all of them.
+Change a slot under `[skills]` in `firstwright.conf`, with `/firstwright:skills`, or in the `/firstwright` pane.
+`builtin` means the role's built-in guidance.
+More names after the first one, with commas between them, are extra skills for the same slot, such as `design = impeccable:impeccable, my-brand`.
 
 ## Context reminder
 
 Claude Code only.
-When an agent finishes and your main session is past 60% of its context window, firstwright suggests `/compact` or `/clear`.
-Set the environment variable `FIRSTWRIGHT_CONTEXT_LIMIT` to a number of tokens to measure against that instead.
+When an agent finishes and your main session is past the percentage in `suggest_compact_at`, firstwright suggests `/compact` or `/clear`.
+Set the environment variable `FIRSTWRIGHT_CONTEXT_LIMIT` to a number of tokens to measure against that instead of the whole context window.
 For example, `400000` brings the reminder before Claude Code compacts a 1M session by itself.
+
+## Codex and Antigravity
+
+These tools do not load `firstwright.conf` or `fleet.conf`.
+You always get all five roles, the guard has no `warn` mode, and tickets are Markdown files.
+
+- **Worktrees.**
+  The policy tells the agent to follow the worktree settings it finds in the project's `.firstwright/` folder, in `firstwright.conf` or `config.json`.
+- **The guard in Codex.**
+  It works only after you [approve its hooks](guard.md#in-codex-approve-the-hooks).
+- **Fewer roles.**
+  To leave out the optional roles, use the script route for [Codex](../adapters/codex/README.md#advanced-install-with-the-script) or [Antigravity](../adapters/antigravity/README.md#advanced-install-with-the-script).
+- **Models in Antigravity.**
+  Roles use your session's model unless you set [model tiers](../adapters/antigravity/README.md#model-tier-customization) in `config.json`.
 
 ## Transcripts
 

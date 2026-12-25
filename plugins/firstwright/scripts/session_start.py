@@ -7,8 +7,10 @@ from typing import NamedTuple
 
 import addenda
 import first_run
+import fleet
 import fwlib
 import policy
+import settings
 import slotlib
 
 PROJECT_MEMORY_CAP = fwlib.PROJECT_MEMORY_CAP
@@ -31,16 +33,18 @@ def _collect_taste():
 
 def _collect_workflow_config():
     cfg = fwlib.load_config()
-    items = []
+    items = {}
     if isinstance(wt := cfg.get("worktrees"), str) and wt in ("auto", "ask"):
-        items.append(f"worktrees={wt}")
+        items["worktrees"] = wt
     if isinstance(kmc := cfg.get("keep_main_clean"), bool):
-        items.append(f"keep_main_clean={str(kmc).lower()}")
+        items["keep_main_clean"] = str(kmc).lower()
     if isinstance(ws := cfg.get("worktree_setup"), str) and ws.strip():
-        items.append(f"worktree_setup={ws.strip()!r}")
+        items["worktree_setup"] = repr(ws.strip())
     if not items:
         return ""
-    return "Workflow defaults (`.firstwright/config.json`): " + ", ".join(items) + "."
+    places = {used.setting.old: used.place for used in settings.effective()}
+    files = " and ".join(dict.fromkeys(f"`{places[fwlib.CONFIG_FILE, key]}`" for key in items))
+    return f"Workflow defaults ({files}): " + ", ".join(f"{key}={value}" for key, value in items.items()) + "."
 
 
 class Section(NamedTuple):
@@ -52,7 +56,7 @@ class Section(NamedTuple):
 
 
 # Who gets room first. The user's own rules win over the policy, so only the policy comes before them.
-RANK = ("the policy", "policy.md", "project.md", "taste.md", "handoff.md", "the workflow defaults", "the session pointers", "the warnings")
+RANK = ("the policy", "policy.md", "project.md", "taste.md", "handoff.md", "the fleet preset", "the workflow defaults", "the session pointers", "the warnings")
 
 
 def _needed(sections):
@@ -154,7 +158,7 @@ def _sections(pol, payload, state, installed, news=()):
     facts, facts_warnings = _collect_project_memory()
     taste, taste_warnings = _collect_taste()
     warnings = list(news)
-    for getter in (fwlib.option_warnings, lambda: slotlib.warnings(installed)):
+    for getter in (fwlib.option_warnings, settings.problems, lambda: fleet.messages(fleet.load()), lambda: slotlib.warnings(installed)):
         try:
             warnings.extend(getter())
         except Exception:  # noqa: BLE001, S110 - warnings must not break session start
@@ -164,6 +168,7 @@ def _sections(pol, payload, state, installed, news=()):
     warnings += [*filter(None, [rules_warning]), *facts_warnings, *taste_warnings]
     sections = [
         Section("the policy", pol),
+        Section("the fleet preset", fleet.summary([key for key, _ in policy.active_roles()])),
         Section("the workflow defaults", _collect_workflow_config()),
         Section("project.md", facts, _pointer(facts, fwlib.PROJECT_MEMORY_FILE, [project], "It holds lasting facts about this project.")),
         Section("the session pointers", _collect_pointers(payload, state)),
@@ -203,7 +208,7 @@ def main():
             warnings.append(f"firstwright: the orchestration policy was not loaded ({exc}). Run /firstwright:doctor.")
             pol = ""
 
-        for fn in (first_run.notice,):
+        for fn in (first_run.notice, first_run.old_places):
             try:
                 if line := fn():
                     warnings.append(line)
@@ -212,6 +217,11 @@ def main():
         sections, warnings = _sections(pol, payload, state, installed, warnings)
         context, notes = _fit_sections(sections)
         warnings.extend(notes)
+        try:
+            if line := first_run.project_settings():  # after the sections, so that the model does not get it
+                warnings.append(line)
+        except Exception:  # noqa: BLE001, S110 - notice must not break session start
+            pass
         out = {}
         if context:
             out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": context}

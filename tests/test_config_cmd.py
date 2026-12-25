@@ -36,18 +36,34 @@ def test_config_cmd_defaults_and_round_trip(sandbox):
     assert r3.returncode == 0 and json.loads(r3.stdout)["keep_main_clean"] is True
     r4 = _run(sandbox, "set", "worktree_setup", "pnpm install --offline", "--scope", "project", "--json")
     assert r4.returncode == 0 and json.loads(r4.stdout)["worktree_setup"] == "pnpm install --offline"
-    saved = json.loads((sandbox.project_config / "config.json").read_text())
-    assert saved == {
-        "mintask": {"project": "FW"},
-        "worktrees": "auto",
-        "keep_main_clean": True,
-        "worktree_setup": "pnpm install --offline",
-    }
+    conf = sandbox.project_config / "firstwright.conf"
+    assert conf.read_text().endswith("[worktrees]\ncreate = auto\nkeep_main_clean = yes\nsetup_command = pnpm install --offline\n")
+    assert json.loads((sandbox.project_config / "config.json").read_text()) == {"mintask": {"project": "FW"}}
+    assert json.loads(r4.stdout)["files"] == {"user": str(sandbox.user_config / "firstwright.conf"), "project": str(conf)}
 
     # Setting worktree_setup to empty string clears it cleanly.
     r5 = _run(sandbox, "set", "worktree_setup", "", "--scope", "project", "--json")
     assert r5.returncode == 0 and json.loads(r5.stdout)["worktree_setup"] == ""
-    assert "worktree_setup" not in json.loads((sandbox.project_config / "config.json").read_text())
+    assert conf.read_text().endswith("setup_command =\n")
+
+
+def test_config_cmd_clears_a_value_that_is_still_in_the_older_place(sandbox):
+    sandbox.project_config.mkdir(parents=True)
+    old = sandbox.project_config / "config.json"
+    old.write_text(json.dumps({"worktree_setup": "make", "worktrees": "auto"}))
+    r = _run(sandbox, "set", "worktree_setup", "", "--json")
+    assert json.loads(r.stdout)["worktree_setup"] == "" and json.loads(r.stdout)["worktrees"] == "auto"
+    assert json.loads(old.read_text()) == {"worktrees": "auto"}
+    assert not (sandbox.project_config / "firstwright.conf").exists()
+
+
+def test_config_cmd_refuses_what_the_file_cannot_hold(sandbox):
+    r = _run(sandbox, "set", "worktree_setup", "make # all", "--json")
+    assert r.returncode == 1 and "comment" in json.loads(r.stdout)["errors"][0]
+    sandbox.project_config.mkdir(parents=True)
+    (sandbox.project_config / "firstwright.conf").write_bytes(b"[worktrees]\nsetup_command = caf\xe9\n")
+    r2 = _run(sandbox, "set", "worktrees", "auto", "--json")
+    assert r2.returncode == 1 and "UTF-8" in json.loads(r2.stdout)["errors"][0]
 
 
 def test_config_cmd_rejects_invalid_values(sandbox):

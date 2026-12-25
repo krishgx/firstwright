@@ -92,14 +92,29 @@ def _parse_option(raw, spec):
     return value
 
 
+def _settings():
+    """The module that reads firstwright.conf, or None in a portable skill, which carries only this file.
+
+    It is imported here and not at the top, because it needs this module itself.
+    """
+    if not Path(__file__).with_name("settings.py").is_file():
+        return None
+    import settings
+
+    return settings
+
+
 def option(key):
-    """A userConfig option from CLAUDE_PLUGIN_OPTION_<KEY>, else the role-table default.
+    """An option from firstwright.conf, else from CLAUDE_PLUGIN_OPTION_<KEY>, else the role-table default.
 
     Claude Code exports an option only when a value is saved, so the default always
     comes from roles.json. Invalid values fall back to the default (and are reported
     by `option_warnings`).
     """
     spec = load_roles()["options"][key]
+    conf = _settings()
+    if conf and (value := conf.option(key)) is not None:
+        return value
     raw = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
     if raw is None:
         return spec["default"]
@@ -124,7 +139,7 @@ def _shown(value):
 
 def option_warnings():
     """One line per saved option value that is invalid and so falls back to its default."""
-    lines = []
+    lines, conf = [], _settings()
     for key, spec in load_roles()["options"].items():
         raw = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
         if raw is None:
@@ -132,6 +147,8 @@ def option_warnings():
         try:
             _parse_option(raw, spec)
         except ValueError:
+            if conf and conf.option(key) is not None:
+                continue  # firstwright.conf wins, so the option does not matter
             lines.append(
                 f"firstwright: option '{key}' has the invalid value '{' '.join(raw.split())}' (expected"
                 f" {_expected(spec)}), so '{_shown(spec['default'])}' is used."
@@ -185,9 +202,16 @@ def _merge(base, override):
     return merged
 
 
+def scope_config(scope, name=CONFIG_FILE):
+    """One scope's JSON file with the values of its firstwright.conf over it; missing or malformed files count as empty."""
+    data = _read_json((user_config_dir() if scope == "user" else project_folder()) / name)
+    conf = _settings()
+    return _merge(data, conf.overlay(scope, name)) if conf else data
+
+
 def load_config(name=CONFIG_FILE):
-    """User config merged with project config (project wins); missing or malformed files count as empty."""
-    return _merge(_read_json(user_config_dir() / name), _read_json(project_folder() / name))
+    """User config merged with project config (project wins)."""
+    return _merge(scope_config("user", name), scope_config("project", name))
 
 
 def _read_text(path):
@@ -643,6 +667,7 @@ def emit_decision(decision, reason):
     )
 
 
-def emit_updated_input(updated):
-    """A PreToolUse rewrite of the tool input, with no permission decision."""
-    emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
+def emit_updated_input(updated, message=""):
+    """A PreToolUse rewrite of the tool input, with no permission decision; the message goes to the user."""
+    out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}}
+    emit(dict(out, systemMessage=message) if message else out)

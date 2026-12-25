@@ -455,6 +455,8 @@ def _drifted(proc: subprocess.CompletedProcess) -> list[str]:
         (".agents/plugins/marketplace.json", Path.unlink),
         ("adapters/codex/hooks.json", _edit),
         ("adapters/codex/hooks.json", Path.unlink),
+        ("plugins/firstwright-mintask/scripts/conffile.py", _edit),
+        ("plugins/firstwright-github/scripts/conffile.py", Path.unlink),
         ("skills", Path.unlink),
         ("skills", _replace_link),
     ],

@@ -252,6 +252,7 @@ def _window(model, size):
 def test_context_percent_uses_the_real_window(tmp_path, monkeypatch, model, used, extra, percent):
     for name in ("FIRSTWRIGHT_CONTEXT_LIMIT", "CLAUDE_CODE_DISABLE_1M_CONTEXT"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))  # not the [reminders] of whoever runs the tests
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     tpath = tmp_path / "main.jsonl"
     _write_transcript(tpath, used, model=model)
@@ -259,7 +260,42 @@ def test_context_percent_uses_the_real_window(tmp_path, monkeypatch, model, used
     assert (percent in hint) if percent else hint is None
 
 
+@pytest.mark.parametrize("conf, used, said", [
+    ("", 120_000, "60%"),
+    ("[reminders]\ncontext = off\n", 180_000, None),
+    ("[reminders]\nsuggest_compact_at = 30\nsuggest_clear_at = 90\n", 58_000, None),
+    ("[reminders]\nsuggest_compact_at = 30\nsuggest_clear_at = 90\n", 60_000, "clean boundary"),
+    ("[reminders]\nsuggest_compact_at = 30\nsuggest_clear_at = 90\n", 178_000, "clean boundary"),
+    ("[reminders]\nsuggest_compact_at = 30\nsuggest_clear_at = 90\n", 180_000, "fresh session"),
+    # /clear below /compact: both defaults count.
+    ("[reminders]\nsuggest_compact_at = 30\nsuggest_clear_at = 20\n", 80_000, None),
+    ("[reminders]\nsuggest_compact_at = 30\nsuggest_clear_at = 20\n", 130_000, "clean boundary"),
+])
+def test_the_reminder_follows_the_settings(run_script, sandbox, tmp_path, conf, used, said):
+    sandbox.project_config.mkdir(parents=True)
+    (sandbox.project_config / "firstwright.conf").write_text(conf)
+    tpath = tmp_path / "main.jsonl"
+    _write_transcript(tpath, used, model="claude-opus-4-6")
+    out = run_script("subagent_stop.py", {"hook_event_name": "SubagentStop", "session_id": "s", "transcript_path": str(tpath)})
+    if said:
+        assert said in out.json["systemMessage"]
+    else:
+        assert out.stdout == ""
+
+
+def test_the_tracker_sync_goes_on_without_reminders(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".firstwright").mkdir()
+    (tmp_path / ".firstwright" / "firstwright.conf").write_text("[reminders]\ncontext = off\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(subagent_stop.fwlib, "read_input", lambda: {"session_id": "s"})
+    synced = []
+    monkeypatch.setattr(subagent_stop.tracker_sync, "on_subagent_stop", synced.append)
+    assert subagent_stop.main() == 0
+    assert synced == [{"session_id": "s"}] and capsys.readouterr().out == ""
+
+
 def test_context_limit_settings_win(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     tpath = tmp_path / "main.jsonl"
     _write_transcript(tpath, 130_000, model="claude-opus-5-6")

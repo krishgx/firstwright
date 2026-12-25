@@ -13,7 +13,7 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
 - **3-item cap (0 is good)**: rank at most **3** high-impact items. Reporting 0 items after a smooth milestone is a good outcome.
 - **Check or delete before adding**: prefer deleting a stale rule or adding a deterministic project check (lint, typecheck, test, CI) over adding prompt text.
 - **No guard-loophole retros**: firstwright's guard is an honest-mistake seatbelt, not a security sandbox. Never propose adversarial shell-parser or guard-loophole patches; recommend Claude `/sandbox` for untrusted repos.
-- **No silent taste edits**: preferences graduate into `taste.md` or `.firstwright/config.json` only after 2 to 3 consistent sessions and explicit user confirmation via `AskUserQuestion` (or numbered options outside Claude Code).
+- **No silent taste edits**: preferences graduate into `taste.md` or the workflow defaults only after 2 to 3 consistent sessions and explicit user confirmation via `AskUserQuestion` (or numbered options outside Claude Code).
 
 ## Steps
 
@@ -23,13 +23,13 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
    Subagent transcripts live at `~/.claude/projects/<slug>/<session-id>/subagents/agent-*.jsonl`.
    Search transcripts selectively (errors, retries, failed checks, review findings, turn caps); never read whole transcripts. Transcripts are read-only.
 3. Filter candidates through the hard rules above (rule of two + real cost; prefer checks or deletions; no guard loopholes).
-   Also check if any user preference or workflow choice repeated consistently across 2 to 3 sessions and should graduate to `taste.md` (<= 1,500 chars) or `.firstwright/config.json` (deterministic switches like `worktrees` or `keep_main_clean`).
+   Also check if any user preference or workflow choice repeated consistently across 2 to 3 sessions and should graduate to `taste.md` (<= 1,500 chars) or the workflow defaults (see "Targets").
 4. Present at most 3 ranked items (or report 0 items and finish).
    Each item states: what went wrong (with evidence), proposed change (delete/check/edit), and where the fix belongs:
    - **this project**: only this project can hit the problem; target file in the project.
    - **the user's setup**: a personal habit or this computer; target file in `~/.config/firstwright/`.
    - **upstream**: any firstwright user could hit it, so firstwright itself needs the fix (step 7).
-5. Use `AskUserQuestion` (or numbered options outside Claude Code) to ask which items to apply, including any proposed `taste.md` / `config.json` update. Apply only approved items.
+5. Use `AskUserQuestion` (or numbered options outside Claude Code) to ask which items to apply, including any proposed change to `taste.md` or the workflow defaults. Apply only approved items.
 6. Before editing an existing file, back it up next to itself as `<file>.bak-<YYYY-MM-DD>`. Create missing override files and folders as needed.
 7. Give every chosen upstream item a destination, so that no draft is forgotten:
    - Draft the issue: title, trimmed evidence, proposed change.
@@ -49,7 +49,7 @@ Never edit Claude Code's own config folder or the firstwright plugin's own files
 - **Coding standards (judgment only)**: recurring reviewer misses that are genuine judgment calls (put on `roles/surgeon-reviewer.md`, not the implementer); mechanical rules belong in lint/CI.
 - **Tool economy & skill choice**: repeated expensive calls, wrong slot choices, or missing read-only access.
 - **Project memory (`.firstwright/project.md`, <= 2,000 chars)**: recurring factual gaps about product identity, architecture, hard project invariants, or key doc pointers that every role needs.
-- **Learned taste (2 to 3 sessions)**: repeated user style/workflow preferences ready for `taste.md` (<= 1,500 chars) or `.firstwright/config.json`.
+- **Learned taste (2 to 3 sessions)**: repeated user style/workflow preferences ready for `taste.md` (<= 1,500 chars) or the workflow defaults.
 
 ## Targets
 

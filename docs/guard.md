@@ -55,5 +55,4 @@ It gives the reviewer a command that must be blocked, and says "Ready" only if t
 
 ## Report without blocking
 
-In Claude Code, set the `guard` option to `warn` to see what the guard would block without blocking it.
-See [Options](configuration.md#options).
+In Claude Code, set `guard = warn` in your own [`firstwright.conf`](configuration.md#settings-firstwrightconf) to see what the guard would block without blocking it.

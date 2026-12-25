@@ -64,7 +64,7 @@ def test_session_defaults_to_claude_code_session_id(run_script, tmp_path):
         env={"CLAUDE_CODE_SESSION_ID": "ENV-S1"},
     )
     assert "session_start (SessionStart): ok, fired this session" in out
-    assert "guard: warn\n" in out
+    assert "guard: warn (plugin option)\n" in out
 
 
 def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
@@ -101,7 +101,7 @@ def test_tracker_check_uses_the_saved_option_when_the_skill_command_has_no_optio
 
     out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", "--session", "S1", "--json")
     checks = {c["id"]: c for c in json.loads(out)["checks"]}
-    assert "  tracker: mintask" in checks["options"]["lines"]
+    assert "  tracker: mintask (plugin option)" in checks["options"]["lines"]
     assert any(line.startswith("Tracker warning: the tracker option is `mintask`") for line in checks["policy"]["lines"])
     assert checks["policy"]["status"] == "warn"
 

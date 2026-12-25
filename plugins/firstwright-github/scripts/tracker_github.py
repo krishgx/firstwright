@@ -5,6 +5,11 @@ GitHub Milestones, sub-issues (`gh issue edit --parent`), native dependencies
 (`gh issue edit --add-blocked-by`), hidden `<!-- fw-ref: ... -->` + `<!-- fw-meta: ... -->`
 body markers, issue comments, and status labels (`fw:backlog`..`fw:done`) + open/closed.
 
+A pinned repository is `github_repo` under `[tickets]` in firstwright.conf, where the
+project's `.firstwright/` wins over the user's `~/.config/firstwright/` (or
+`$XDG_CONFIG_HOME/firstwright/`). In each folder the older `github.repo` in config.json
+counts when the conf file does not set it.
+
 Usage:
   tracker_github.py create [FILE|-] [--dry-run] [--json]
   tracker_github.py ready [--milestone M] [--json]
@@ -28,8 +33,9 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+import conffile
 
 STATUSES = ("backlog", "todo", "in_progress", "in_review", "done")
 KINDS = ("milestone", "task", "bug")
@@ -54,7 +60,10 @@ REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 FW_REF_RE = re.compile(r"<!--\s*fw-ref:\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*-->")
 FW_META_RE = re.compile(r"<!--\s*fw-meta:\s*(\{.*?\})\s*-->", re.DOTALL)
 FW_BLOCK_RE = re.compile(r"\n*(?:<!--\s*fw-ref:.*?-->\s*)?(?:<!--\s*fw-meta:.*?-->\s*)?$", re.DOTALL)
-CONFIG_FILE = "config.json"
+CONF_FILE = "firstwright.conf"
+CONF_KEY = ("tickets", "github_repo")
+CONF_HEAD = f"# firstwright settings for this project. They win over your own ~/.config/firstwright/{CONF_FILE}.\n"
+OLD_FILE = "config.json"  # the older place: {"github": {"repo": OWNER/REPO}}
 GH_TIMEOUT = 120
 
 STATUS_LABELS = {
@@ -82,7 +91,7 @@ def natural_key(text):
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", str(text))]
 
 
-# --- config (same files and precedence as core fwlib) ------------------------
+# --- config (same files and precedence as core settings.py) ------------------
 
 
 def project_folder():
@@ -103,23 +112,42 @@ def read_json(path):
     return data if isinstance(data, dict) else {}
 
 
-def merge(base, override):
-    merged = dict(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
-
-
 def configured_repo():
-    config = merge(read_json(user_config_dir() / CONFIG_FILE), read_json(project_folder() / CONFIG_FILE))
-    section = config.get("github")
-    repo = section.get("repo") if isinstance(section, dict) else None
-    if isinstance(repo, str) and repo.strip():
-        return check_repo(repo)
+    """The first repository that is set, or None. A file that cannot be read sets nothing."""
+    section, key = CONF_KEY
+    for folder in (project_folder(), user_config_dir()):
+        entry = conffile.read(folder / CONF_FILE)[0].get(section, {}).get(key)
+        old = read_json(folder / OLD_FILE).get("github")
+        for value in (entry and entry.value, old.get("repo") if isinstance(old, dict) else None):
+            if isinstance(value, str) and value.strip():
+                return check_repo(value)
     return None
+
+
+def save_configured(value):
+    """Save the repository in the project's conf file, drop the older copy of it, and return the conf file's path."""
+    path, old_path = project_folder() / CONF_FILE, project_folder() / OLD_FILE
+    try:
+        text = old_path.read_text(encoding="utf-8") if old_path.exists() else ""
+        data = json.loads(text) if text.strip() else {}
+    except (OSError, ValueError) as err:
+        raise TrackerError(f"{old_path} is not readable JSON ({err}); fix it by hand first") from None
+    if not isinstance(data, dict):
+        raise TrackerError(f"{old_path} does not hold a JSON object; fix it by hand first")
+    old = data.get("github")
+    try:
+        conffile.save(path, {CONF_KEY: value}, CONF_HEAD)
+        if isinstance(old, dict) and "repo" in old:
+            del old["repo"]
+            if not old:
+                del data["github"]
+            if data:
+                conffile.write_atomic(old_path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
+            else:
+                old_path.unlink()
+    except (OSError, ValueError) as err:
+        raise TrackerError(str(err)) from None
+    return path
 
 
 def check_repo(raw):
@@ -592,27 +620,7 @@ def op_repo(args):
 
 def op_set_repo(args):
     repo = check_repo(args.repo)
-    folder = project_folder()
-    path = folder / CONFIG_FILE
-    data = {}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as err:
-            raise TrackerError(f"{path} is not readable JSON ({err}); fix it by hand first") from None
-        if not isinstance(data, dict):
-            raise TrackerError(f"{path} does not hold a JSON object; fix it by hand first")
-    section = data.get("github") if isinstance(data.get("github"), dict) else {}
-    data["github"] = section | {"repo": repo}
-    folder.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".config.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(data, indent=2) + "\n")
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    path = save_configured(repo)
     return {"repo": repo, "path": str(path)}, f"saved github repo {repo} in {path}"
 
 
@@ -648,7 +656,7 @@ def parser():
     c = command("show", op_show, "print one ticket")
     c.add_argument("ref")
     command("repo", op_repo, "print the target GitHub repository (OWNER/REPO)")
-    c = command("set-repo", op_set_repo, "save the target GitHub repository in .firstwright/config.json")
+    c = command("set-repo", op_set_repo, "save the target GitHub repository in .firstwright/firstwright.conf")
     c.add_argument("repo")
     return p
 

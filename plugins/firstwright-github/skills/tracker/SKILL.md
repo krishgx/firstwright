@@ -25,11 +25,14 @@ The script maps the contract onto GitHub Issues cleanly:
 ## Repository target
 
 By default the script uses the current git repository's GitHub remote (via `gh`).
-To pin a specific `OWNER/REPO` (saved in `.firstwright/config.json` under `github.repo`):
+To pin a specific `OWNER/REPO` (saved as `github_repo` under `[tickets]` in the project's `.firstwright/firstwright.conf`):
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_github.py" set-repo OWNER/REPO
 ```
+
+The project's `.firstwright/firstwright.conf` wins over the user's `~/.config/firstwright/firstwright.conf`.
+In each of these folders, the older `github.repo` in `config.json` counts when the conf file does not set the repository.
 
 ## Operations
 

@@ -23,7 +23,7 @@
     {
       "name": "firstwright-panel",
       "source": "./plugins/firstwright-panel",
-      "description": "firstwright add-on: a /firstwright pane for options, workflow defaults, skill slots, and doctor."
+      "description": "firstwright add-on: a /firstwright pane for fleet presets, settings, skill slots, and doctor."
     }
   ]
 }
