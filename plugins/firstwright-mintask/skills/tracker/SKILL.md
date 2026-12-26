@@ -19,11 +19,12 @@ The script adds what mintask lacks: it refuses existing refs on create, sends ti
 
 ## Before the first operation: the project key
 
-The board's project key is `mintask.project` in the firstwright config; the project's `.firstwright/config.json` wins over the user's `~/.config/firstwright/config.json`.
+The board's project key is `mintask_project` under `[tickets]` in `firstwright.conf`; the project's `.firstwright/firstwright.conf` wins over the user's `~/.config/firstwright/firstwright.conf`.
+In each of these folders, the older `mintask.project` in `config.json` counts when the conf file does not set the key.
 
 1. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_mintask.py" project`.
 2. If it says no key is set, ask the user once for their mintask project key (like `FW`).
-3. Save it with `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_mintask.py" set-project KEY`, which writes it to the project's `.firstwright/config.json`.
+3. Save it with `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_mintask.py" set-project KEY`, which writes it to the project's `.firstwright/firstwright.conf`.
 
 ## Operations
 

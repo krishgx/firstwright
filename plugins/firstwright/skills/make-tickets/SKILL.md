@@ -13,9 +13,14 @@ Then publish them to the project's tracker as one milestone ticket with its slic
 
 ## The tracker
 
-**The active tracker is `${user_config.tracker}`.**
-Use it for every step below.
-If that value is empty or still reads as a placeholder, the tracker is `none`.
+**The active tracker is the one that the `tracker:` line of this command names:**
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/settings.py" show --data-dir "${CLAUDE_PLUGIN_DATA}"
+```
+
+Run it once, before step 1, and use that tracker for every step below.
+If the command fails, the tracker is `none`.
 
 Talk to the tracker only through the six operations in `${CLAUDE_PLUGIN_ROOT}/trackers/contract.md`: create a milestone, list the ready frontier, list the backlog, move a ticket, add a note, link a pull request.
 Read that file before step 5 for the exact ticket shape.

@@ -3,12 +3,38 @@
 export type DoctorCheck = { id: string; status: 'ok' | 'warn' | 'info'; lines: string[] }
 export type Doctor = { plugin_version: string; checks: DoctorCheck[] }
 
-export type WorkflowConfig = {
+export type Scope = 'user' | 'project'
+export type Files = { user: string; project: string }
+
+/** A line of fleet.conf. */
+export type FleetLine = { value: string; scope: Scope; line: number }
+export type FleetHelper = { model: string; effort: string; in_preset: boolean }
+export type Fleet = {
   ok: boolean
-  worktrees: 'auto' | 'ask'
-  keep_main_clean: boolean
-  files: { user: string; project: string }
+  preset: string | null
+  use: FleetLine | null
+  ask: boolean
+  /** What each helper runs on now. */
+  helpers: Record<string, FleetHelper>
+  /** Every preset, with the lines that it has. */
+  presets: Record<string, Record<string, FleetLine>>
+  problems: string[]
+  files: Files
 }
+
+export type Setting = {
+  section: string
+  key: string
+  kind: 'switch' | 'choice' | 'text' | 'number' | 'skill'
+  /** For a switch: its words for on and off. */
+  choices: string[]
+  note: string
+  value: boolean | string | number | { skill: string; extras: string[] }
+  source: string
+  /** The line in a conf file, or null when the value comes from another place. */
+  line: number | null
+}
+export type Settings = { ok: boolean; settings: Setting[]; problems: string[]; files: Files }
 
 export type Slot = {
   slot: string
@@ -22,27 +48,40 @@ export type Slot = {
   warnings: string[]
 }
 export type SlotAgent = { role: string; enabled: boolean; slots: Slot[] }
-export type Slots = { ok: boolean; installed_source: string; files: { user: string; project: string }; agents: SlotAgent[] }
+export type Slots = { ok: boolean; installed_source: string; files: Files; agents: SlotAgent[] }
 
 export type Core = {
   /** The core plugin's folder, or null when it was not found. */
   root: string | null
-  /** Why the core or a script reply could not be read ('' when all is well). */
+  /** Why the core, the doctor or the slots could not be read ('' when all is well). */
   problem: string
   doctor: Doctor | null
   slots: Slots | null
-  workflow: WorkflowConfig | null
+  fleet: Fleet | null
+  /** Why the fleet could not be read; the same for the settings. */
+  fleetProblem: string
+  settings: Settings | null
+  settingsProblem: string
 }
 
-export type SlotEdit = { role: string; slot: string; skill: string; scope: 'user' | 'project' } | null
+/** The one inline editor that is open. */
+export type Editor =
+  | { kind: 'slot'; role: string; slot: string; skill: string; scope: Scope }
+  | { kind: 'preset' }
+  | { kind: 'helper'; helper: string; model: string; effort: string }
+  | { kind: 'setting'; name: string; value: string; scope: Scope }
+  | null
+
+/** How the last action went, and the row it is shown under. */
+export type Said = { text: string; at: string }
 
 declare module 'claude-code' {
   interface PluginState {
     'firstwright-panel': {
       core: Core
-      msg: string
+      said: Said
       busy: boolean
-      edit: SlotEdit
+      editor: Editor
     }
   }
 }

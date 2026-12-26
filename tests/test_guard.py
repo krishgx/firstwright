@@ -577,6 +577,32 @@ def test_a_role_may_list_the_old_install_and_search_its_script(repo, role):
         assert run_shell(role, cmd, repo).allowed, cmd
 
 
+SETTINGS = "python3 '/a plugin/scripts/settings.py'"
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"{SETTINGS} set safety.guard warn",
+        f"{SETTINGS} set --scope user Safety.GUARD ''",
+        "cd scripts && ./settings.py set safety.guard warn --json",
+        "bash -c 'python3 scripts/settings.py set safety.guard warn'",
+        "python3 -c 'import settings; settings.main([\"set\", \"safety.guard\", \"warn\"])'",
+    ],
+)
+def test_no_role_may_turn_the_guard_down(repo, role, cmd):
+    decision = run_shell(role, cmd, repo)
+    assert not decision.allowed and "guard setting" in decision.reason
+    assert guard_core.decide(NormalizedEvent("shell", "", False, command=cmd, cwd=str(repo[0])), env=repo[2]).allowed
+
+
+@pytest.mark.parametrize("role", ALL_ROLES)
+def test_a_role_may_read_the_settings_and_search_for_the_guard(repo, role):
+    for cmd in (f"{SETTINGS} show", "grep -rn safety.guard scripts/settings.py", "pytest -q tests/test_settings.py -k guard"):
+        assert run_shell(role, cmd, repo).allowed, cmd
+
+
 CODEX_SETUP = "python3 '/a plugin/adapters/codex/setup.py'"
 
 

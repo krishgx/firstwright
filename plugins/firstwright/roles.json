@@ -9,6 +9,7 @@
   "roles": {
     "fullstack-developer": {
       "agent": "firstwright:fullstack-developer",
+      "helper": "developer",
       "model": "opus",
       "optional": null,
       "guard": {
@@ -26,6 +27,7 @@
     },
     "surgeon-reviewer": {
       "agent": "firstwright:surgeon-reviewer",
+      "helper": "reviewer",
       "model": "opus",
       "optional": null,
       "guard": {
@@ -40,6 +42,7 @@
     },
     "test-automator": {
       "agent": "firstwright:test-automator",
+      "helper": "tester",
       "model": "sonnet",
       "optional": null,
       "guard": {
@@ -56,6 +59,7 @@
     },
     "ui-designer": {
       "agent": "firstwright:ui-designer",
+      "helper": "designer",
       "model": "opus",
       "optional": "designer",
       "guard": {
@@ -75,6 +79,7 @@
     },
     "security-reviewer": {
       "agent": "firstwright:security-reviewer",
+      "helper": "security",
       "model": "sonnet",
       "optional": "security_reviewer",
       "guard": {

@@ -304,6 +304,8 @@ def _check_cmd(argv, redirs, mode, role, cwd, ws, event, env):
     # It takes guard hooks away. Reading the script is fine; the names can also be inside `python3 -c` code.
     if base not in ("grep", "rg", "sed") and all(any(word in a for a in argv) for word in ("remove_old_install", "--remove")):
         return "`remove_old_install.py --remove` is blocked for subagents; the main session runs it."
+    if base not in ("grep", "rg", "sed") and all(word in " ".join(argv).lower() for word in ("settings", "safety.guard")):
+        return "Changing the guard setting is blocked for subagents; the main session does it."
     if (base.startswith("python") or base == "setup.py") and _SETUP_REMOVE.search("\n".join(argv)):
         return "`setup.py remove` is blocked for subagents; the main session runs it."
     if base == "git":

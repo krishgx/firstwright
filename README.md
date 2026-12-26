@@ -190,7 +190,7 @@ It does not limit your main session or agents that are not firstwright's.
 | `ui-designer` (optional) | Writes the UI spec for meaningful interface work | Design docs | Opus | 55 |
 | `security-reviewer` (optional) | Reviews changes to auth, secrets, payments and dependencies | Nothing | Sonnet | 35 |
 
-Models and turn limits apply in Claude Code, where one option makes every role use your session's model instead.
+Models and turn limits apply in Claude Code, where [fleet presets](docs/configuration.md#fleet-presets) can set another model and effort for each role, such as your session's own model.
 In Codex and Antigravity the same roles have an `fw-` prefix, such as `fw-surgeon-reviewer`.
 
 ## Skills
@@ -224,8 +224,8 @@ The twelve workflow skills work in every tool.
 
 | Skill | Where | What it does |
 |---|---|---|
-| `setup` | Claude Code | Walks you through the options |
-| `doctor` | Claude Code | Checks the version, Python, hooks, policy and options |
+| `setup` | Claude Code | Walks you through the settings and writes the files for them |
+| `doctor` | Claude Code | Checks the version, Python, hooks, policy and settings |
 | `skills` | Claude Code | Changes which skill each role loads |
 | `firstwright-setup` | Every other tool | Finishes the installation, tests the guard in Codex, and helps you remove firstwright |
 
@@ -239,14 +239,15 @@ Every default has an override, and your settings survive updates.
   `project.md` holds lasting facts about the product and `taste.md` your preferences; every role gets both, so you explain them once.
 - **Guidance for one role.**
   A file such as `.firstwright/roles/test-automator.md` reaches only that role.
-- **Skill slots.**
-  Swap the skill that a role uses for testing, motion, browser checks or design for one of your own.
-- **Options.**
-  Choose the ticket tracker, drop the optional roles, use one model for all, or let the guard report without blocking.
-- **Worktrees.**
-  Create them automatically or after asking you, keep the main checkout clean, and run a setup command in each new one.
+- **Settings.**
+  One readable text file, `firstwright.conf`, holds the ticket tracker, the optional roles, the guard, worktrees, reminders, and the skill each role uses.
+- **Fleet presets.**
+  Set the model and effort of each role in a second text file, `fleet.conf`, and switch between presets by changing one line.
 
-Your rules, skill slots and options work in Claude Code only.
+Both files can live in `~/.config/firstwright/` for all your projects and in `.firstwright/` for one project, which wins.
+`/firstwright:setup` writes them for you, and takes over settings you saved in an older version.
+
+Your rules, the settings file and fleet presets work in Claude Code only.
 [Configuration](docs/configuration.md) lists every setting, its default and where it works.
 
 ## Add-ons
@@ -257,7 +258,7 @@ The add-ons work in **Claude Code only**, and each one installs the core for you
 |---|---|
 | [mintask](plugins/firstwright-mintask/README.md) | Tickets on a [mintask](https://mintask.vercel.app) board, through the `mt` command |
 | [GitHub](plugins/firstwright-github/README.md) | Tickets as GitHub Issues with milestones, sub-issues and dependencies, through the `gh` command |
-| [Panel](plugins/firstwright-panel/README.md) | A `/firstwright` pane beside the chat for options, worktree defaults, skill slots and the doctor's result |
+| [Panel](plugins/firstwright-panel/README.md) | A `/firstwright` pane beside the chat for settings, fleet presets, skill slots and the doctor's result |
 
 ```text
 /plugin install firstwright-mintask@firstwright
@@ -265,27 +266,34 @@ The add-ons work in **Claude Code only**, and each one installs the core for you
 /plugin install firstwright-panel@firstwright
 ```
 
-After you install a tracker add-on, set the `tracker` option to `mintask` or `github` with `/plugin configure firstwright@firstwright`, then restart Claude Code.
+After you install a tracker add-on, set `tracker` to `mintask` or `github` in `firstwright.conf`, or run `/firstwright:setup`, then start a new session.
 Until you do, tickets are Markdown files in `.firstwright/tickets/`.
 
 <details>
 <summary>What the panel looks like (shortened)</summary>
 
 ```text
-firstwright
-Options  also in /config
-  tracker: mintask
-  designer: true (default)
-  guard: enforce (default)
-Skill slots  Enter on a slot to change it at user or project level
+firstwright 0.8.0  ✔ doctor clear
+
+Fleet  model and effort of each helper; a change counts from the next helper
+    preset     balanced
+    developer  opus     medium
+    reviewer   opus     high
+    tester     sonnet   medium
+
+Settings  Enter on a setting to change it; a change counts from the next session
+  safety
+    guard               enforce  default
+  tickets
+    tracker             mintask  user, line 16
+    mintask_project     FW       project, line 4
+
+Skill slots  Enter on a slot to clip any installed skill; saved in firstwright.conf
   fullstack-developer
-    test-first       firstwright:test-first
-    motion           builtin · default
-  ui-designer
-    design           impeccable:impeccable
-Doctor
+    test-first       firstwright:test-first · default
+
+Doctor  all clear
   ✔ Claude Code: ok.
-  ✔ Python for hooks: ok.
 ```
 
 </details>
@@ -294,7 +302,7 @@ Doctor
 
 | Page | What is in it |
 |---|---|
-| [Configuration](docs/configuration.md) | Every option, worktree default, memory file and skill slot |
+| [Configuration](docs/configuration.md) | Every setting, fleet presets, memory files and skill slots |
 | [The guard](docs/guard.md) | What each role may do, and what the guard does not protect against |
 | [Tool support](docs/support.md) | Support levels and known gaps for each tool |
 | [Development](docs/development.md) | Repository layout and working on firstwright locally |

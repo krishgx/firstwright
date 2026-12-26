@@ -1,6 +1,6 @@
 {
   "name": "firstwright-github",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "firstwright add-on: track tickets in GitHub Issues through the gh CLI.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",

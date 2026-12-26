@@ -8,8 +8,8 @@ description: "For Claude Code only: list and change which skills each firstwrigh
 Each firstwright agent has named slots (for example `firstwright:ui-designer` has `design`).
 A slot holds one skill to load first, plus optional extras.
 `builtin` means the agent follows the guidance in its own agent file.
-Choices live in `skills.json` in the user folder (`~/.config/firstwright/`) and the project folder (`.firstwright/`); the project choice wins per slot.
-Never edit those files by hand; always use the script below.
+Choices live in the skills section of `firstwright.conf`, in the user folder (`~/.config/firstwright/`) and the project folder (`.firstwright/`); the project choice wins per slot.
+The user may edit the file by hand; you use the script below, which checks the names.
 
 ## Show the slots
 

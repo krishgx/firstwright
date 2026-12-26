@@ -8,7 +8,11 @@ import sys
 
 import pytest
 
-from conftest import PLUGIN_ROOT, REPO_ROOT, fake_command
+from conftest import PLUGIN_ROOT, REPO_ROOT, SCRIPTS_DIR, fake_command
+
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import settings
 
 ADDON_ROOT = REPO_ROOT / "plugins" / "firstwright-mintask"
 SCRIPT = ADDON_ROOT / "scripts" / "tracker_mintask.py"
@@ -66,6 +70,11 @@ def mt(tmp_path):
 def write_config(folder, data):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "config.json").write_text(json.dumps(data))
+
+
+def write_conf(folder, text):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "firstwright.conf").write_text(text)
 
 
 @pytest.fixture
@@ -382,13 +391,77 @@ def test_missing_project_key_says_how_to_set_it(tracker, mt, sandbox):
     assert mt.calls() == []
 
 
-def test_set_project_saves_to_the_project_config(tracker, mt, sandbox):
-    write_config(sandbox.project_config, {"other": {"keep": True}})
-    result = tracker("set-project", "ab")
+def test_set_project_saves_to_the_project_conf_and_drops_only_its_old_key(tracker, sandbox):
+    write_config(sandbox.project_config, {"other": {"keep": True}, "mintask": {"project": "OLD", "more": 1}})
+    result = tracker("set-project", "ab", "--json")
     assert result.returncode == 0, result.stderr
-    saved = json.loads((sandbox.project_config / "config.json").read_text())
-    assert saved == {"other": {"keep": True}, "mintask": {"project": "AB"}}
+    conf = sandbox.project_config / "firstwright.conf"
+    assert json.loads(result.stdout) == {"project": "AB", "path": str(conf)}
+    assert conf.read_text() == f"{settings.PROJECT_HEAD}\n[tickets]\nmintask_project = AB\n"
+    left = json.loads((sandbox.project_config / "config.json").read_text())
+    assert left == {"other": {"keep": True}, "mintask": {"more": 1}}
     assert tracker("project").stdout.strip() == "AB"
+
+
+def test_set_project_removes_a_config_that_held_nothing_else(tracker, sandbox):
+    result = tracker("set-project", "AB")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"saved mintask project AB in {sandbox.project_config / 'firstwright.conf'}"
+    assert [p.name for p in sandbox.project_config.iterdir()] == ["firstwright.conf"]
+
+
+def test_set_project_keeps_the_users_comments_and_other_settings(tracker, sandbox):
+    write_conf(sandbox.project_config, "# mine\n[tickets]\ntracker = mintask\nmintask_project = OLD  # our board\n\n[team]\ndesigner = off\n")
+    config = sandbox.project_config / "config.json"
+    config.write_text('{"other":1}')
+    result = tracker("set-project", "AB")
+    assert result.returncode == 0, result.stderr
+    assert (sandbox.project_config / "firstwright.conf").read_text() == (
+        "# mine\n[tickets]\ntracker = mintask\nmintask_project = AB  # our board\n\n[team]\ndesigner = off\n"
+    )
+    assert config.read_text() == '{"other":1}'  # nothing of ours in it, so not even its spacing changes
+
+
+def test_set_project_leaves_an_unreadable_conf_and_the_old_key_alone(tracker, sandbox):
+    conf = sandbox.project_config / "firstwright.conf"
+    conf.write_bytes(b"\xff\xfe")
+    result = tracker("set-project", "AB")
+    assert result.returncode == 1
+    assert result.stderr.startswith("error: ") and "not UTF-8" in result.stderr
+    assert conf.read_bytes() == b"\xff\xfe"
+    assert tracker("project").stdout.strip() == "FW"
+
+
+def test_project_key_places_from_strongest_to_weakest(tracker, sandbox):
+    write_conf(sandbox.project_config, "[tickets]\nmintask_project = pconf\n")
+    write_config(sandbox.project_config, {"mintask": {"project": "PJSON"}})
+    write_conf(sandbox.user_config, "[tickets]\nmintask_project = UCONF\n")
+    write_config(sandbox.user_config, {"mintask": {"project": "UJSON"}})
+    for folder, name, key in (
+        (sandbox.project_config, "firstwright.conf", "PCONF"),
+        (sandbox.project_config, "config.json", "PJSON"),
+        (sandbox.user_config, "firstwright.conf", "UCONF"),
+        (sandbox.user_config, "config.json", "UJSON"),
+    ):
+        assert tracker("project").stdout.strip() == key
+        (folder / name).unlink()
+    assert "set-project" in tracker("project").stderr
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"[tickets]\nmintask_project =\n", b"[tickets\nmintask_project = AB\n", b"[tickets]\nmintask_project: AB\n", b"\xff\xfe\x00"],
+)
+def test_an_empty_or_broken_conf_leaves_the_choice_to_the_next_place(tracker, sandbox, content):
+    (sandbox.project_config / "firstwright.conf").write_bytes(content)
+    assert tracker("project").stdout.strip() == "FW"
+
+
+@pytest.mark.parametrize("content", ["", "{broken", "[]", '{"mintask": {"project": " "}}', '{"mintask": "FW"}'])
+def test_an_empty_or_broken_project_config_leaves_the_choice_to_the_user(tracker, sandbox, content):
+    (sandbox.project_config / "config.json").write_text(content)
+    write_conf(sandbox.user_config, "[tickets]\nmintask_project = USR\n")
+    assert tracker("project").stdout.strip() == "USR"
 
 
 @pytest.mark.parametrize("key", ["A", "ABCDEFG", "AB1", "A-B"])

@@ -27,7 +27,7 @@ Edit the sources in `plugins/firstwright/` and `adapters/`, then run the script 
 | Script | Generates |
 |---|---|
 | `python3 scripts/sync_advisory.py` | `AGENTS.md` and `.agents/skills/` |
-| `python3 scripts/sync_plugins.py` | The Codex and Antigravity plugin files at the top level, and `adapters/codex/hooks.json` |
+| `python3 scripts/sync_plugins.py` | The Codex and Antigravity plugin files at the top level, `adapters/codex/hooks.json`, and the `conffile.py` in each tracker add-on |
 
 Both take `--check` to report differences without writing.
 The [decision records](adr/) explain why the repository root is a plugin.

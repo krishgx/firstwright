@@ -48,6 +48,7 @@ BLOCKED = [
     "rm -f .claude/settings.json",
     # taking the guard away
     "python3 adapters/remove_old_install.py codex --remove",
+    "python3 scripts/settings.py set safety.guard warn",
     "python3 adapters/codex/setup.py remove",
 ]
 

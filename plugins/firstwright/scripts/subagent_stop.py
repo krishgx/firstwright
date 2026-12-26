@@ -9,14 +9,13 @@ import subprocess
 
 import agent_model
 import fwlib
+import settings
 import tracker_sync
 
 # "claude-opus-4-6", "claude-haiku-4-5-20251001": family, major, minor. A date is not a minor version.
 MODEL = re.compile(r"claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?!\d)")
 # First version of each family that has a 1M window without "[1m]" (code.claude.com/docs/en/model-config).
 FIRST_1M = {"opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5), "fable": (5, 0), "mythos": (5, 0)}
-COMPACT_PCT = 60
-CLEAR_PCT = 75
 
 
 def _context_limit(model, payload):
@@ -94,18 +93,19 @@ def _has_active_mid_milestone_state():
 
 
 def context_hint(payload):
-    """Return a /compact or /clear recommendation string when context crosses thresholds, else None."""
-    usage = _context_usage(payload)
+    """Return a /compact or /clear recommendation string when context crosses the [reminders] percentages, else None."""
+    chosen = {row.setting.key: row.value for row in settings.effective("reminders")}
+    usage = _context_usage(payload) if chosen["context"] else None
     if not usage:
         return None
     pct, used, limit = usage
-    if pct >= CLEAR_PCT:
+    if pct >= chosen["suggest_clear_at"]:
         return (
             f"Context check: main session is at ~{pct}% ({used:,}/{limit:,} tokens). "
             "Save the handoff note (`handoff` skill) and run `/clear` for a fresh session "
             "(policy, `project.md`, `taste.md`, and the handoff note auto-load on start)."
         )
-    if pct >= COMPACT_PCT:
+    if pct >= chosen["suggest_compact_at"]:
         if _has_active_mid_milestone_state():
             return (
                 f"Context check: main session is at ~{pct}% ({used:,}/{limit:,} tokens) mid-milestone with active state. "

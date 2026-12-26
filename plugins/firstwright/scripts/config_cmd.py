@@ -1,4 +1,6 @@
-"""Read and edit workflow defaults in config.json (`worktrees`, `keep_main_clean`, `worktree_setup`).
+"""Read and edit the workflow defaults: `create`, `keep_main_clean` and `setup_command` under [worktrees] in firstwright.conf.
+
+The keys here are the older names from config.json, because the panel and the setup skill use them.
 
 Usage:
     config_cmd.py get [--json]
@@ -12,6 +14,7 @@ import json
 import sys
 
 import fwlib
+import settings
 
 DEFAULTS = {"worktrees": "ask", "keep_main_clean": False, "worktree_setup": ""}
 
@@ -27,10 +30,7 @@ def _effective():
         "worktrees": wt,
         "keep_main_clean": kmc,
         "worktree_setup": ws,
-        "files": {
-            "user": str(fwlib.user_config_dir() / fwlib.CONFIG_FILE),
-            "project": str(fwlib.project_folder() / fwlib.CONFIG_FILE),
-        },
+        "files": {scope: str(settings.path_for(scope)) for scope in ("user", "project")},
     }
 
 
@@ -81,20 +81,15 @@ def main(argv=None):
 
     try:
         val = _parse_value(args.key, args.value)
-    except ValueError as exc:
+        setting = settings.find(fwlib.CONFIG_FILE, args.key)
+        settings.save(args.scope, setting, settings.text_of(setting, val))
+    except (OSError, ValueError) as exc:
         if args.json:
             print(json.dumps({"ok": False, "errors": [str(exc)]}))
         else:
             print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    path = (fwlib.user_config_dir() if args.scope == "user" else fwlib.project_folder()) / fwlib.CONFIG_FILE
-    existing = fwlib._read_json(path)
-    if args.key == "worktree_setup" and not val:
-        existing.pop("worktree_setup", None)
-    else:
-        existing[args.key] = val
-    fwlib.write_atomic(path, json.dumps(existing, indent=2) + "\n")
     data = _effective()
     data["scope"] = args.scope
     print(json.dumps(data, indent=2) if args.json else f"Saved {args.key}={val} ({args.scope})")

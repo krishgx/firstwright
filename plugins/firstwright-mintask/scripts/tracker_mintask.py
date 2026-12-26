@@ -3,9 +3,10 @@
 Every operation runs the mintask CLI with --json and maps its replies back to the
 contract's ticket shape (refs, not mintask keys; notes as dated strings). A ticket
 made on the board has no ref, so its board key (like FW-96) stands in for one. The
-project key is `mintask.project` in the merged firstwright config, where the
-project's `.firstwright/config.json` wins over the user's
-`~/.config/firstwright/config.json` (or `$XDG_CONFIG_HOME/firstwright/`).
+project key is `mintask_project` under `[tickets]` in firstwright.conf, where the
+project's `.firstwright/` wins over the user's `~/.config/firstwright/` (or
+`$XDG_CONFIG_HOME/firstwright/`). In each folder the older `mintask.project` in
+config.json counts when the conf file does not set the key.
 
 Usage:
   tracker_mintask.py create [FILE|-] [--dry-run] [--json]
@@ -31,6 +32,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import conffile
+
 STATUSES = ("backlog", "todo", "in_progress", "in_review", "done")
 FIELDS = (
     "ref",
@@ -49,7 +52,10 @@ FIELDS = (
 )
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # always fullmatch
 PROJECT_KEY = re.compile(r"[A-Z]{2,6}")  # mintask: 2 to 6 letters; always fullmatch
-CONFIG_FILE = "config.json"
+CONF_FILE = "firstwright.conf"
+CONF_KEY = ("tickets", "mintask_project")
+CONF_HEAD = f"# firstwright settings for this project. They win over your own ~/.config/firstwright/{CONF_FILE}.\n"
+OLD_FILE = "config.json"  # the older place: {"mintask": {"project": KEY}}
 MT_TIMEOUT = 120
 
 
@@ -61,7 +67,7 @@ def natural_key(text):
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", str(text))]
 
 
-# --- config (same files and precedence as the core plugin's fwlib) -----------
+# --- config (same files and precedence as the core plugin's settings.py) -----
 
 
 def project_folder():
@@ -82,21 +88,47 @@ def read_json(path):
     return data if isinstance(data, dict) else {}
 
 
-def merge(base, override):
-    merged = dict(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
+def configured():
+    """The first project key that is set, or None. A file that cannot be read sets nothing."""
+    section, key = CONF_KEY
+    for folder in (project_folder(), user_config_dir()):
+        entry = conffile.read(folder / CONF_FILE)[0].get(section, {}).get(key)
+        old = read_json(folder / OLD_FILE).get("mintask")
+        for value in (entry and entry.value, old.get("project") if isinstance(old, dict) else None):
+            if isinstance(value, str) and value.strip():
+                return value
+    return None
+
+
+def save_configured(value):
+    """Save the key in the project's conf file, drop the older copy of it, and return the conf file's path."""
+    path, old_path = project_folder() / CONF_FILE, project_folder() / OLD_FILE
+    try:
+        text = old_path.read_text(encoding="utf-8") if old_path.exists() else ""
+        data = json.loads(text) if text.strip() else {}
+    except (OSError, ValueError) as err:
+        raise TrackerError(f"{old_path} is not readable JSON ({err}); fix it by hand first") from None
+    if not isinstance(data, dict):
+        raise TrackerError(f"{old_path} does not hold a JSON object; fix it by hand first")
+    old = data.get("mintask")
+    try:
+        conffile.save(path, {CONF_KEY: value}, CONF_HEAD)
+        if isinstance(old, dict) and "project" in old:
+            del old["project"]
+            if not old:
+                del data["mintask"]
+            if data:
+                conffile.write_atomic(old_path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
+            else:
+                old_path.unlink()
+    except (OSError, ValueError) as err:
+        raise TrackerError(str(err)) from None
+    return path
 
 
 def project_key():
-    config = merge(read_json(user_config_dir() / CONFIG_FILE), read_json(project_folder() / CONFIG_FILE))
-    section = config.get("mintask")
-    key = section.get("project") if isinstance(section, dict) else None
-    if not isinstance(key, str) or not key.strip():
+    key = configured()
+    if key is None:
         raise TrackerError(
             "no mintask project key is set: ask the user for their board's project key,"
             " then run `tracker_mintask.py set-project KEY`"
@@ -376,27 +408,7 @@ def op_project(args):
 
 def op_set_project(args):
     key = check_project_key(args.key)
-    folder = project_folder()
-    path = folder / CONFIG_FILE
-    data = {}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as err:
-            raise TrackerError(f"{path} is not readable JSON ({err}); fix it by hand first") from None
-        if not isinstance(data, dict):
-            raise TrackerError(f"{path} does not hold a JSON object; fix it by hand first")
-    section = data.get("mintask") if isinstance(data.get("mintask"), dict) else {}
-    data["mintask"] = section | {"project": key}
-    folder.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".config.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(data, indent=2) + "\n")
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    path = save_configured(key)
     return {"project": key, "path": str(path)}, f"saved mintask project {key} in {path}"
 
 
@@ -432,7 +444,7 @@ def parser():
     c = command("show", op_show, "print one ticket")
     c.add_argument("ref")
     command("project", op_project, "print this project's mintask project key")
-    c = command("set-project", op_set_project, "save the mintask project key in the project config")
+    c = command("set-project", op_set_project, "save the mintask project key in .firstwright/firstwright.conf")
     c.add_argument("key")
     return p
 

@@ -17,6 +17,7 @@ instead, so Claude Code never truncates the policy silently.
 
 import re
 
+import fleet
 import fwlib
 import portable
 import slotlib
@@ -103,12 +104,13 @@ def active_roles():
 
 
 def _role_table(roles, text):
-    session_model = fwlib.option("model") == "session"
+    """The table rows. An active fleet preset has its own section at session start, which tells the models."""
+    preset, session_model = fleet.load().preset, fwlib.option("model") == "session"
     rows = []
     for key, role in roles:
         label, does, edits, cap = text.get(key, [key, "", "", ""])
-        model = "session model" if session_model else role["model"]
-        rows.append(f"| {label} | `{role['agent']}` ({model}) | {does} | {edits} | {cap} |")
+        model = "" if preset else " (session model)" if session_model else f" ({role['model']})"
+        rows.append(f"| {label} | `{role['agent']}`{model} | {does} | {edits} | {cap} |")
     return "\n".join(rows)
 
 

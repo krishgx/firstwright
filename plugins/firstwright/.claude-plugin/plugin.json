@@ -1,6 +1,6 @@
 {
   "name": "firstwright",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Orchestrated multi-agent workflow for Claude Code: a developer, reviewers, a tester and a designer with a shared policy and a tool guard.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",
@@ -12,31 +12,31 @@
     "tracker": {
       "type": "string",
       "title": "Ticket tracker",
-      "description": "Where work is tracked: none (a Markdown file), mintask (needs firstwright-mintask), or github (needs firstwright-github).",
+      "description": "Where work is tracked: none (a Markdown file), mintask (needs firstwright-mintask), or github (needs firstwright-github). This is the old place: `tracker` in firstwright.conf wins.",
       "default": "none"
     },
     "designer": {
       "type": "boolean",
       "title": "UI designer agent",
-      "description": "Include the ui-designer agent in the workflow.",
+      "description": "Include the ui-designer agent in the workflow. This is the old place: `designer` in firstwright.conf wins.",
       "default": true
     },
     "security_reviewer": {
       "type": "boolean",
       "title": "Security reviewer agent",
-      "description": "Include the security-reviewer agent in the workflow.",
+      "description": "Include the security-reviewer agent in the workflow. This is the old place: `security_reviewer` in firstwright.conf wins.",
       "default": true
     },
     "model": {
       "type": "string",
       "title": "Agent models",
-      "description": "defaults: each agent uses its own model. session: every agent uses the main session's model.",
+      "description": "defaults: each agent uses its own model. session: every agent uses the main session's model. This is the old place: a preset in fleet.conf wins.",
       "default": "defaults"
     },
     "guard": {
       "type": "string",
       "title": "Guard mode",
-      "description": "enforce: block disallowed agent actions. warn: report them without blocking.",
+      "description": "enforce: block disallowed agent actions. warn: report them without blocking. This is the old place: `guard` in your own firstwright.conf wins.",
       "default": "enforce"
     }
   }
