@@ -544,6 +544,8 @@ def test_an_empty_value_unsets_also_the_older_copy(put, call):
     (("worktrees.setup_command", "make # all"), "comment"),
     (("safety.guard", "warn", "--scope", "project"), "counts only in your own"),
     (("reminders.suggest_compact_at", "60%"), "whole number from 1 to 99"),
+    (("workflow.max_fix_rounds", "0"), "use 1 or 2 or 3 or 4 or 5"),
+    (("workflow.max_fix_rounds", "6"), "use 1 or 2 or 3 or 4 or 5"),
     (("reminders.suggest_compact_at", "75"), "must be above"),
     (("reminders.suggest_clear_at", "0"), "whole number from 1 to 99"),
 ])
@@ -602,6 +604,31 @@ def test_the_workflow_line_names_the_files_that_count(put):
         "Workflow defaults (`.firstwright/config.json` and `~/.config/firstwright/firstwright.conf`):"
         " worktrees=auto, keep_main_clean=true, worktree_setup='make'."
     )
+
+
+def test_the_session_hears_about_the_workflow_only_when_it_differs_from_the_policy(put):
+    assert session_start._collect_workflow_config() == ""
+    put("user", "firstwright.conf", "[workflow]\nmax_fix_rounds = 2\noffer_retro = yes\n")
+    assert session_start._collect_workflow_config() == ""
+    put("user", "firstwright.conf", "[workflow]\nmax_fix_rounds = 4\noffer_retro = no\n")
+    project = put("project", "firstwright.conf", "[workflow]\nmax_fix_rounds = 1\n")
+    first, second = session_start._collect_workflow_config().splitlines()
+    assert first == "The user's `max_fix_rounds` (`.firstwright/firstwright.conf`) replaces the policy's limit: max 1 fix round, then report leftovers with evidence."
+    assert second.startswith("The user's `offer_retro` (`") and second.endswith("firstwright.conf`) is no: do not offer `retro` after approval; run it only when the user asks.")
+    assert ".firstwright/firstwright.conf" not in second
+    project.write_text("[worktrees]\ncreate = auto\n[workflow]\nmax_fix_rounds = 3\noffer_retro = yes\n")
+    assert session_start._collect_workflow_config().splitlines() == [
+        "Workflow defaults (`.firstwright/firstwright.conf`): worktrees=auto.",
+        "The user's `max_fix_rounds` (`.firstwright/firstwright.conf`) replaces the policy's limit: max 3 fix rounds, then report leftovers with evidence.",
+    ]
+
+
+def test_the_workflow_lines_replace_what_the_policy_says():
+    core = (fwlib.plugin_root() / "policy" / "core.md").read_text()
+    default = {s.key: s.default for s in settings.table() if s.section == "workflow"}
+    assert default == {"max_fix_rounds": "2", "offer_retro": "yes"}
+    assert f"Max {default['max_fix_rounds']} rounds, then report leftovers with evidence." in core
+    assert "offer `retro` (yes only)" in core
 
 
 def test_a_user_with_older_places_is_told_once(put, run_script):

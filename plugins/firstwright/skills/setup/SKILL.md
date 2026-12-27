@@ -62,6 +62,7 @@ Also mention marketplace auto-update under `/plugin` -> Marketplaces -> firstwri
 3. **`.worktreeinclude`**: if the repo root has `.env`, `.env.local`, or similar git-ignored env files and no `.worktreeinclude`, offer to create one that lists them, so `worktree_setup.py` copies them into new worktrees.
 4. **`worktrees.setup_command`** (scope `project`): inspect lockfiles/manifests (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock*`, `uv.lock`, `pyproject.toml`) and offer a command that installs dependencies in each new worktree (for example `pnpm install --frozen-lockfile --offline`, `uv sync --frozen`, or `Skip`). Quote it as one value.
 5. **Project memory (`.firstwright/project.md`, <= 2,000 chars)**: if it is missing, offer to scan the repo's README, manifests, and key docs and draft a concise one (product & target users, architecture/apps, hard project invariants, and pointers to glossary/ADRs/policy docs) that auto-loads into both the orchestrator and every subagent. Save only after user approval.
+6. **`[workflow]`**: do not ask; mention once that `workflow.max_fix_rounds` (default 2) and `workflow.offer_retro` (default yes) can be changed here too.
 
 ## 4. Claude Code cleanup and context hygiene
 
