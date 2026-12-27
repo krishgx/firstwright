@@ -57,7 +57,7 @@ User overrides live in `~/.config/firstwright/` (all projects) and project overr
 
 - **Policy / role addenda**: `policy.md` or `roles/<role>.md`.
 - **Project memory**: `.firstwright/project.md` (<= 2,000 chars: product identity, architecture, hard invariants, key doc pointers; auto-loaded into orchestrator and all subagents).
-- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment; auto-loaded into orchestrator and subagents) and `firstwright.conf` (deterministic switches: `create` and `keep_main_clean` under `[worktrees]`).
+- **Taste & workflow defaults**: `taste.md` (<= 1,500 chars, style/judgment; auto-loaded into orchestrator and subagents) and `firstwright.conf` (deterministic switches: `create` and `keep_main_clean` under `[worktrees]`, `max_fix_rounds` and `offer_retro` under `[workflow]`).
 - **Slot choices**: also in `firstwright.conf` (change via `/firstwright:skills`).
 - **Project instruction files & checks**: project instruction files (navigation pointers only), lint config, hooks, and CI.
 

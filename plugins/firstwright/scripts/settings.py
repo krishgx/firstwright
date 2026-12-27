@@ -78,6 +78,8 @@ def table():
         Setting("worktrees", "create", "choice", ("ask", "auto"), "ask", (config, "worktrees"), "Worktrees for parallel work: ask first, or auto."),
         Setting("worktrees", "keep_main_clean", "switch", yes_no, "no", (config, "keep_main_clean"), "Always work in a worktree, never in the main checkout: yes or no."),
         Setting("worktrees", "setup_command", "text", (), "", (config, "worktree_setup"), "One command to run in each new worktree, like: npm ci"),
+        Setting("workflow", "max_fix_rounds", "choice", tuple("12345"), "2", (), "How many times findings are fixed and checked again before the rest is reported to you: 1 to 5."),
+        Setting("workflow", "offer_retro", "switch", yes_no, "yes", (), "Offer a retro after a milestone that you approved: yes or no."),
         Setting("reminders", "context", "switch", on_off, "on", (), "Suggest /compact or /clear when the main session fills up: on or off."),
         Setting("reminders", "suggest_compact_at", "number", (), "60", (), "The first reminder comes when this percentage of the context is used: 1 to 99."),
         Setting("reminders", "suggest_clear_at", "number", (), "75", (), "From this percentage on it suggests /clear: 1 to 99, above suggest_compact_at."),

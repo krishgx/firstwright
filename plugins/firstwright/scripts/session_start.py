@@ -39,11 +39,20 @@ def _collect_workflow_config():
         items["keep_main_clean"] = str(kmc).lower()
     if isinstance(ws := cfg.get("worktree_setup"), str) and ws.strip():
         items["worktree_setup"] = repr(ws.strip())
-    if not items:
-        return ""
-    places = {used.setting.old: used.place for used in settings.effective()}
-    files = " and ".join(dict.fromkeys(f"`{places[fwlib.CONFIG_FILE, key]}`" for key in items))
-    return f"Workflow defaults ({files}): " + ", ".join(f"{key}={value}" for key, value in items.items()) + "."
+    rows, lines = settings.effective(), []
+    if items:
+        places = {used.setting.old: used.place for used in rows}
+        files = " and ".join(dict.fromkeys(f"`{places[fwlib.CONFIG_FILE, key]}`" for key in items))
+        lines.append(f"Workflow defaults ({files}): " + ", ".join(f"{key}={value}" for key, value in items.items()) + ".")
+    # The policy states the defaults of [workflow], so only another value needs a line.
+    chosen = {used.setting.key: used for used in rows if used.setting.section == "workflow"}
+    rounds, retro = chosen["max_fix_rounds"], chosen["offer_retro"]
+    if rounds.value != rounds.setting.default:
+        limit = f"max {rounds.value} fix round{'' if rounds.value == '1' else 's'}"
+        lines.append(f"The user's `max_fix_rounds` (`{rounds.place}`) replaces the policy's limit: {limit}, then report leftovers with evidence.")
+    if not retro.value:
+        lines.append(f"The user's `offer_retro` (`{retro.place}`) is no: do not offer `retro` after approval; run it only when the user asks.")
+    return "\n".join(lines)
 
 
 class Section(NamedTuple):

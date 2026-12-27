@@ -28,6 +28,10 @@ create = ask
 keep_main_clean = no
 setup_command = npm ci
 
+[workflow]
+max_fix_rounds = 2
+offer_retro = yes
+
 [reminders]
 context = on
 suggest_compact_at = 60
@@ -51,6 +55,8 @@ design = impeccable:impeccable
 | `[worktrees]` | `create` | `ask` | `ask` shows you the worktree plan once first; `auto` creates planned worktrees directly. |
 | | `keep_main_clean` | `no` | `yes` puts every developer in a worktree; `no` lets one work in a clean main checkout. |
 | | `setup_command` | not set | One command to run in each new worktree, such as `npm ci`. |
+| `[workflow]` | `max_fix_rounds` | `2` | How many times review and test findings are fixed and checked again before the rest is reported to you: `1` to `5`. |
+| | `offer_retro` | `yes` | `no` stops the offer of a `retro` after a milestone. You can still ask for one. |
 | `[reminders]` | `context` | `on` | Suggests `/compact` or `/clear` when your main session fills up. See [Context reminder](#context-reminder). |
 | | `suggest_compact_at` | `60` | The first reminder comes when this percentage of the context is used. |
 | | `suggest_clear_at` | `75` | From this percentage on, the reminder suggests `/clear`. It must be above `suggest_compact_at`. |

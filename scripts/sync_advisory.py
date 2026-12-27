@@ -93,7 +93,7 @@ PORTABLE_EDITS = {
         (" When override files changed, suggest `/firstwright:doctor`.", ""),
         ("taste.md, firstwright.conf, skill slots", "taste.md, config.json, skill slots"),
         (
-            "`firstwright.conf` (deterministic switches: `create` and `keep_main_clean` under `[worktrees]`)",
+            "`firstwright.conf` (deterministic switches: `create` and `keep_main_clean` under `[worktrees]`, `max_fix_rounds` and `offer_retro` under `[workflow]`)",
             "`config.json` (deterministic switches like `worktrees`, `keep_main_clean`)",
         ),
         ("- **Slot choices**: also in `firstwright.conf` (change via `/firstwright:skills`).\n", ""),

@@ -179,7 +179,7 @@ The process grows with the job:
    Tickets that touch different files can run side by side in git worktrees, and `merge-worktree` proves that every change landed.
 3. **Review and test once.**
    A reviewer and a tester check the whole milestone together.
-   Their findings go to a developer as one list, for at most two rounds; anything left is reported to you with evidence.
+   Their findings go to a developer as one list, for at most two rounds (you can [change that](docs/configuration.md)); anything left is reported to you with evidence.
 4. **Report plainly.**
    You see which agents ran, each check with its result, and the review verdict.
 5. **You decide.**
@@ -289,7 +289,7 @@ Until you do, tickets are Markdown files in `.firstwright/tickets/`.
 <summary>What the panel looks like (shortened)</summary>
 
 ```text
-firstwright 0.9.0  ✔ doctor clear
+firstwright 0.9.1  ✔ doctor clear
 
 Fleet  tool, model and effort of each helper; a change counts from the next helper
     preset     balanced
