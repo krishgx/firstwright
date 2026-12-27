@@ -19,6 +19,7 @@ The result is 6 to 8 sites that suit this project, shown as pictures, so the use
 - Never guess the address of an inner page. Reach it from the site's own search or menu, or from a web search.
 - For each site: wait, decline optional cookies if a banner covers the page, and scroll the full page.
   Save the first screen at 1280 px, one more section worth seeing, and for the strongest ones the first screen at 375 px.
+  For a native app, collect phone screens the way `references/native-apps.md` says.
   If a shot is nearly black or empty, the page was still loading or playing a video: wait and retake it.
 - Read the real fonts, sizes, colours and spacing from the page's computed styles. Do not guess them from the picture.
 - If a site blocks you, move on. Never try to get around a block or a login.

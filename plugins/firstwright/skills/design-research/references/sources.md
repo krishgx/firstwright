@@ -13,7 +13,7 @@ Nothing here is a recommendation: a site is offered to the user only when it fit
 | Developer tool or open source | live sites of tools the audience already uses, Saaspo | Httpster, A1 Gallery |
 | Web app or dashboard | Refero, Mobbin, live products in the category | 21st.dev, shadcn blocks |
 | Online shop | Baymard, Siteinspire, live shops | Awwwards, GoodUI |
-| Mobile app | Mobbin, Refero, Appshots | Apple or Material guidelines |
+| Mobile app | Mobbin, Refero, Appshots, and always Apple or Material guidelines | store pages of apps the audience uses, 60fps |
 | Portfolio or studio | Siteinspire, Minimal Gallery, Hoverstates | Klikkentheke, The Brand Identity |
 | AI product | Beautiful UI, assistant-ui, live AI products | Saaspo, Recent |
 | Docs or editorial | Httpster, Typewolf, Fonts In Use | Siteinspire |

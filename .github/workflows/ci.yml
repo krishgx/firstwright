@@ -88,5 +88,6 @@ jobs:
       # The full suite includes the policy-size test and the repo-wide content scan.
       # The real-Claude smoke script (scripts/smoke.py) is on demand only, never in CI. So is
       # scripts/live_checks.py for Codex and Antigravity; its tests use fake commands.
+      # The check of the design sources asks other people's sites, so it stays out too.
       - name: Run tests
         run: python -m pytest -q -rs -n auto

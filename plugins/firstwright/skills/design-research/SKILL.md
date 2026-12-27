@@ -36,6 +36,7 @@ Write `frame.md`:
 
 ```
 PROJECT: what it is, and its type (see references/sources.md)
+PLATFORM: web | iPhone | Android | both phones (for a native app, read references/native-apps.md now)
 AUDIENCE: who uses it, where, and how skilled they are
 MAIN ACTION: the one thing a visitor must do
 NEW OR REVAMP: and what must stay (brand, logo, content, functions)
@@ -56,6 +57,7 @@ If `decisions.md` exists from an earlier round, read it first.
 
 Read `references/research.md` now: it covers steps 2 and 3.
 Brief the designer with `frame.md`, the answers, `decisions.md`, and the full paths of `references/research.md` and `references/sources.md`.
+For a native app, this brief and every later one also gets `references/native-apps.md`.
 
 It looks at competitors, the best work in other fields, work outside the web, and components.
 Then it brings 6 to 8 candidate sites that fit this project, each opened fully and noted with real values.
@@ -78,6 +80,7 @@ If a question from step 1 stays open, do not guess the answer: let the three dir
 Read `references/mockups.md` now: it covers steps 4 to 7.
 The user must be able to judge the whole UI, not only a nice opening.
 So each direction, always exactly three, shows the main screen, one inner screen in real use, and a UI kit on one sheet, at desktop and phone width.
+A native app is shown at phone size only, with the platform's own habits.
 
 Build them in two stages:
 
