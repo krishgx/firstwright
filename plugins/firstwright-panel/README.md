@@ -3,7 +3,7 @@
 A firstwright add-on: a mod that registers `/firstwright` and opens one pane.
 The pane has four parts:
 
-- **Fleet**: the active preset of `fleet.conf` with each helper's model and effort.
+- **Fleet**: the active preset of `fleet.conf` with each helper's tool, model and effort.
   Switch the preset, or change a helper in it.
   Without a preset file, a button creates one.
 - **Settings**: every setting of `firstwright.conf`, with its value and where it comes from.

@@ -138,7 +138,7 @@ In the same way, `fleet.py show` prints the active preset, what each helper gets
 | Setting in `[fleet]` | Default | What it does |
 |---|---|---|
 | `use` | `default` | The name of the preset to use; `default` means none. |
-| `ask` | `no` | `yes`: the main session confirms the preset with you once before it builds. |
+| `ask` | `no` | `yes`: the main session confirms the preset with you once before it builds. A project cannot switch your `yes` off. |
 
 Every other section is a preset, and you choose its name.
 Each line in it names a helper, then the provider, the model and the effort:
@@ -146,11 +146,63 @@ Each line in it names a helper, then the provider, the model and the effort:
 | Part | Allowed values |
 |---|---|
 | Helper | `developer`, `reviewer`, `tester`, `designer`, `security`, or the full role name such as `surgeon-reviewer` |
-| Provider | `claude` |
-| Model | `opus`, `sonnet`, `haiku`, `fable`, `session` (the main session's model) or `default` |
-| Effort | `low`, `medium`, `high`, `xhigh`, `max` or `default` |
+| Provider | `claude`, `codex` or `antigravity` |
+| Model for `claude` | `opus`, `sonnet`, `haiku`, `fable`, `session` (the main session's model) or `default` |
+| Model for `codex` and `antigravity` | The exact name of one of that tool's models; it is required |
+| Effort | `low`, `medium`, `high`, `xhigh`, `max` or `default`; for `codex` any effort that the model has; none for `antigravity`, which has the effort inside the model name |
 
-If you leave out the model or effort, or write `default`, the helper keeps its built-in one.
+If you leave out the model or effort of a `claude` line, or write `default`, the helper keeps its built-in one.
+A `codex` line without an effort uses the model's own default.
+
+### Helpers in Codex or Antigravity
+
+```ini
+[mixed]
+developer = codex, gpt-5.6-luna, high
+reviewer  = claude, opus, high
+security  = antigravity, gemini-4-neon-high
+```
+
+The main session stays in Claude Code and starts such a helper in its own tool.
+The helper gets the same instructions, project memory, taste and brief as in Claude, and its report comes back to the main session.
+A role's limits are the same in every tool: a reviewer in Codex cannot edit your code either.
+After you edit the file by hand or in the panel, start a new session, because the main session learns at its start how to reach the other tool.
+A team you make by chatting with `/firstwright:fleet` counts at once.
+
+- **Only your own file counts:** a line that sends a helper to another tool works only in your own `~/.config/firstwright/fleet.conf`, so a downloaded project cannot send your code somewhere.
+  To use such a team in one project only, keep the preset in your own file and write `use = mixed` in the project's.
+  The main session then confirms the team with you once before it builds.
+- **When a tool is not ready:** the helper runs in Claude on its built-in model, and you are told.
+  Ready means that the tool is installed and signed in, and has a firstwright with its guard on.
+- **When a run fails:** the main session gets the reason and the tool's last error lines.
+  A run ends after 45 minutes at the latest, unless the main session gives it another limit.
+- **Privacy:** the brief, your project memory and the code that the helper reads go to that tool's provider.
+  The helper also sees your environment variables, except those of Claude Code and Anthropic.
+- **Codex:** the helper works inside Codex's sandbox, without network and without asking you anything.
+  What the sandbox forbids fails, so keep a helper that has to download something in Claude.
+- **Antigravity:** a project that brings its own hooks, plugins or MCP servers in `.agents/` (or `.agent/`, `_agents/`, `_agent/`) runs no helper there, because Antigravity would start them without asking you.
+- **Skills:** the skill slots of `firstwright.conf` count only in Claude.
+
+`fleet.py models codex` and `fleet.py models antigravity` list the models you can use.
+They ask the `codex` or `agy` command, so that tool must be installed.
+
+### Add or change a preset from the command line
+
+```sh
+python3 plugins/firstwright/scripts/fleet.py create mixed "developer=codex, gpt-5.6-luna, high" "tester=claude, haiku" --use
+python3 plugins/firstwright/scripts/fleet.py set developer "claude, opus, high"
+```
+
+`create` adds a preset to your own file, or to the project's with `--scope project`, and never changes a preset that exists.
+`--use` also puts it in use.
+`set` changes one helper in the active preset.
+Both refuse a wrong value and then change nothing.
+For Codex and Antigravity they also look the model up in the tool's list, and for Codex the effort too.
+When that list cannot be read, the line is saved and you are told that the model is unchecked.
+`create` names every file it changed.
+A name you write into the file yourself is not looked up.
+
+### What wins
 
 What wins, from strongest to weakest:
 
@@ -166,7 +218,6 @@ The main session reads the list of models only when a session starts, so after a
 
 A mistake never stops a helper.
 Only the wrong value falls back to the built-in one, and you are told the file and line at session start, in `/firstwright:doctor`, and when a helper it concerns starts.
-`codex` and `antigravity` are known as providers but not supported yet: such a helper runs on its built-in Claude model, and you are told each time.
 
 ## Older places
 

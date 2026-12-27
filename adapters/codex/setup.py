@@ -5,6 +5,7 @@ Usage:
   python3 setup.py          # write the roles and show whether the hooks are approved
   python3 setup.py probe    # print a task that the guard must block
   python3 setup.py verify   # say whether the guard blocked it
+  python3 setup.py state    # print as JSON whether a helper can start here, for the core's outside.py
   python3 setup.py remove   # remove the roles and records, before the plugin itself is removed
 """
 
@@ -187,6 +188,12 @@ def verify() -> int:
     return 1
 
 
+def print_state() -> int:
+    """session_role: the guard in this copy limits a whole session by FIRSTWRIGHT_ROLE. Older copies have no `state`."""
+    print(json.dumps({"hooks": approval_state(), "session_role": True}))
+    return 0
+
+
 def _names_in(folder: Path) -> list[str]:
     """What is in folder; unlike is_file on each path, this fails when the folder cannot be read."""
     try:
@@ -237,10 +244,12 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("probe", help="Print a task that the guard must block.")
     commands.add_parser("verify", help="Check that the guard blocked it.")
+    commands.add_parser("state", help="Print as JSON whether the hooks are approved and a session can have a role.")
     commands.add_parser("remove", help="Remove the role files and records that setup wrote.")
     args = parser.parse_args(argv)
+    run = {None: run_setup, "probe": print_probe, "verify": verify, "state": print_state, "remove": remove}
     try:
-        return {None: run_setup, "probe": print_probe, "verify": verify, "remove": remove}[args.command]()
+        return run[args.command]()
     except PermissionError as exc:
         print(f"Error: {exc}. Run this command again outside the sandbox.", file=sys.stderr)
     except (OSError, ValueError) as exc:

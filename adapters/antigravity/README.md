@@ -83,6 +83,7 @@ Precedence (highest to lowest):
 ## Caveats
 
 - **Fail-closed wrapper**: Because Antigravity fails open on non-zero hook exits, `agy_guard.py` catches malformed hook payloads and unexpected errors whenever a role or subagent is active and emits explicit `{"decision": "deny", "reason": "..."}` with exit code `0`.
-- **`FIRSTWRIGHT_ROLE` environment variable**: Per-agent hooks pass `--role <role>` explicitly; `agy_guard.py` also honors `FIRSTWRIGHT_ROLE` (and payload `agentType`/`agent_type`) as fallbacks when invoked outside a per-agent hook.
+- **`FIRSTWRIGHT_ROLE` does not turn the guard on**: The guard hook belongs to each role file, so it does not run in a plain `agy` session, whatever this variable says.
+  `agy_guard.py` reads the variable (and `agentType`/`agent_type` in the payload) only when something calls it without `--role`, which no hook of firstwright does.
 - **IDE/App parity**: Antigravity CLI (`agy`) loads `.agents/` and `~/.gemini/config/` agents and hooks natively; Antigravity IDE/App builds may lag CLI parity for per-agent `hooks:` frontmatter or `SessionStart` injection, so verify with `agy plugin validate` or CLI runs if an IDE build ignores a hook.
 - **Not a security sandbox**: Role guards enforce workflow boundaries, not OS isolation. Use Antigravity's native `--sandbox` for untrusted repositories.

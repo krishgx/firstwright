@@ -47,6 +47,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/fleet.py" init --scope user|project
 
 It never overwrites an existing file; `show` checks one.
 Tell the user the path it prints, and that a change counts from the next helper that starts.
+To make or change a team, also with Codex or Antigravity, use `firstwright:fleet`.
 
 Also mention marketplace auto-update under `/plugin` -> Marketplaces -> firstwright.
 

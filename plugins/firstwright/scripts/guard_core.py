@@ -101,10 +101,10 @@ def _protected(raw, cwd, ws, env, allow_ws=False):
     roots = [
         os.path.join(xdg, "firstwright"), env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"),
         os.path.join(home, ".claude.json"), os.path.join(home, ".gemini", "config"),
-        env.get("CLAUDE_PLUGIN_ROOT") or str(fwlib.plugin_root()),
-        os.path.join(ws, ".mcp.json"), os.path.join(ws, ".agents", "hooks.json"),
-        os.path.join(ws, ".agents", "agents"), os.path.join(ws, ".agents", "mcp_config.json"),
+        env.get("CLAUDE_PLUGIN_ROOT") or str(fwlib.plugin_root()), os.path.join(ws, ".mcp.json"),
         os.path.join(ws, ".agents", "plugins", "firstwright"),
+        # Antigravity reads all four folders, and runs what is in them.
+        *(os.path.join(ws, top, name) for top in (".agents", ".agent", "_agents", "_agent") for name in ("hooks.json", "agents", "mcp_config.json", "plugins.json")),
     ] + [
         # The project's Codex folder and the user's, which holds the installed plugin and its guard.
         os.path.join(folder, name)
@@ -300,12 +300,12 @@ def _check_cmd(argv, redirs, mode, role, cwd, ws, event, env):
         return msg
     if not (argv := _unwrap(argv)):
         return None
-    base, args = os.path.basename(argv[0]), argv[1:]
+    base, args, ran = (b := os.path.basename(argv[0])), argv[1:], os.path.basename(next((a for a in argv[1:] if not a.startswith("-")), "") if b.startswith("python") else b).removesuffix(".py")
     # It takes guard hooks away. Reading the script is fine; the names can also be inside `python3 -c` code.
     if base not in ("grep", "rg", "sed") and all(any(word in a for a in argv) for word in ("remove_old_install", "--remove")):
         return "`remove_old_install.py --remove` is blocked for subagents; the main session runs it."
-    if base not in ("grep", "rg", "sed") and all(word in " ".join(argv).lower() for word in ("settings", "safety.guard")):
-        return "Changing the guard setting is blocked for subagents; the main session does it."
+    if (ran == "fleet" != base and {"use", "set", "create", "init"} & {*args}) or (base not in ("grep", "rg", "sed") and all(word in " ".join(argv).lower() for word in ("settings", "safety.guard"))):
+        return "Changing the guard setting or the fleet is blocked for subagents; the main session does it."
     if (base.startswith("python") or base == "setup.py") and _SETUP_REMOVE.search("\n".join(argv)):
         return "`setup.py remove` is blocked for subagents; the main session runs it."
     if base == "git":
@@ -320,8 +320,8 @@ def _check_cmd(argv, redirs, mode, role, cwd, ws, event, env):
         pair = tuple(a for a in args if not a.startswith("-"))[:2]
         if pair in GH_DENY or (pair[:1] == ("api",) and bool({"-f", "-F", "--field", "--raw-field", "--input", "POST", "PUT", "PATCH", "DELETE"} & set(args))):
             return f"GitHub admin action `gh {' '.join(pair)}` is blocked for subagents."
-    if base == "claude" and not ((len(args) >= 2 and args[0] == "plugin" and args[1] in ("validate", "test", "list")) or (len(args) == 1 and args[0] in ("--version", "-v", "--help", "-h"))):
-        return "Only `claude plugin validate|test|list` and `--version`/`--help` are allowed for subagents."
+    if ran == "run_helper" or (base in ("claude", "codex", "agy") and not ((len(args) >= 2 and args[0] == "plugin" and args[1] in ("validate", "test", "list")) or (len(args) == 1 and args[0] in ("--version", "-v", "-V", "--help", "-h")))):
+        return "Only the main session starts agents. Subagents may use `claude`, `codex` or `agy` with `plugin validate|test|list`, `--version` or `--help`."
     if base in ("rm", "rmdir"):
         home = os.path.realpath(env.get("HOME") or os.path.expanduser("~"))
         bad = next((a for a in args if not a.startswith("-") and (

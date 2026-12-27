@@ -20,6 +20,8 @@ No role may:
 
 - commit, push, merge, reset, switch branches with git, or change git worktrees;
 - run a deploy command that the guard knows, such as `vercel`, `kubectl` or `terraform`, publish a package, or open or merge a pull request;
+- start another agent with `claude`, `codex` or `agy`, or with firstwright's own `run_helper.py`: only the main session does that;
+- change your fleet presets with `fleet.py`;
 - write outside the project, apart from temporary files;
 - change firstwright's own configuration or the coding tool's.
   That covers the project's `.claude/`, `.mcp.json` and most of `.firstwright/`, and the user's Claude, Codex and Antigravity configuration.

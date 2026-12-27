@@ -337,6 +337,8 @@ def handle_event(event_kind: str, payload: dict, role: str | None = None) -> dic
         os.environ["CLAUDE_PROJECT_DIR"] = cwd
     try:
         if event_kind == "session-start":
+            if os.environ.get("FIRSTWRIGHT_ROLE", "").strip():
+                return {}  # one helper, started by run_helper.py with its own instructions; the policy is for a main session
             if _is_subagent_session(payload):
                 sub_role = role or payload.get("role") or payload.get("agentType") or payload.get("agent_type")
                 sub_ctx = build_subagent_context(cwd, role=sub_role)

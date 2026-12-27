@@ -21,9 +21,10 @@ def slot_line(slot):
     return line
 
 
-def build_context(role, installed):
+def build_context(role, installed=None):
+    """The start context of a role. Without `installed` the slots are left out: they name Claude Code's skills."""
     parts = []
-    slots = slotlib.resolve(role, installed)
+    slots = slotlib.resolve(role, installed) if installed else []
     if slots:
         lines = ["firstwright skill slots for this agent (load these before starting work):"]
         lines += [slot_line(s) for s in slots]

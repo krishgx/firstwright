@@ -42,7 +42,10 @@ Then install the skills with `npx skills add krishgx/firstwright`.
   In trusted automation, `--dangerously-bypass-hook-trust` runs them for one session.
 - **Role updates**: the plugin's session-start hook brings the role files that setup wrote up to date, except the ones you edited.
 - **Role identity**: Live-verified on `codex-cli 0.179.0`: Codex sends `agent_id` and `agent_type` matching the custom TOML `name` (`fw-fullstack-developer`, `fw-surgeon-reviewer`, `fw-test-automator`, `fw-ui-designer`, `fw-security-reviewer`) inside subagent `PreToolUse` hooks.
-- **Fail-closed wrapper**: Because Codex fails open on non-zero hook exits, `codex_guard.py` catches malformed input and unexpected errors for subagents and emits explicit `permissionDecision: "deny"` with exit code `0`.
-- **Interactive shells**: Because `write_stdin` skips `PreToolUse`, `codex_guard.py` blocks launching bare interactive shells/REPLs inside subagents.
+- **A whole session as one role**: With `FIRSTWRIGHT_ROLE=surgeon-reviewer` in its environment, `codex exec` has that role's limits in every call.
+  The hooks must be approved for this too.
+  A subagent inside such a session keeps the limits of the session, and a firstwright subagent has its own limits besides.
+- **Fail-closed wrapper**: Because Codex fails open on non-zero hook exits, `codex_guard.py` catches malformed input and unexpected errors for subagents and role sessions and emits explicit `permissionDecision: "deny"` with exit code `0`.
+- **Interactive shells**: Because `write_stdin` skips `PreToolUse`, `codex_guard.py` blocks launching bare interactive shells/REPLs for every firstwright role.
 - **Installing the plugin from a local folder**: Codex copies the whole folder into its plugin cache, including git-ignored files such as `.env` and private notes. Use a local folder only for development, and install from a clean export of the tracked files.
 - **Not a sandbox**: Use Codex's native `--sandbox` for untrusted repositories.

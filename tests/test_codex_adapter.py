@@ -296,6 +296,67 @@ def test_crash_and_malformed_json_fail_closed_with_exit_zero(monkeypatch, git_wo
     assert "failed closed" in crashed["hookSpecificOutput"]["permissionDecisionReason"]
 
 
+# --- A whole session as one role (FIRSTWRIGHT_ROLE) ---
+
+WRITE, READ, TEST = "echo x > src/app.py", "cat src/app.py", "echo x > tests/test_app.py"
+
+
+def _in_session(monkeypatch, role, workspace, command, **extra):
+    """The guard's answer to a shell command in a session that was started as this role."""
+    if role is None:
+        monkeypatch.delenv("FIRSTWRIGHT_ROLE", raising=False)
+    else:
+        monkeypatch.setenv("FIRSTWRIGHT_ROLE", role)
+    payload = {"session_id": "s1", "cwd": str(workspace), "tool_name": "Bash", "tool_input": {"command": command}, **extra}
+    return codex_guard.evaluate_payload(json.dumps(payload))
+
+
+@pytest.mark.parametrize("role", ["surgeon-reviewer", "fw-surgeon-reviewer"])
+def test_a_session_started_as_a_reviewer_reads_and_does_not_write(monkeypatch, git_workspace, role):
+    allowed, reason = _in_session(monkeypatch, role, git_workspace, WRITE)
+    assert not allowed and "firstwright guard: BLOCKED: surgeon-reviewer" in reason
+    assert _in_session(monkeypatch, role, git_workspace, READ) == (True, "")
+
+
+def test_a_session_started_as_an_unknown_role_is_denied_with_its_name(monkeypatch, git_workspace):
+    for extra in ({}, {"agent_type": "fw-fullstack-developer"}):
+        allowed, reason = _in_session(monkeypatch, "fw-nobody", git_workspace, READ, **extra)
+        assert not allowed and "fw-nobody" in reason
+
+
+@pytest.mark.parametrize("raw", ["", "{broken", "null", "[]", "{}", '{"tool_name": "Bash"}', '{"tool_name": "Bash", "tool_input": {"command": ["rm", "x"]}}'])
+def test_a_malformed_payload_is_denied_only_in_a_session_with_a_role(monkeypatch, raw):
+    monkeypatch.setenv("FIRSTWRIGHT_ROLE", "surgeon-reviewer")
+    allowed, reason = codex_guard.evaluate_payload(raw)
+    assert not allowed and "subagent" not in reason
+    monkeypatch.delenv("FIRSTWRIGHT_ROLE")
+    assert codex_guard.evaluate_payload(raw) == (True, "")
+
+
+@pytest.mark.parametrize("agent", ["explorer", "surgeon-reviewer", "fw-nobody", "fw-fullstack-developer", "firstwright:fullstack-developer"])
+def test_an_agent_inside_a_role_session_keeps_the_limits_of_the_session(monkeypatch, git_workspace, agent):
+    allowed, reason = _in_session(monkeypatch, "surgeon-reviewer", git_workspace, WRITE, agent_type=agent)
+    assert not allowed and "surgeon-reviewer" in reason
+    assert _in_session(monkeypatch, "surgeon-reviewer", git_workspace, READ, agent_type=agent) == (True, "")
+
+
+def test_a_stricter_agent_inside_a_role_session_also_keeps_its_own_limits(monkeypatch, git_workspace):
+    assert _in_session(monkeypatch, "fullstack-developer", git_workspace, WRITE) == (True, "")
+    allowed, reason = _in_session(monkeypatch, "fullstack-developer", git_workspace, WRITE, agent_type="fw-surgeon-reviewer")
+    assert not allowed and "surgeon-reviewer" in reason
+
+
+@pytest.mark.parametrize("role", [None, "", " "])
+def test_a_plain_session_is_untouched(monkeypatch, git_workspace, role):
+    for command in (WRITE, "git commit -m x", "bash"):
+        assert _in_session(monkeypatch, role, git_workspace, command) == (True, "")
+
+
+def test_the_interactive_shell_message_is_true_for_a_role_session(monkeypatch, git_workspace):
+    allowed, reason = _in_session(monkeypatch, "fullstack-developer", git_workspace, "bash")
+    assert not allowed and "interactive shells" in reason and "subagent" not in reason
+
+
 @pytest.mark.parametrize(
     ("note_size", "project_size", "taste_size", "loaded"),
     [(1_500, 0, 0, True), (2_600, 0, 0, False), (1_500, 1_900, 0, False), (1_500, 1_900, 1_400, False)],
@@ -386,3 +447,12 @@ def test_codex_session_start_and_tracker_sync_lifecycle(tmp_path, monkeypatch):
         subprocess.run([sys.executable, str(tracker_none), "show", "M1-1", "--json"], capture_output=True, text=True, cwd=str(proj), check=True).stdout
     )
     assert any("fullstack-developer finished" in n for n in shown2["notes"])
+
+
+@pytest.mark.parametrize("role", ["surgeon-reviewer", "nobody"])
+def test_a_session_that_is_one_helper_does_not_get_the_main_sessions_policy(tmp_path, monkeypatch, role):
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.delenv("FIRSTWRIGHT_ROLE", raising=False)
+    assert "orchestrat" in json.dumps(codex_hooks.handle_event("session-start", {"cwd": str(tmp_path)}))
+    monkeypatch.setenv("FIRSTWRIGHT_ROLE", role)
+    assert codex_hooks.handle_event("session-start", {"cwd": str(tmp_path)}) is None

@@ -664,6 +664,17 @@ def test_a_codex_that_hangs_is_ended_with_everything_it_started(box, state):
     pytest.fail("the hanging child is still running")
 
 
+@pytest.mark.parametrize(
+    ("reply", "hooks"), [(_listed(_hooks()), "on"), (_listed(_hooks("untrusted")), "off"), ("not json", "unknown")]
+)
+def test_state_prints_one_json_object_and_writes_nothing(box, reply, hooks):
+    _fake_codex(box, reply)
+    proc = _setup(box, "state")
+    assert (proc.returncode, proc.stderr) == (0, "")
+    assert json.loads(proc.stdout) == {"hooks": hooks, "session_role": True}
+    assert not (box / "codex home").exists() and not any((box / "project").iterdir())
+
+
 def test_setup_says_the_guard_is_off_and_how_to_turn_it_on(box):
     _fake_codex(box, _listed(_hooks("untrusted")))
     _setup(box)

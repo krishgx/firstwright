@@ -130,6 +130,8 @@ def handle_event(event_kind: str, payload: dict) -> dict | None:
         os.environ.setdefault("CLAUDE_PROJECT_DIR", cwd)
 
     if event_kind == "session-start":
+        if os.environ.get("FIRSTWRIGHT_ROLE", "").strip():
+            return None  # one helper, started by run_helper.py with its own instructions; the policy is for a main session
         ctx = build_session_context(cwd)
         out = {
             "hookSpecificOutput": {
