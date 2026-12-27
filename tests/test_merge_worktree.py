@@ -472,6 +472,88 @@ def test_into_merges_into_a_second_checkout_and_leaves_main_untouched(repo, tmp_
     assert into.is_dir()
 
 
+@pytest.fixture
+def second(repo, tmp_path):
+    """A second checkout where someone works, and two agent worktrees that were made from it."""
+    r = repo
+    r.second, r.one, r.two = tmp_path / "second", tmp_path / "one", tmp_path / "two"
+    r.git(r.main, "worktree", "add", "-q", "-b", "feature", str(r.second))
+    (r.second / "a.txt").write_text("one\nFEATURE\nthree\n")
+    r.git(r.second, "commit", "-q", "-am", "feature work")
+    (r.second / "sub").mkdir()
+    for path, name in ((r.one, "b.txt"), (r.two, "c.txt")):
+        r.git(r.second, "worktree", "add", "-q", "-b", path.name, str(path), "feature")
+        (path / name).write_text(f"from {path.name}\n")
+    return r
+
+
+@pytest.mark.parametrize("folder", [".", "sub"])
+def test_the_checkout_it_runs_from_is_the_target(second, folder):
+    r = second
+    dry = r.run("--dry-run", str(r.one), cwd=r.second / folder)
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert f"would merge cleanly into {r.second.resolve()}\n" in dry.stdout
+    assert (r.second / "b.txt").read_text() == "bee\n"
+
+    proc = r.run(str(r.one), cwd=r.second / folder)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"new files into {r.second.resolve()}; removed" in proc.stdout
+    assert (r.second / "b.txt").read_text() == "from one\n"
+    assert r.git(r.main, "status", "--porcelain") == ""
+    assert not r.one.exists() and r.second.is_dir()
+
+
+@pytest.mark.parametrize("folder", ["main", "one", "."])
+def test_main_is_the_target_from_main_the_worktree_itself_and_outside(second, tmp_path, folder):
+    r = second
+    dry = r.run("--dry-run", str(r.one), cwd=tmp_path / folder)
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert f"would merge cleanly into {r.main.resolve()}\n" in dry.stdout
+
+
+def test_another_repository_is_never_the_target(second, tmp_path):
+    r = second
+    other = tmp_path / "other"
+    other.mkdir()
+    r.git(other, "init", "-q")
+    dry = r.run("--dry-run", str(r.one), cwd=other)
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert f"would merge cleanly into {r.main.resolve()}\n" in dry.stdout
+
+
+def test_several_relative_worktrees_all_go_to_the_checkout_it_runs_from(second):
+    r = second
+    dry = r.run("--dry-run", "../../one", "../../two", cwd=r.second / "sub")
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert dry.stdout.splitlines()[-1].endswith(f"would merge cleanly into {r.second.resolve()}")
+
+    proc = r.run("../../one", "../../two", cwd=r.second / "sub")
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (r.second / "b.txt").read_text() == "from one\n"
+    assert (r.second / "c.txt").read_text() == "from two\n"
+    assert r.git(r.main, "status", "--porcelain") == ""
+
+
+def test_several_worktrees_share_one_target_when_run_from_one_of_them(second):
+    r = second
+    dry = r.run("--dry-run", ".", str(r.two), cwd=r.one)
+    targets = [line.split(" cleanly into ")[1] for line in dry.stdout.splitlines() if " cleanly into " in line]
+    assert targets == [str(r.main.resolve())] * 2, dry.stdout + dry.stderr
+    assert "a.txt" in dry.stdout and "overlap" in dry.stderr  # both also carry the feature commit that main lacks
+
+
+def test_a_refusal_names_the_target(second):
+    r = second
+    (r.second / "b.txt").write_text("my own work\n")
+    proc = r.run(str(r.one), cwd=r.second)
+    assert proc.returncode == 1
+    assert "uncommitted changes in the target checkout" in proc.stdout
+    assert f"nothing applied to {r.second.resolve()}" in proc.stderr
+    assert (r.second / "b.txt").read_text() == "my own work\n" and r.one.is_dir()
+
+
 def test_into_conflict_applies_nothing(repo, tmp_path):
     r = repo
     into = tmp_path / "integration"
