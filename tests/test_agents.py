@@ -2,10 +2,16 @@
 
 import json
 import re
+import sys
 
 import pytest
 
-from conftest import PLUGIN_ROOT
+from conftest import PLUGIN_ROOT, SCRIPTS_DIR
+
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import guard_core
 
 AGENTS_DIR = PLUGIN_ROOT / "agents"
 SKILLS_DIR = PLUGIN_ROOT / "skills"
@@ -150,6 +156,16 @@ def test_security_reviewer_threat_model_and_loosened_settings():
     assert "OUTSIDE THREAT MODEL" in body
     assert "threat model" in body.lower()
     assert "loosened security settings" in body.lower()
+
+
+@pytest.mark.parametrize("name", ["surgeon-reviewer", "security-reviewer", "test-automator"])
+def test_the_temp_folder_an_agent_is_told_to_use_passes_the_guard(name):
+    text = (PLUGIN_ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")
+    assert "TMPDIR" not in text  # the guard cannot read shell variables
+    folder = re.search(r"such as `(/tmp/[^`]+)`", text)[1]
+    for command, allowed in ((f"mkdir -p {folder} && echo x > {folder}/a.txt", True), ("echo x > $TMPDIR/a.txt", False)):
+        event = guard_core.NormalizedEvent(tool_kind="shell", role=name, is_subagent=True, command=command, cwd=str(PLUGIN_ROOT), host="claude")
+        assert guard_core.decide(event).allowed is allowed, command
 
 
 def test_developer_uses_port_check_and_early_write():

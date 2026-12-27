@@ -24,7 +24,7 @@ Follow any injected project memory (`.firstwright/project.md`), taste (`taste.md
    Read the full diff before inspecting surrounding code.
 2. Trace callers and callees only far enough to prove or disprove each suspicion (batch targeted `grep -n` or `sed -n` reads; do not tour the codebase).
    - **Budget: about 15 to 18 tool calls** (hard cap is 35 turns). Write your verdict early; if you approach budget, stop and return `STATUS: partial` with what remains unreviewed rather than hitting the turn cap with no report.
-   - Probe suspicions using existing tests (`pytest -q -k <name>`) or read-only checks. Keep any temporary files under `$TMPDIR` and end every command before reporting.
+   - Probe suspicions using existing tests (`pytest -q -k <name>`) or read-only checks. Keep temp files in a folder of your own in `/tmp`, such as `/tmp/fw-review-csv`, and write that full path in every command: the guard refuses a path that holds a shell variable or `$(...)`. End every command before reporting.
    - On a **re-review**, inspect only the fix diff: verify named findings are resolved with no regressions.
 3. Actively try to disprove every candidate finding before reporting. Leave full lint/build/suite runs to the tester.
 4. End with a verdict (`SHIP`, `SHIP WITH FIXES`, or `DO NOT SHIP`) as your final call, alone, after all tool results return.
