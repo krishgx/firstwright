@@ -160,6 +160,18 @@ def _change(text, section, key, value):
     return "".join(line + end for line, end in zip(lines, ends))
 
 
+def refuse_outside(folder, *paths):
+    """Raise ValueError when a link leads one of the paths out of the folder.
+
+    A project brings its own links, and saving a project's setting must not change a file somewhere else.
+    """
+    root = os.path.realpath(folder)
+    for path in paths:
+        real = os.path.realpath(path)
+        if os.path.commonpath([root, real]) != root:
+            raise ValueError(f"{path} is a link to {real}, outside the project, so nothing was changed. Edit that file yourself, or replace the link.")
+
+
 def write_atomic(path, data):
     """Write bytes through a temp file in the same folder, so a failed write leaves the old file.
 

@@ -11,12 +11,14 @@ from conftest import PLUGIN_ROOT, SCRIPTS_DIR
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import config_cmd
 import first_run
 import fleet
 import fwlib
 import policy
 import session_start
 import settings
+import skills_cmd
 import slotlib
 
 OPTION = "CLAUDE_PLUGIN_OPTION_"
@@ -228,15 +230,82 @@ def chosen_skills():
 
 
 @pytest.mark.parametrize("users", ["skills.json", "firstwright.conf"])
-def test_init_writes_out_the_extras_that_a_project_inherits(put, sandbox, users):
-    put("user", users, "[skills]\ndesign = a, b, c\n" if users == "firstwright.conf" else {"ui-designer": {"design": {"skill": "a", "extras": ["b", "c"]}}})
-    put("project", "skills.json", {"ui-designer": {"design": {"skill": "p"}}, "fullstack-developer": {"motion": {"skill": "q", "extras": []}}})
+def test_init_never_puts_the_users_own_extras_in_the_projects_file(put, sandbox, users):
+    put("user", users, "[skills]\ndesign = a, mine\n" if users == "firstwright.conf" else {"ui-designer": {"design": {"skill": "a", "extras": ["mine"]}}})
+    old = put("project", "skills.json", {
+        "ui-designer": {"design": {"skill": "p"}},
+        "fullstack-developer": {"motion": {"skill": "q", "extras": []}, "test-first": {"skill": "r", "extras": ["team"]}},
+    })
     before = chosen_skills()
-    assert ("design", "p", ["b", "c"]) in before
-    settings.init("project")
+    assert ("design", "p", ["mine"]) in before
+    done = "\n".join(settings.init("project"))
     assert chosen_skills() == before
     text = (sandbox.project_config / "firstwright.conf").read_text()
-    assert "design = p, b, c\n" in text and "motion = q\n" in text
+    assert "motion = q\n" in text and "test_first = r, team\n" in text and "design" not in text and "mine" not in text
+    assert f"'design' stays in {old}, because your own extra skills" in done
+    assert json.loads(old.read_text()) == {"ui-designer": {"design": {"skill": "p"}}}
+    assert settings.to_move("project")[0] == {}  # so no session asks to move it again
+
+
+@pytest.mark.parametrize(("args", "line", "told"), [([], "design = p", True), (["--extras", "mine"], "design = p, mine", False)])
+def test_choosing_a_project_skill_leaves_the_users_own_extras_out(put, sandbox, capsys, args, line, told):
+    put("user", "firstwright.conf", "[skills]\ndesign = a, mine\n")
+    assert skills_cmd.main(["set", "ui-designer", "design", "p", "--scope", "project", *args]) == 0
+    assert (sandbox.project_config / "firstwright.conf").read_text().endswith(f"[skills]\n{line}\n")
+    assert ("Your own extra skills (mine)" in capsys.readouterr().out) is told
+
+
+def files_in(folder):
+    return {str(path.relative_to(folder)): path.read_text() for path in folder.rglob("*") if path.is_file()}
+
+
+SAVES = [
+    (settings, "set", "worktrees.create", "auto", "--scope", "project"),
+    (settings, "init", "--scope", "project"),
+    (config_cmd, "set", "worktrees", "auto"),
+    (skills_cmd, "set", "ui-designer", "design", "p", "--scope", "project"),
+    (fleet, "init", "--scope", "project"),
+    (fleet, "use", "one", "--scope", "project"),
+    (fleet, "set", "developer", "claude, opus, low", "--scope", "project"),
+]
+
+
+@pytest.mark.parametrize("save", SAVES, ids=lambda save: " ".join([save[0].__name__, *save[1:3]]))
+@pytest.mark.parametrize("linked", ["folder", "file"])
+def test_a_project_save_never_follows_a_link_out_of_the_project(put, sandbox, capsys, linked, save):
+    outside = sandbox.home / "elsewhere"
+    outside.mkdir()
+    put("user", "fleet.conf", "[fleet]\nuse = one\n[one]\ndeveloper = claude, opus, high\n")
+    if linked == "folder":
+        (outside / "config.json").write_text('{"worktrees": "ask"}')
+        sandbox.project_config.symlink_to(outside)
+    else:
+        sandbox.project_config.mkdir()
+        for name in ("firstwright.conf", "fleet.conf", "config.json"):
+            if save[:2] == (fleet, "init") and name == "fleet.conf":
+                (sandbox.project_config / name).symlink_to(outside / "new.conf")  # a link to nothing yet
+                continue
+            (outside / name).write_text('{"worktrees": "ask"}' if name.endswith("json") else "# not the project's\n")
+            (sandbox.project_config / name).symlink_to(outside / name)
+    before = files_in(outside), files_in(sandbox.user_config)
+    try:
+        told = save[0].main(list(save[1:]))
+    except SystemExit as stop:  # skills_cmd leaves with its message
+        told = stop.code
+    assert told != 0
+    assert "outside the project, so nothing was changed" in f"{told} {capsys.readouterr().err}"
+    assert (files_in(outside), files_in(sandbox.user_config)) == before
+
+
+def test_a_link_inside_the_project_and_the_users_own_links_still_work(sandbox):
+    shared, dotfiles = sandbox.project / "shared", sandbox.home / "dotfiles"
+    for link, real in ((sandbox.project_config, shared), (sandbox.user_config, dotfiles)):
+        real.mkdir()
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(real)
+    for scope, real in (("project", shared), ("user", dotfiles)):
+        settings.change("worktrees.create", "auto", scope)
+        assert "create = auto\n" in (real / "firstwright.conf").read_text()
 
 
 def test_init_leaves_extras_without_a_skill_and_says_so(put):

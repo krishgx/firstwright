@@ -368,11 +368,18 @@ def _take_out(scope, settings, back_up=False):
     return done
 
 
+def _refuse_links_out(scope):
+    """Raise ValueError when a link leads one of the project's settings files out of the project."""
+    if scope == "project":
+        conffile.refuse_outside(fwlib.project_dir(), *(folder(scope) / name for name in (FILE, fwlib.CONFIG_FILE, slotlib.SKILLS_FILE)))
+
+
 def save(scope, setting, text):
     """Save one setting in the scope's conf file ("" unsets it) and drop the scope's older copy. True when anything changed.
 
     Raises ValueError or OSError with a message for the user.
     """
+    _refuse_links_out(scope)
     changed = conffile.save(path_for(scope), {(setting.section, setting.key): text}, PROJECT_HEAD if scope == "project" and text else "")
     return bool(_take_out(scope, [setting])) or changed
 
@@ -415,6 +422,9 @@ def to_move(scope):
             if setting.kind == "skill" and isinstance(slotlib._entry(skills, scope, *setting.old[1:]).get("extras"), list):
                 stuck[setting] = "it has extra skills there but no skill"
             continue
+        if scope == "project" and setting.kind == "skill" and value["extras"] and slotlib.extras_for(skills, *setting.old[1:])[1] == "user":
+            stuck[setting] = "your own extra skills come with it, and they do not belong in the project's file"
+            continue
         text = text_of(setting, value)
         if conffile.fits(text) and _parse(setting, text)[0] == value:
             found[setting] = text
@@ -446,6 +456,7 @@ def _starter(options_known):
 
 def init(scope, options_known=True):
     """Write or complete the scope's conf file from the older places. Returns what was done, line by line."""
+    _refuse_links_out(scope)
     path, new = path_for(scope), not path_for(scope).exists()
     found, stuck = to_move(scope)
     start = _starter(options_known) if scope == "user" else PROJECT_HEAD if found else ""

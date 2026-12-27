@@ -459,6 +459,15 @@ def test_an_empty_or_broken_conf_leaves_the_choice_to_the_next_place(gh_env, mon
     assert run_gh_inproc(gh_env, monkeypatch, "repo").stdout.strip() == "org/user"
 
 
+def test_set_repo_does_not_follow_a_link_out_of_the_project(gh_env, monkeypatch, places, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("elsewhere") / "other.conf"
+    outside.write_text("# not the project's\n")
+    (places[0] / "firstwright.conf").symlink_to(outside)
+    res = run_gh_inproc(gh_env, monkeypatch, "set-repo", "org/new")
+    assert res.returncode == 1 and "outside the project" in res.stderr
+    assert outside.read_text() == "# not the project's\n"
+
+
 def test_set_repo_keeps_comments_and_drops_only_its_old_key(gh_env, monkeypatch, places):
     project, _user = places
     conf, config = project / "firstwright.conf", project / "config.json"

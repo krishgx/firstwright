@@ -473,7 +473,7 @@ def test_set_keeps_other_entries(cmd, sandbox):
 
 
 def test_set_without_extras_keeps_the_ones_that_count_now(cmd, sandbox):
-    choose(sandbox.user_config, "ui-designer", "design", "acme:a", ["x", "y"])
+    choose(sandbox.project_config, "ui-designer", "design", "acme:a", ["x", "y"])
     assert cmd("set", "ui-designer", "design", "acme:b", "--scope", "project").code == 0
     conf = sandbox.project_config / "firstwright.conf"
     assert conf.read_text().endswith("[skills]\ndesign = acme:b, x, y\n")
