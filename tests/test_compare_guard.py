@@ -190,7 +190,7 @@ RULE_MISTAKES = {
     "git options that take a value": ('{"-C", "-c", "--git-dir"', '{"-C", "--git-dir"', "git -c a=b push"),
     "git submodule": ('if sub == "submodule"', 'if sub == "no-submodule"', "git submodule update"),
     "an edit without a path": ('return Deny(f"{event.role} cannot {event.tool_kind} file with', 'return Allow() or Deny(f"{event.role} cannot {event.tool_kind} file with', ""),
-    "claude command": ('if base == "claude"', 'if base == "no-claude"', "claude -p hi"),
+    "claude command": ('base in ("claude", "codex", "agy")', 'base in ()', "claude -p hi"),
     "links to protected files": ("for cand in (os.path.abspath(full), os.path.realpath(full)):", "for cand in (os.path.abspath(full),):", "src/link.json"),
     "the installed plugin": ('        os.path.join(ws, ".agents", "plugins", "firstwright"),\n', "", ".agents/plugins/firstwright/x.py"),
     "the user's Antigravity folder": (', os.path.join(home, ".gemini", "config"),', ",", "git add ~/.gemini/config/hooks.json"),

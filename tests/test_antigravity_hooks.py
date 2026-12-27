@@ -823,3 +823,10 @@ def test_handle_event_restores_claude_project_dir(tmp_path, monkeypatch):
         },
     )
     assert os.environ.get("CLAUDE_PROJECT_DIR") is None
+
+
+def test_a_session_that_is_one_helper_does_not_get_the_main_sessions_policy(tmp_path):
+    start = json.dumps({"cwd": str(tmp_path)})
+    assert "orchestrat" in _run_hook_cli("session-start", start, cwd=tmp_path, home=tmp_path).stdout
+    helper = _run_hook_cli("session-start", start, cwd=tmp_path, home=tmp_path, env_extra={"FIRSTWRIGHT_ROLE": "surgeon-reviewer"})
+    assert json.loads(helper.stdout) == {}

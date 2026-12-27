@@ -3,11 +3,13 @@
 
 - Translates Codex PreToolUse payloads (Bash, exec_command, apply_patch, edit/write)
   into guard_core.NormalizedEvent(host="codex").
+- Limits a firstwright subagent, and every call of a session that was started with FIRSTWRIGHT_ROLE.
+  A firstwright subagent inside such a session needs a yes from both roles.
 - Zero disk writes, except to record that it blocked an open setup probe (guard_probe.py).
 - Idempotent when fired twice on the same tool call.
 - Never emits "ask" (Codex treats "ask" as allow).
 - Always exits 0 with explicit permissionDecision="deny" on malformed input or errors
-  for subagent calls (live-verified: Codex fails open on non-zero hook exit).
+  for subagent and role-session calls (live-verified: Codex fails open on non-zero hook exit).
 """
 
 from __future__ import annotations
@@ -46,6 +48,15 @@ def resolve_role(agent_type: object, roles: dict) -> str | None:
             cand = raw[len(prefix):]
             return cand if cand in roles else None
     return None
+
+
+def session_role(roles: dict) -> tuple[str | None, str]:
+    """(role, problem) of a whole `codex exec` session that firstwright started as one helper, from FIRSTWRIGHT_ROLE."""
+    named = os.environ.get("FIRSTWRIGHT_ROLE", "").strip()
+    if not named:
+        return None, ""
+    role = named.removeprefix(CODEX_ROLE_PREFIX)
+    return (role, "") if role in roles else (None, f"unknown FIRSTWRIGHT_ROLE {named!r}")
 
 
 def extract_patch_paths(patch_text: str) -> tuple[str, ...]:
@@ -153,39 +164,45 @@ def normalize_event(payload: dict, role: str) -> guard_core.NormalizedEvent:
     )
 
 
+def _problem(payload: dict, role: str, roles: dict) -> str:
+    """Why this role may not make this call, or empty."""
+    if not payload.get("tool_name"):
+        return f"{role} made a call without a tool name."
+    event = normalize_event(payload, role)
+    if event.tool_kind == "shell" and not event.command.strip():
+        return f"{role} cannot run a shell tool with no readable command."
+    if event.tool_kind == "shell" and _is_interactive_shell_launch(event.command):
+        return "interactive shells/REPLs are blocked for firstwright roles in Codex because write_stdin bypasses PreToolUse hooks."
+    if event.tool_kind == "edit" and payload.get("tool_name") == "apply_patch" and not event.paths:
+        # Fail closed on unreadable apply_patch unless role is explicitly allowed all edits? Still block if mode != allow.
+        mode = (roles[role].get("guard") or {}).get("Edit", "deny")
+        if mode != "allow":
+            return f"{role} cannot apply patch with no parseable target paths."
+    decision = guard_core.decide(event, roles=roles)
+    return "" if decision.allowed else decision.reason
+
+
 def evaluate_payload(raw: str) -> tuple[bool, str]:
     """Pure evaluation returning (allowed, reason); never raises."""
     try:
         payload = json.loads(raw)
     except ValueError:
-        if _CLAIMS_SUBAGENT.search(raw):
-            return False, "firstwright guard: malformed Codex hook input for a subagent."
-        return True, ""
-
+        payload = None
     if not isinstance(payload, dict):
+        if _CLAIMS_SUBAGENT.search(raw) or os.environ.get("FIRSTWRIGHT_ROLE", "").strip():
+            return False, "firstwright guard: malformed Codex hook input for a firstwright role."
         return True, ""
 
     try:
         roles = fwlib.load_roles()["roles"]
-        role = resolve_role(payload.get("agent_type"), roles)
-        if not role:
-            return True, ""
-
-        event = normalize_event(payload, role)
-        if event.tool_kind == "shell" and _is_interactive_shell_launch(event.command):
-            return (
-                False,
-                "firstwright guard: BLOCKED: interactive shells/REPLs are blocked in Codex subagents because write_stdin bypasses PreToolUse hooks.",
-            )
-        if event.tool_kind == "edit" and payload.get("tool_name") == "apply_patch" and not event.paths:
-            # Fail closed on unreadable apply_patch unless role is explicitly allowed all edits? Still block if mode != allow.
-            mode = (roles[role].get("guard") or {}).get("Edit", "deny")
-            if mode != "allow":
-                return False, f"firstwright guard: BLOCKED: {role} cannot apply patch with no parseable target paths."
-
-        decision = guard_core.decide(event, roles=roles)
-        if not decision.allowed:
-            return False, f"firstwright guard: BLOCKED: {decision.reason}"
+        of_session, problem = session_role(roles)
+        if problem:
+            return False, f"firstwright guard: BLOCKED: {problem}."
+        # Both apply, so an agent that a role session starts never gets wider limits than the session.
+        for role in dict.fromkeys((of_session, resolve_role(payload.get("agent_type"), roles))):
+            problem = _problem(payload, role, roles) if role else ""
+            if problem:
+                return False, f"firstwright guard: BLOCKED: {problem}"
         return True, ""
     except Exception as exc:  # noqa: BLE001 - Codex fails open on non-zero exit, so emit explicit deny
         return False, f"firstwright guard error (failed closed): {exc}"

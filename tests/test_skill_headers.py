@@ -82,7 +82,7 @@ def test_header_rule_needs_both_keys_on_single_lines(text):
     assert _header_problems(text)
 
 
-CLAUDE_ONLY = [f"firstwright/skills/{name}" for name in ("setup", "doctor", "skills")]
+CLAUDE_ONLY = [f"firstwright/skills/{name}" for name in ("setup", "doctor", "skills", "fleet")]
 CLAUDE_ONLY += [f"firstwright-{tracker}/skills/tracker" for tracker in ("mintask", "github")]
 
 

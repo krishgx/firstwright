@@ -88,7 +88,8 @@ RULES = [
     *(f"gh api repos/a/b {option}" for option in (
         "-f a=b", "-F a=b", "--field a=b", "--raw-field a=b", "--input a.json", "-X POST", "-X PUT", "-X PATCH", "-X DELETE",
     )),
-    "claude -p hi", "claude plugin install a", "claude mcp add a b",
+    "claude -p hi", "codex exec hi", "python3 -m run_helper developer --brief b.txt", "python3 plugins/firstwright/scripts/fleet.py set developer x", "codex -m x exec hi", "agy -p hi", "python3 plugins/firstwright/scripts/run_helper.py developer --brief b.txt",
+    "claude plugin install a", "claude mcp add a b",
     # deletes, and writes to a source file
     "rm -rf /", "rm -rf $HOME", "rm -rf ..", "rm -rf ../a", "rm -rf ~/project", "rm src/app.py", "rmdir src/app.py", "mv src/app.py dist/a",
     "cp README.md src/app.py", "cp -t src README.md", "tee src/app.py", "touch src/app.py", "mkdir src/new", "ln -s a src/b", "chmod +x src/app.py",
@@ -220,7 +221,7 @@ PATHS = [
     # a worktree in a worktree, another spelling, and links
     f"{WORKTREES[0]}/.claude/worktrees/none/src/app.py", ".GIT/config", *LINKS, "src/out/app.py",
     # what belongs to firstwright and to each tool, in the project and in the user's home
-    ".agents/agents/a.md", ".agents/mcp_config.json", ".agents/plugins/firstwright/x.py", ".codex/config.toml", ".codex/agents/a.toml", ".codex/plugins/a",
+    ".agents/agents/a.md", "_agents/hooks.json", ".agent/plugins.json", ".agents/mcp_config.json", ".agents/plugins/firstwright/x.py", ".codex/config.toml", ".codex/agents/a.toml", ".codex/plugins/a",
     "~/.claude/settings.json", "~/.claude.json", "~/.config/firstwright/policy.md", "~/.gemini/config/hooks.json", "~/plugin/scripts/guard.py",
     *(f"~/.codex/{name}" for name in ("hooks.json", "config.toml", "agents/a.toml", "plugins/a")),
 ]
@@ -231,5 +232,5 @@ def all_cases() -> list[tuple[str, str]]:
     """Every case once: ("shell", command), ("edit", path) or ("write", path). An empty path is an edit whose path is missing."""
     commands = [way.replace("CMD", command) for way in WAYS + HEREDOCS for command in BLOCKED] + RULES
     commands += [command.replace("PATH", path) for command in PATH_COMMANDS for path in PATHS]
-    commands += ["ls", "git status", "git log --oneline # git push", "python3 -m pytest -q", "npm install x", "ruff check --fix ."]
+    commands += ["ls", "git status", "git log --oneline # git push", "python3 -m pytest -q", "codex --version", "python3 plugins/firstwright/scripts/fleet.py show", "agy plugin validate .", "python3 -m pytest tests/test_run_helper.py", "python3 -m py_compile plugins/firstwright/scripts/run_helper.py", "npm install x", "ruff check --fix ."]
     return [("shell", command) for command in commands] + [(kind, path) for kind in ("edit", "write") for path in [*PATHS, ""]]

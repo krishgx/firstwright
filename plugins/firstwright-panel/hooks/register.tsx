@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Core, Doctor, DoctorCheck, Editor, Fleet, Said, Scope, Setting, Settings, Slots } from '../types'
+import type { Core, Doctor, DoctorCheck, Editor, Fleet, FleetLine, ModelOffer, Said, Scope, Setting, Settings, Slots } from '../types'
 
 // /firstwright: one pane over the firstwright core plugin's scripts.
 // Every value shown and every action comes from a core script run directly via python3
@@ -14,6 +14,7 @@ const CORE_ID = 'firstwright@firstwright'
 const TOO_OLD = 'Update the firstwright plugin to 0.8.0 or newer.'
 
 // What a line of fleet.conf can say (fleet.py checks it again and refuses anything else).
+const TOOLS = ['claude', 'codex', 'antigravity']
 const MODELS = ['opus', 'sonnet', 'haiku', 'fable', 'session', 'default']
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'default']
 /** Settings that count only in the user's own file; settings.py refuses them in a project. */
@@ -29,7 +30,7 @@ const busy = atom({ plugin: 'firstwright-panel', key: 'busy' } as const, false)
 const editor = atom({ plugin: 'firstwright-panel', key: 'editor' } as const, null as Editor)
 
 // Form controls own their arrow keys; every other key is a row the arrows walk.
-const FORM = new Set(['slot-skill', 'slot-scope', 'fleet-pick', 'fleet-model', 'fleet-effort', 'set-value', 'set-scope'])
+const FORM = new Set(['slot-skill', 'slot-scope', 'fleet-pick', 'fleet-tool', 'fleet-model', 'fleet-effort', 'set-value', 'set-scope'])
 let order: string[] = []
 let focused = ''
 // The person's home folder, shown as `~`; read when the pane opens.
@@ -208,20 +209,55 @@ async function usePreset($: $T, preset: string) {
   })
 }
 
+/** Opens the editor of a helper on `tool`, or moves the open one to it; another tool is then asked for its models. */
+async function editHelper($: $T, helper: string, line: FleetLine | undefined, tool: string, moved = false) {
+  const set = lineParts(line)
+  const own = set.tool === tool ? set : { model: '', effort: '' }
+  const known = (value: string, all: string[]) => (all.includes(value) ? value : 'default')
+  // Another tool needs a model name; without one the first of its list is taken.
+  const named = own.model.toLowerCase() === 'default' ? '' : own.model
+  const open: Editor = {
+    kind: 'helper', helper, tool, offered: null, problem: '',
+    model: tool === 'claude' ? known(own.model.toLowerCase(), MODELS) : named, effort: tool === 'claude' ? known(own.effort, EFFORTS) : own.effort || 'default',
+  }
+  if (!moved) await openEditor($, open, 'fleet-tool')
+  else {
+    await update($, editor, () => open)
+    if (tool === 'claude') await focus($, 'fleet-model')
+  }
+  const root = (await read($, core)).root
+  if (tool === 'claude' || !root) return
+  const r = await script($, root, 'fleet.py', ['models', tool, '--json'])
+  const res = parse<{ ok: boolean; models?: ModelOffer[]; errors?: string[] }>(r)
+  const offered = res?.ok && res.models?.length ? res.models : null
+  const old = /invalid choice: '?models/.test(r.stderr)
+  const problem = offered ? '' : old ? 'Update the firstwright plugin to use this tool.' : res?.errors?.join(' ') || firstError(r)
+  let mine = false // the person may have moved on while the tool was asked
+  await update($, editor, x => {
+    mine = x?.kind === 'helper' && x.helper === helper && x.tool === tool && !x.offered
+    return mine && x?.kind === 'helper' ? { ...x, offered, problem, model: x.model || offered?.[0]?.model || '' } : x
+  })
+  if (mine && moved && offered && focused === 'fleet-tool') await focus($, 'fleet-model')
+}
+
 async function saveHelper($: $T) {
   const [c, e] = await Promise.all([read($, core), read($, editor)])
   const root = c.root
   if (!root || e?.kind !== 'helper') return
   const at = `fleet:helper:${e.helper}`
+  const value = [e.tool, e.model, ...(e.tool === 'antigravity' ? [] : [e.effort])].join(', ')
   await act($, at, async () => {
-    const { reply, refusal } = await save($, root, 'fleet.py', ['set', e.helper, `claude, ${e.model}, ${e.effort}`, '--json'])
+    const { reply, refusal } = await save($, root, 'fleet.py', ['set', e.helper, value, '--json'])
     if (!reply) return refusal
     const now = reply as Fleet
     await closeEditor($, at)
     void reload($, root)
     const helper = now.helpers[e.helper]
     const line = now.presets[now.preset ?? '']?.[e.helper]
-    return `✔ ${e.helper} now runs on ${helper?.model}, ${helper?.effort}${line ? `, saved in ${now.files[line.scope]}` : ''}`
+    const runs = e.tool === 'claude' ? `now runs on ${helper?.model}, ${helper?.effort}` : `is now set to ${value}`
+    const next = e.tool === 'claude' ? '' : '. Start a new session, so that the main session knows how to reach it'
+    const notes = (now.unchecked ?? []).map(note => `\n▲ ${note}`).join('')
+    return `✔ ${e.helper} ${runs}${line ? `, saved in ${now.files[line.scope]}` : ''}${next}${notes}`
   })
 }
 
@@ -305,6 +341,19 @@ async function openPane($: $T) {
 }
 
 // ------------------------------------------------------------------ the scripts' values as text
+
+/** A line of fleet.conf in its parts; the tool is '' when the line names one that is not offered. */
+function lineParts(line?: FleetLine) {
+  const [tool = '', model = '', effort = ''] = (line?.value ?? 'claude').split(',').map(part => part.trim())
+  return { tool: TOOLS.find(t => t === tool.toLowerCase()) ?? '', model, effort: effort.toLowerCase() }
+}
+
+/** What a helper on another tool is set to; null for Claude, also when the line names no model. */
+function elsewhere(line?: FleetLine): { tool: string; rest: string } | null {
+  const { tool, model, effort } = lineParts(line)
+  if (!tool || tool === 'claude' || !model || model.toLowerCase() === 'default') return null
+  return { tool, rest: tool === 'codex' && effort && effort !== 'default' ? `${model}  ${effort}` : model }
+}
 
 const nameOf = (s: Setting) => `${s.section}.${s.key}`
 
@@ -472,7 +521,7 @@ export const register: Register = on => {
     let placed = false
     const message = (width: number) =>
       m.text.split('\n').flatMap((line, i) =>
-        para(`status:${i}`, line, width, { color: m.text.startsWith('✔') ? 'success' : m.text.startsWith('✖') ? 'error' : undefined }))
+        para(`status:${i}`, line, width, { color: line.startsWith('▲') ? 'warning' : m.text.startsWith('✔') ? 'success' : m.text.startsWith('✖') ? 'error' : undefined }))
     const outcome = (key: string) => {
       if (!m.text || m.at !== key) return null
       placed = true
@@ -532,30 +581,52 @@ export const register: Register = on => {
           continue
         }
         const line = f.presets[active]?.[helper]
-        fleetRows.push(row(key, text, runs.in_preset ? '' : 'not in the preset', () => {
-          const [, model = '', effort = ''] = (line?.value ?? '').toLowerCase().split(',').map(part => part.trim())
-          const known = (value: string, all: string[]) => (all.includes(value) ? value : 'default')
-          return openEditor($, { kind: 'helper', helper, model: known(model, MODELS), effort: known(effort, EFFORTS) }, 'fleet-model')
-        }))
+        const there = elsewhere(line)
+        const whole = there ? `  ${helper.padEnd(11)}${there.tool}  ${there.rest}` : text
+        const edit = () => editHelper($, helper, line, lineParts(line).tool || 'claude')
+        // Where it does not fit, the model goes on a line below, because its end can hold the effort.
+        fleetRows.push(there && whole.length > rowW
+          ? row(key, `  ${helper.padEnd(11)}${there.tool}`, there.rest, edit)
+          : row(key, whole, runs.in_preset ? '' : 'not in the preset', edit))
         if (ed?.kind === 'helper' && ed.helper === helper) {
           const put = (p: { model?: string; effort?: string }) => update($, editor, x => (x?.kind === 'helper' ? { ...x, ...p } : x))
-          const same = (all: string[]) => all.map(v => ({ value: v, label: v }))
+          const claude = ed.tool === 'claude'
+          const effortsOf = (model: string) => {
+            const listed = ed.offered?.find(o => o.model === model)?.efforts
+            return claude || !listed ? EFFORTS : [...listed.filter(v => v !== 'default'), 'default']
+          }
+          // The value of the line stays in the list, also when the tool does not offer it any more.
+          const choices = (all: string[], now: string) =>
+            (all.includes(now) ? all : [now, ...all]).map(v => ({ value: v, label: midClip(v, wide ? 40 : cols - 20) }))
+          const models = claude ? MODELS : ed.offered?.map(o => o.model)
+          const takeModel = (v: string) => {
+            const effort = effortsOf(v).includes(ed.effort) ? ed.effort : 'default'
+            void put({ model: v, effort }).then(() => focus($, ed.tool === 'antigravity' ? 'fleet-save' : 'fleet-effort'))
+          }
           fleetRows.push(editorBox(key,
             [
-              field('fleet-model', 'Model',
-                <Select key="fleet-model" value={ed.model} options={same(MODELS)}
-                  onSelect={v => void put({ model: v }).then(() => focus($, 'fleet-effort'))} />),
-              field('fleet-effort', 'Effort',
-                <Select key="fleet-effort" value={ed.effort} options={same(EFFORTS)}
-                  onSelect={v => void put({ effort: v }).then(() => focus($, 'fleet-save'))} />),
+              field('fleet-tool', 'Tool',
+                <Select key="fleet-tool" value={ed.tool} options={TOOLS.map(v => ({ value: v, label: v }))}
+                  onSelect={v => guard(() => editHelper($, helper, line, v, true))()} />),
+              field('fleet-model', 'Model', models
+                ? <Select key="fleet-model" value={ed.model} options={choices(models, ed.model)} onSelect={takeModel} />
+                : ed.problem
+                  ? <Text color="warning" wrap="wrap">{tilde(ed.problem)}</Text>
+                  : <Text dimColor wrap="wrap">{`Asking ${ed.tool} for its models…`}</Text>),
+              models && ed.tool !== 'antigravity'
+                ? field('fleet-effort', 'Effort',
+                    <Select key="fleet-effort" value={ed.effort} options={choices(effortsOf(ed.model), ed.effort)}
+                      onSelect={v => void put({ effort: v }).then(() => focus($, 'fleet-save'))} />)
+                : null,
             ],
             [
-              button('fleet-save', 'Save', () => saveHelper($), { primary: true }),
+              ...(models ? [button('fleet-save', 'Save', () => saveHelper($), { primary: true })] : []),
               button('fleet-cancel', 'Cancel', () => closeEditor($, key)),
             ],
             [
               line ? `Now: ${line.value} (${f.files[line.scope]}, line ${line.line}).` : `Not in the preset ${active} yet; Save adds it.`,
-              'session is the model of the main session, default is the built-in one.',
+              claude ? 'session is the model of the main session, default is the built-in one.'
+                : ed.tool === 'codex' ? "default is the model's own effort." : 'The effort is in the model name.',
             ]))
         }
         fleetRows.push(outcome(key))
@@ -570,7 +641,7 @@ export const register: Register = on => {
     }
     const fleet = (
       <Box flexDirection="column">
-        {heading('Fleet', 'model and effort of each helper; a change counts from the next helper')}
+        {heading('Fleet', 'tool, model and effort of each helper; a change counts from the next helper')}
         {problems('fleet', f ? f.problems : c.fleetProblem ? [c.fleetProblem] : [])}
         {f ? <Box flexDirection="column" paddingLeft={2}>{fleetRows}</Box> : c.fleetProblem ? null : <Text dimColor>  Not available.</Text>}
       </Box>

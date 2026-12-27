@@ -203,6 +203,8 @@ It does not limit your main session or agents that are not firstwright's.
 | `security-reviewer` (optional) | Reviews changes to auth, secrets, payments and dependencies | Nothing | Sonnet | 35 |
 
 Models and turn limits apply in Claude Code, where [fleet presets](docs/configuration.md#fleet-presets) can set another model and effort for each role, such as your session's own model.
+A preset can also send a role to Codex or Antigravity while your main session stays in Claude Code, for example a developer in Codex and a reviewer in Claude.
+The role keeps its limits there, and Claude does the job when that tool is not ready.
 In Codex and Antigravity the same roles have an `fw-` prefix, such as `fw-surgeon-reviewer`.
 
 ## Skills
@@ -239,6 +241,7 @@ The twelve workflow skills work in every tool.
 | `setup` | Claude Code | Walks you through the settings and writes the files for them |
 | `doctor` | Claude Code | Checks the version, Python, hooks, policy and settings |
 | `skills` | Claude Code | Changes which skill each role loads |
+| `fleet` | Claude Code | Shows, builds or switches your team by chatting: the tool, model and effort of each role |
 | `firstwright-setup` | Every other tool | Finishes the installation, tests the guard in Codex, and helps you remove firstwright |
 
 ## Make it yours
@@ -254,7 +257,8 @@ Every default has an override, and your settings survive updates.
 - **Settings.**
   One readable text file, `firstwright.conf`, holds the ticket tracker, the optional roles, the guard, worktrees, reminders, and the skill each role uses.
 - **Fleet presets.**
-  Set the model and effort of each role in a second text file, `fleet.conf`, and switch between presets by changing one line.
+  Set the tool, model and effort of each role in a second text file, `fleet.conf`, and switch between presets by changing one line.
+  Or say what you want, such as "make a cheap team with Codex as the developer", and `/firstwright:fleet` writes the preset after your yes.
 
 Both files can live in `~/.config/firstwright/` for all your projects and in `.firstwright/` for one project, which wins.
 `/firstwright:setup` writes them for you, and takes over settings you saved in an older version.
@@ -285,9 +289,9 @@ Until you do, tickets are Markdown files in `.firstwright/tickets/`.
 <summary>What the panel looks like (shortened)</summary>
 
 ```text
-firstwright 0.8.2  ✔ doctor clear
+firstwright 0.9.0  ✔ doctor clear
 
-Fleet  model and effort of each helper; a change counts from the next helper
+Fleet  tool, model and effort of each helper; a change counts from the next helper
     preset     balanced
     developer  opus     medium
     reviewer   opus     high
@@ -335,6 +339,7 @@ It checks only firstwright's five roles and leaves every other agent alone.
 **Does anything leave my machine?**
 firstwright itself makes no network calls.
 Your agents talk to your model provider as usual, and the tracker add-ons use your own `mt` or `gh` command.
+A role that a preset sends to Codex or Antigravity sends its task and the code it reads to that tool's provider.
 
 **Something seems off. Where do I look?**
 In Claude Code, run `/firstwright:doctor`.

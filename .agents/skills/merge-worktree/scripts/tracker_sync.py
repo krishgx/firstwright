@@ -28,12 +28,16 @@ def _utc_stamp():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def tracker_script():
-    """Path to the active tracker script implementing trackers/contract.md, or None."""
+def tracker_script(add_ons=True):
+    """Path to the active tracker script implementing trackers/contract.md, or None.
+
+    Outside Claude Code tickets are Markdown files whatever the settings say, so the other hooks pass add_ons=False.
+    """
     override = os.environ.get("FIRSTWRIGHT_TRACKER_SCRIPT")
     if override and Path(override).is_file():
         return Path(override)
-    tracker = fwlib.option("tracker")
+    portable = not (fwlib.plugin_root() / "roles.json").is_file()  # a skill copied on its own, for other tools
+    tracker = fwlib.option("tracker") if add_ons and not portable else "none"
     if tracker == "none":
         script = fwlib.plugin_root() / "scripts" / "tracker_none.py"
         return script if script.is_file() and (fwlib.project_folder() / "tickets").is_dir() else None
@@ -126,12 +130,12 @@ def _reopen_parent_if_bug(script, ref, ticket, texts):
     return False
 
 
-def on_subagent_start(payload):
+def on_subagent_start(payload, add_ons=True):
     """Move ticket to in_progress on SubagentStart and reopen bug parent tickets if needed."""
     try:
         if not isinstance(payload, dict):
             return False
-        script = tracker_script()
+        script = tracker_script(add_ons)
         if not script:
             return False
         texts = [
@@ -203,12 +207,12 @@ def _inspect_agent_stop(payload):
     return False, "completed"
 
 
-def on_subagent_stop(payload):
+def on_subagent_stop(payload, add_ons=True):
     """Record timestamped exit or cap-stop note on SubagentStop; fails open without a ticket ref."""
     try:
         if not isinstance(payload, dict):
             return False
-        script = tracker_script()
+        script = tracker_script(add_ons)
         if not script:
             return False
         state = _load_state()

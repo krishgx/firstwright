@@ -1,7 +1,9 @@
 """PreToolUse (Agent): give a firstwright agent the model and effort of the active fleet preset.
 
 An agent that the preset does not name runs on the session model when the `model` option is
-"session", else on its own. A mistake in fleet.conf that concerns the agent is told to the user.
+"session", else on its own. An agent set to another tool is started here only as the fallback:
+it keeps its built-in Claude model, and the user is told. So is a mistake in fleet.conf that
+concerns the agent.
 
 The session model comes from the last main-session assistant `message.model` or
 `model` attachment (`identity.modelId`) in the transcript, which follows `/model`
@@ -90,10 +92,17 @@ def main():
         if role is None:
             return 0
         crew = fleet.load()
-        changes = {}
-        if choice := crew.helpers.get(role):
+        changes, told = {}, fleet.messages(crew, role)
+        if there := fleet.outside(crew, role):  # the fallback, for example after run_helper.py ended with 3
+            runs_on = tool_input.get("model") or "its built-in model"
+            told.append(
+                f"firstwright: preset `{crew.preset}` sets the {fleet.names()[role]} to {there.provider},"
+                f" but it runs in Claude now, on {runs_on}."
+            )
+        elif choice := crew.helpers.get(role):
             # What the main session passes itself wins over the preset, each on its own.
-            changes = {k: v for k, v in choice._asdict().items() if v and not tool_input.get(k)}
+            given = {"model": choice.model, "effort": choice.effort}
+            changes = {k: v for k, v in given.items() if v and not tool_input.get(k)}
         elif fwlib.option("model") == "session":
             changes = {"model": "session"}
         if changes.get("model") == "session":
@@ -102,7 +111,7 @@ def main():
             )
             if not changes["model"]:
                 del changes["model"]
-        message = "\n".join(fleet.messages(crew, role))
+        message = "\n".join(told)
         if changes:
             fwlib.emit_updated_input({**tool_input, **changes}, message)
         elif message:

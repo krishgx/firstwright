@@ -71,6 +71,18 @@ const BUILT_IN: Record<string, [string, string]> = {
   security: ['sonnet', 'high'],
 }
 
+/** `fleet.py models`; the last effort of gpt-6-sol is one that Claude does not have. */
+const OFFERED: Record<string, unknown[]> = {
+  codex: [
+    { model: 'gpt-6-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'ultra'] },
+    { model: 'gpt-6-luna', efforts: ['low', 'high'] },
+  ],
+  antigravity: [
+    { model: 'gemini-4-neon-low', name: 'Gemini 4 Neon (Low)' },
+    { model: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+  ],
+}
+
 type Presets = Record<string, Record<string, string>>
 const PRESETS: Presets = {
   balanced: { developer: 'claude, opus, medium', reviewer: 'claude, opus', tester: 'claude, sonnet, medium', designer: 'claude, opus, high' },
@@ -80,7 +92,8 @@ const PRESETS: Presets = {
 function fleetShow(preset: string | null, presets: Presets, problems: string[]) {
   const helpers = Object.fromEntries(Object.entries(BUILT_IN).map(([name, [model, effort]]) => {
     const line = preset ? presets[preset]?.[name] : undefined
-    const [, m, e] = (line ?? '').split(',').map(part => part.trim())
+    // For a helper on another tool the script gives the Claude fallback here.
+    const [, m, e] = (line?.startsWith('claude') ? line : '').split(',').map(part => part.trim())
     return [name, { model: m && m !== 'default' ? m : model, effort: e && e !== 'default' ? e : effort, in_preset: Boolean(line) }]
   }))
   const lines = Object.fromEntries(Object.entries(presets).map(([name, entries]) => [
@@ -120,6 +133,12 @@ type Opts = {
   refuse?: string
   /** The user's own extra skills that a project choice leaves out. */
   leftOut?: string[]
+  /** Why another tool gives no list of models. */
+  noModels?: string
+  /** Holds back the list of models until this is done. */
+  wait?: Promise<void>
+  /** What `set` says about models that it could not check. */
+  unchecked?: string[]
   /** A core from before fleet.py and settings.py. */
   old?: boolean
 }
@@ -163,8 +182,15 @@ function engine(on: any, calls: string[][], o: Opts = {}) {
         presets = structuredCopy(PRESETS)
         return text(`Wrote ${USER}/fleet.conf. Edit it at any time.\n`)
       }
+      if (args[0] === 'models') {
+        const answer = o.noModels ? reply({ ok: false, errors: [o.noModels] }, 1) : reply({ ok: true, models: OFFERED[args[1]!] })
+        return o.wait ? o.wait.then(() => answer) : answer
+      }
       if (args[0] === 'use') preset = args[1] === 'default' ? null : args[1]!
-      if (args[0] === 'set') presets[preset!]![args[1]!] = args[2]!
+      if (args[0] === 'set') {
+        presets[preset!]![args[1]!] = args[2]!
+        if (o.unchecked) return reply({ ...fleetShow(preset, presets, []), unchecked: o.unchecked })
+      }
       return reply(fleetShow(preset, presets, o.fleetProblems ?? []))
     }
     if (name === 'settings.py') {
@@ -279,10 +305,145 @@ test('a helper editor starts on its own line and saves model and effort', async 
 })
 
 test('a line the panel cannot offer is shown before it is replaced', async ($, on) => {
-  const ui = await open($, on, [], { presets: { balanced: { developer: 'codex, gpt-5, high' } } })
+  const ui = await open($, on, [], { presets: { balanced: { developer: 'gemini, gpt-5, high' } } })
   await ui.press({ key: 'fleet:helper:developer' })
+  expect((await ui.find({ key: 'fleet-tool' })).props.value).toBe('claude')
   expect((await ui.find({ key: 'fleet-model' })).props.value).toBe('default')
-  await has(ui, /codex, gpt-5, high/)
+  await has(ui, /gemini, gpt-5, high/)
+  await ui.unmount()
+})
+
+const MIXED: Presets = { balanced: { developer: 'codex, gpt-6-luna, high', reviewer: 'claude, opus, high', security: 'antigravity, gemini-4-neon-high' } }
+const fleetCall = (...args: string[]) => ['python3', `${CORE}/scripts/fleet.py`, ...args, '--json']
+
+test('the rows show the tool that a helper is set to, and Claude rows stay as they are', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls, { presets: MIXED })
+  expect(await textOf(ui, 'fleet:helper:developer')).toMatch(/^\s+developer\s+codex\s+gpt-6-luna\s+high\s*$/)
+  expect(await textOf(ui, 'fleet:helper:security')).toMatch(/^\s+security\s+antigravity\s+gemini-4-neon-high\s*$/)
+  expect(await textOf(ui, 'fleet:helper:reviewer')).toMatch(/^\s+reviewer\s+opus\s+high\s*$/)
+  // Another tool is only asked for its models when its editor needs them.
+  expect(calls.some(c => c.includes('models'))).toBe(false)
+  await ui.unmount()
+})
+
+test('a helper moves to Codex with a model and effort from its list', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls)
+  await ui.press({ key: 'fleet:helper:developer' })
+  expect(await options(ui, 'fleet-tool')).toEqual(['claude', 'codex', 'antigravity'])
+  expect((await ui.find({ key: 'fleet-tool' })).props.value).toBe('claude')
+  await ui.select({ key: 'fleet-tool', value: 'codex' })
+  expect(calls).toContainEqual(fleetCall('models', 'codex'))
+  expect(await options(ui, 'fleet-model')).toEqual(['gpt-6-sol', 'gpt-6-luna'])
+  expect(await options(ui, 'fleet-effort')).toEqual(['low', 'medium', 'high', 'xhigh', 'ultra', 'default'])
+  await ui.select({ key: 'fleet-effort', value: 'xhigh' })
+  await ui.select({ key: 'fleet-model', value: 'gpt-6-luna' })
+  // This model has no xhigh, so the effort does not stay on it.
+  expect(await options(ui, 'fleet-effort')).toEqual(['low', 'high', 'default'])
+  expect((await ui.find({ key: 'fleet-effort' })).props.value).toBe('default')
+  await ui.select({ key: 'fleet-effort', value: 'high' })
+  await ui.press({ key: 'fleet-save' })
+  expect(calls).toContainEqual(fleetCall('set', 'developer', 'codex, gpt-6-luna, high'))
+  expect(await textOf(ui, 'fleet:helper:developer')).toMatch(/codex\s+gpt-6-luna\s+high/)
+  await has(ui, /✔ developer is now set to codex, gpt-6-luna, high.*fleet\.conf.*Start a new session/)
+  await ui.unmount()
+})
+
+test('an effort that only the other tool has stays when the line is saved again', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls, { presets: { balanced: { developer: 'codex, gpt-6-sol, ultra' } } })
+  await ui.press({ key: 'fleet:helper:developer' })
+  expect((await ui.find({ key: 'fleet-effort' })).props.value).toBe('ultra')
+  await ui.press({ key: 'fleet-save' })
+  expect(calls).toContainEqual(fleetCall('set', 'developer', 'codex, gpt-6-sol, ultra'))
+  await ui.unmount()
+})
+
+test('an Antigravity helper has no effort field and is saved without one', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls)
+  await ui.press({ key: 'fleet:helper:tester' })
+  await ui.select({ key: 'fleet-tool', value: 'antigravity' })
+  expect(calls).toContainEqual(fleetCall('models', 'antigravity'))
+  expect(await ui.find({ key: 'fleet-effort' })).toBeUndefined()
+  await has(ui, /effort is in the model name/)
+  await ui.select({ key: 'fleet-model', value: 'gemini-4-neon-high' })
+  await ui.press({ key: 'fleet-save' })
+  expect(calls).toContainEqual(fleetCall('set', 'tester', 'antigravity, gemini-4-neon-high'))
+  await ui.unmount()
+})
+
+test('a Codex line opens on its present values, keeps its tool, and can go back to Claude', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls, { presets: MIXED })
+  await ui.press({ key: 'fleet:helper:developer' })
+  const values = async () => Promise.all(['fleet-tool', 'fleet-model', 'fleet-effort'].map(async key => (await ui.find({ key })).props.value))
+  expect(await values()).toEqual(['codex', 'gpt-6-luna', 'high'])
+  await ui.select({ key: 'fleet-effort', value: 'low' })
+  await ui.press({ key: 'fleet-save' })
+  expect(calls).toContainEqual(fleetCall('set', 'developer', 'codex, gpt-6-luna, low'))
+
+  await ui.press({ key: 'fleet:helper:developer' })
+  await ui.select({ key: 'fleet-tool', value: 'claude' })
+  expect(await values()).toEqual(['claude', 'default', 'default'])
+  // Back on the tool of the line: its values are there again.
+  await ui.select({ key: 'fleet-tool', value: 'codex' })
+  expect(await values()).toEqual(['codex', 'gpt-6-luna', 'low'])
+  await ui.select({ key: 'fleet-tool', value: 'claude' })
+  await ui.select({ key: 'fleet-model', value: 'opus' })
+  await ui.press({ key: 'fleet-save' })
+  expect(calls).toContainEqual(fleetCall('set', 'developer', 'claude, opus, default'))
+  expect(await textOf(ui, 'fleet:helper:developer')).toMatch(/developer\s+opus\s+medium\s*$/)
+  await ui.unmount()
+})
+
+test('a line with a model that the tool no longer lists still shows it', async ($, on) => {
+  const ui = await open($, on, [], { presets: { balanced: { developer: 'codex, gpt-5-old, max' } } })
+  await ui.press({ key: 'fleet:helper:developer' })
+  expect(await options(ui, 'fleet-model')).toEqual(['gpt-5-old', 'gpt-6-sol', 'gpt-6-luna'])
+  expect((await ui.find({ key: 'fleet-model' })).props.value).toBe('gpt-5-old')
+  expect((await ui.find({ key: 'fleet-effort' })).props.value).toBe('max')
+  await ui.unmount()
+})
+
+test('without a model list the reason is shown, saving is not offered, and Cancel works', async ($, on) => {
+  const calls: string[][] = []
+  const ui = await open($, on, calls, { noModels: '`codex` was not found.' })
+  await ui.press({ key: 'fleet:helper:developer' })
+  await ui.select({ key: 'fleet-tool', value: 'codex' })
+  await has(ui, /`codex` was not found\./)
+  for (const key of ['fleet-model', 'fleet-effort', 'fleet-save']) expect(await ui.find({ key })).toBeUndefined()
+  await ui.press({ key: 'fleet-cancel' })
+  expect(await ui.find({ key: 'fleet-tool' })).toBeUndefined()
+  expect(calls.some(c => c.includes('set'))).toBe(false)
+  await ui.unmount()
+})
+
+test('while a model list loads the editor says so, and a late list changes nothing', async ($, on) => {
+  let answer = () => {}
+  const wait = new Promise<void>(done => { answer = done })
+  const ui = await open($, on, [], { wait })
+  await ui.press({ key: 'fleet:helper:developer' })
+  await ui.select({ key: 'fleet-tool', value: 'codex' })
+  await has(ui, /Asking codex for its models/)
+  expect(await ui.find({ key: 'fleet-save' })).toBeUndefined()
+  await ui.select({ key: 'fleet-tool', value: 'claude' })
+  answer()
+  await wait
+  expect(await options(ui, 'fleet-model')).toEqual(['opus', 'sonnet', 'haiku', 'fable', 'session', 'default'])
+  expect(await ui.find({ key: 'fleet-save' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a model that could not be checked is saved with the notice of the script', async ($, on) => {
+  const unchecked = ["the model 'gpt-6-luna' is unchecked: `codex debug models` took longer than 20 seconds."]
+  const ui = await open($, on, [], { presets: MIXED, unchecked })
+  await ui.press({ key: 'fleet:helper:developer' })
+  await ui.press({ key: 'fleet-save' })
+  const text = (await allText(ui)).replace(/\s+/g, ' ')
+  expect(text).toContain('✔ developer is now set to codex, gpt-6-luna, high')
+  expect(text).toContain(`▲ ${unchecked[0]}`)
   await ui.unmount()
 })
 
@@ -506,6 +667,24 @@ for (const cols of [120, 80, 40]) {
     expect(await textOf(ui, 'fleet:helper:developer')).toMatch(/developer\s+opus\s+medium/)
     await has(ui, /not in the preset/)
     for (const key of ['fleet:helper:security', 'set:tickets.github_repo', 'slot:ui-designer:design']) {
+      await ui.press({ key })
+      await fits()
+    }
+    await ui.unmount()
+  })
+
+  test(`helpers on other tools fit in ${cols} columns, with their whole model name`, async ($, on) => {
+    const ui = await open($, on, [], { presets: MIXED }, cols)
+    const fits = async () => {
+      const lines = [...(await ui.findAll({ type: 'Button' })), ...(await ui.findAll({ type: 'Text' })).filter((t: any) => t.props.wrap === 'truncate')]
+      for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(cols - 4 + (line.type === 'Text' ? 3 : 0))
+      const select = await ui.find({ key: 'fleet-model' })
+      for (const o of select?.props.options ?? []) expect(o.label.length).toBeLessThanOrEqual(cols - 18)
+    }
+    await fits()
+    const text = [...(await ui.findAll({ type: 'Button' })), ...(await ui.findAll({ type: 'Text' }))].map((t: any) => t.text).join('\n')
+    expect(text).toContain('gemini-4-neon-high')
+    for (const key of ['fleet:helper:developer', 'fleet:helper:security']) {
       await ui.press({ key })
       await fits()
     }

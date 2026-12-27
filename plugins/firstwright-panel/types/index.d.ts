@@ -9,17 +9,21 @@ export type Files = { user: string; project: string }
 /** A line of fleet.conf. */
 export type FleetLine = { value: string; scope: Scope; line: number }
 export type FleetHelper = { model: string; effort: string; in_preset: boolean }
+/** A model of another tool (`fleet.py models`): Codex lists its efforts, Antigravity its full name. */
+export type ModelOffer = { model: string; efforts?: string[]; name?: string }
 export type Fleet = {
   ok: boolean
   preset: string | null
   use: FleetLine | null
   ask: boolean
-  /** What each helper runs on now. */
+  /** What each helper runs on in Claude; for a helper that is set to another tool this is the fallback. */
   helpers: Record<string, FleetHelper>
   /** Every preset, with the lines that it has. */
   presets: Record<string, Record<string, FleetLine>>
   problems: string[]
   files: Files
+  /** After a save: the models that could not be checked. */
+  unchecked?: string[]
 }
 
 export type Setting = {
@@ -68,7 +72,12 @@ export type Core = {
 export type Editor =
   | { kind: 'slot'; role: string; slot: string; skill: string; scope: Scope }
   | { kind: 'preset' }
-  | { kind: 'helper'; helper: string; model: string; effort: string }
+  | {
+      kind: 'helper'; helper: string; tool: string; model: string; effort: string
+      /** The models of another tool, or null while there is no list; `problem` says why there is none. */
+      offered: ModelOffer[] | null
+      problem: string
+    }
   | { kind: 'setting'; name: string; value: string; scope: Scope }
   | null
 

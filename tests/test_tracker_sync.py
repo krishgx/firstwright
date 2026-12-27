@@ -304,3 +304,32 @@ def test_context_limit_settings_win(tmp_path, monkeypatch):
     assert "65%" in subagent_stop.context_hint(payload)
     monkeypatch.setenv("FIRSTWRIGHT_CONTEXT_LIMIT", "1000000")
     assert subagent_stop.context_hint(payload) is None
+
+
+@pytest.mark.parametrize("place", ["claude", "codex", "antigravity", "portable"])
+def test_the_tracker_setting_counts_in_claude_code_only(sandbox, tmp_path, place):
+    """The other tools are told to write Markdown tickets, so their hooks must not move tickets somewhere else."""
+    sandbox.project_config.mkdir(parents=True)
+    (sandbox.project_config / "firstwright.conf").write_text("[tickets]\ntracker = github\n", encoding="utf-8")
+    (sandbox.project_config / "tickets").mkdir()
+    folder, event = {
+        "claude": (SCRIPTS_DIR, "tracker_sync.on_subagent_start(job); tracker_sync.on_subagent_stop(job)"),
+        "codex": (REPO_ROOT / "adapters" / "codex", "import codex_hooks as h; h.handle_event('subagent-start', job); h.handle_event('subagent-stop', job)"),
+        "antigravity": (REPO_ROOT / "adapters" / "antigravity", "import agy_hooks as h; h.handle_event('subagent-start', call); h.handle_event('subagent-stop', job)"),
+        "portable": (REPO_ROOT / ".agents" / "skills" / "merge-worktree" / "scripts", "tracker_sync.on_worktree_merged('wt', 'fw/M1-1')"),
+    }[place]
+    code = f"""
+import sys; sys.path[:0] = [{str(folder)!r}]
+if {place in ("codex", "antigravity")}: sys.path.append({str(SCRIPTS_DIR)!r})
+import tracker_sync
+used = set()
+tracker_sync._run_tracker = lambda script, *args: used.add(script.name)
+job = {{"agent_type": "fw-surgeon-reviewer", "agent_id": "a1", "prompt": "ticket M1-1", "last_assistant_message": "ticket M1-1"}}
+call = {{"toolCall": {{"name": "invoke_subagent", "args": {{"Subagents": [{{"TypeName": "fw-surgeon-reviewer", "Prompt": "ticket M1-1"}}]}}}}}}
+{event}
+print(*used)
+"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "FIRSTWRIGHT"))}
+    env |= {"CLAUDE_PROJECT_DIR": str(sandbox.project_config.parent), "HOME": str(tmp_path / "home")}
+    done = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, check=False)
+    assert done.stdout.strip() == ("tracker_github.py" if place == "claude" else "tracker_none.py"), done.stderr

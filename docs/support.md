@@ -26,6 +26,14 @@ Needs version 2.1.334 or newer.
 | Gemini CLI, Aider | **Advisory** | They read `AGENTS.md` only after you change a setting; setup tells you which. |
 | Windsurf, Cline, Roo Code, Kiro, Goose and others | **Advisory** | Install with `npx skills add krishgx/firstwright`, then run the setup skill. |
 
+## Mixed teams
+
+A Claude Code session can run single roles in Codex or Antigravity, through a [fleet preset](configuration.md#fleet-presets).
+Checked live with `codex-cli 0.179.0` and `agy 1.6.4` on macOS.
+It works in this direction only: a main session in Codex or Antigravity runs its roles in its own tool.
+firstwright must be installed in the other tool, with its guard on.
+The tester and the designer may miss their browser tools there.
+
 ## Operating systems and trackers
 
 macOS (with its stock Python 3.9) and Linux are supported.
