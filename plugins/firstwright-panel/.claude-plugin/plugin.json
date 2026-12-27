@@ -1,6 +1,6 @@
 {
   "name": "firstwright-panel",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "firstwright add-on: a /firstwright pane to switch fleet presets, change settings and skill slots, and see the doctor results.",
   "author": {"name": "Krishna"},
   "repository": "https://github.com/krishgx/firstwright",
