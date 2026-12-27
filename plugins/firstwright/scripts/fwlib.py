@@ -609,6 +609,20 @@ def heartbeat(payload, script=None):
         pass
 
 
+def save_state(state):
+    """Write the project's state.json, or nothing when it cannot be written or a link leads it out of the project.
+
+    This runs by itself at session start, and a downloaded project brings its own links.
+    """
+    path, root = project_folder() / "state.json", os.path.realpath(project_dir())
+    if os.path.commonpath([root, os.path.realpath(path)]) != root:
+        return
+    try:
+        write_atomic(path, json.dumps(state, indent=2) + "\n")
+    except OSError:
+        pass
+
+
 def write_atomic(path, text):
     """Write text to path through a temp file in the same folder and an atomic replace."""
     path = Path(path)

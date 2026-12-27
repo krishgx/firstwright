@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import NamedTuple
 
 import addenda
@@ -128,10 +127,7 @@ def _update_state(payload):
         state["sessions"] = int(state.get("sessions") or 0) + 1
         if isinstance(sid, str) and sid:
             state["last_session_id"] = sid
-        try:
-            fwlib.write_atomic(state_path, json.dumps(state, indent=2) + "\n")
-        except OSError:
-            pass
+        fwlib.save_state(state)
     return state
 
 

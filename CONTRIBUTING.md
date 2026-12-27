@@ -25,4 +25,4 @@ firstwright stays small on purpose: a new hook, add-on, setting or supported too
 - The core makes no network calls.
 - Some files are generated. Edit their source and run the script that writes them.
 - The guard, the policy and the doctor have size limits, and the tests check them.
-- A guard change must not allow a command that was refused before.
+- A guard change must not allow a command that was refused before, unless that is the point of it. Then list the command with a reason, as [Guard changes](docs/development.md#guard-changes) explains.

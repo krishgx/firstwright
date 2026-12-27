@@ -169,7 +169,7 @@ def cmd_set(args):
     path = settings.path_for(args.scope)
     _save(args, {"skill": skill, "extras": extras})
     result = {"action": "set", "role": args.role, "slot": args.slot, "scope": args.scope,
-              "skill": skill, "path": str(path), "changed": True}
+              "skill": skill, "path": str(path), "changed": True, "left_out": left_out}
     note = f" Your own extra skills ({', '.join(left_out)}) do not count for it in this project; --extras adds them." if left_out else ""
     return _finish(args, result, f"Saved {args.role} {args.slot} = {skill} in {path}.{note}")
 
