@@ -9,7 +9,7 @@
 <!-- Fill in this block. Write every < in a value as \u003c, because a closing script tag inside the text would end the block and run as HTML.
      "labels" names the screens that exist: add "inner" and "parts" in stage 2.
      "sizes" is ["desktop", "phone"] for the web. For a native app use ["iphone"], ["android"] or both, the leading one first.
-     A screen whose key ends in -iphone or -android always gets that phone. -->
+     A screen whose key ends in -iphone or -android always gets that phone. With one direction on show, both versions of a screen appear side by side. -->
 <script type="application/json" id="directions">
 {
   "title": "Design directions",
@@ -50,8 +50,8 @@ section { display: grid; grid-template: "lead detail" "stage stage" "open open" 
 main.compare { row-gap: 0; }
 .lead { grid-area: lead; }
 .detail { grid-area: detail; }
-.stage { grid-area: stage; }
-.open { grid-area: open; justify-self: start; }
+.stages { grid-area: stage; display: flex; flex-wrap: wrap; gap: 24px; }
+.links { grid-area: open; display: flex; flex-wrap: wrap; gap: 0 24px; }
 h2 { font-size: 22px; line-height: 1.2; margin: 0 0 4px; }
 p, ul { margin: 0 0 6px; }
 ul { padding: 0; list-style: none; }
@@ -118,7 +118,13 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
     return p;
   };
 
-  const card = (d) => {
+  // The iPhone and the Android version of the same screen.
+  const versions = (screen) => {
+    const base = (key) => key.replace(/-(iphone|android)$/, "");
+    return Object.keys(data.labels).filter((key) => base(key) === base(screen));
+  };
+
+  const card = (d, screens) => {
     const section = make("section");
     const lead = make("div", "", "lead");
     lead.append(make("h2", letter(d.key) + ". " + d.name), make("p", d.idea));
@@ -135,22 +141,30 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
     }
     detail.append(line("Why it fits:", d.why), line("Risk:", d.risk), list);
 
-    const path = d.key + "/" + state.screen + ".html";
-    const stage = make("div", "", "stage");
-    const frame = make("iframe");
-    frame.title = letter(d.key) + ", " + data.labels[state.screen] + ", " + sizeNames[state.size];
-    frame.src = path;
-    stage.append(frame);
-    const open = make("a", "Open full size", "open");
-    open.href = path;
-    open.target = "_blank";
-    section.append(lead, detail, stage, open);
+    const stages = make("div", "", "stages");
+    const links = make("div", "", "links");
+    for (const screen of screens) {
+      const path = d.key + "/" + screen + ".html";
+      const size = native ? sizeOf(screen) : state.size;
+      const stage = make("div", "", "stage");
+      stage.dataset.size = size;
+      const frame = make("iframe");
+      frame.title = letter(d.key) + ", " + data.labels[screen] + ", " + sizeNames[size];
+      frame.src = path;
+      stage.append(frame);
+      stages.append(stage);
+      const open = make("a", screens.length > 1 ? "Open " + data.labels[screen] + " full size" : "Open full size", "open");
+      open.href = path;
+      open.target = "_blank";
+      links.append(open);
+    }
+    section.append(lead, detail, stages, links);
     return section;
   };
 
   const fit = () => {
-    const [width, height, corner] = sizes[state.size];
     for (const stage of document.querySelectorAll(".stage")) {
+      const [width, height, corner] = sizes[stage.dataset.size];
       const scale = Math.min(1, stage.parentElement.clientWidth / width);
       const frame = stage.firstElementChild;
       frame.style.width = width + "px";
@@ -163,7 +177,6 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
   };
 
   const draw = () => {
-    if (native) state.size = sizeOf(state.screen);
     for (const [id, name] of [["pick-direction", "direction"], ["pick-screen", "screen"], ["pick-size", "size"]]) {
       for (const button of document.getElementById(id).querySelectorAll("button")) {
         button.setAttribute("aria-pressed", String(button.dataset.value === state[name]));
@@ -171,7 +184,8 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
     }
     const shown = data.directions.filter((d) => state.direction === "all" || d.key === state.direction);
     main.className = shown.length > 1 ? "compare" : "";
-    main.replaceChildren(...shown.map(card));
+    const screens = shown.length === 1 && native ? versions(state.screen) : [state.screen];
+    main.replaceChildren(...shown.map((d) => card(d, screens)));
     fit();
   };
 

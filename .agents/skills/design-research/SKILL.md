@@ -22,7 +22,7 @@ Never for small UI changes: those follow the design that is already there.
 
 **Where files go**
 
-Everything goes in `notes/design/<topic>/`: `frame.md`, `references.md`, `references.html`, `directions.md`, `decisions.md`, a `shots/` folder for reference screenshots, and one `round-<n>/` folder of mockups per round.
+Everything goes in `notes/design/<topic>/`: `frame.md`, `references.md`, `references.html`, `directions.md`, `decisions.md`, a `shots/` folder for reference screenshots, one `round-<n>/` folder of mockups per round, and a `check/` folder for our own screenshots of them.
 Before saving, check that the folder is git-ignored (`git check-ignore -q notes/design/<topic>/references.md`), because it holds pictures of other people's sites.
 If it is not, ask the user for a yes to add `notes/design/` to `.gitignore`, and stop on a no.
 Keep that folder name: the designer can write only in the design folders its role allows.
@@ -45,6 +45,10 @@ REAL MATERIAL: product screens and output, photos, artwork, text and numbers we 
 MOTION: none | light | strong, and why that suits the audience
 SCREENS: the main screen, and the one inner screen that matters most (see references/mockups.md)
 ```
+
+**Which platform.** The user's own words decide first, then the project: its code, its README, its store page.
+If neither says, "a website, or an app people install?" is the first question, before any research. Never assume one.
+A web app that people open in a phone's browser is web.
 
 Ask the user at most three questions, only about what the files cannot answer and what would change the design.
 Good ones: what the product should feel like, a site they admire or dislike and why, what must not change.

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check</title>
+<link rel="icon" href="data:,">
+<!-- For checking only, never for the user and never published. Everything is in the address, and paths start at this file's folder:
+     check.html?pictures=shots/a.png,shots/b.png          many pictures at once
+     check.html?pictures=https://...,https://...           store pictures side by side, before saving any
+     check.html?crop=https://...&box=120,300,960,2080      one part of a picture, 402 wide: x, y, width, height in its own pixels.
+                                                           Take a screenshot of the element with the id "crop".
+     check.html?pages=round-1/a/parts.html                a page in full length, one screen beside the next
+     check.html?pages=round-1/a/home.html,round-1/b/home.html&text=133     the same with larger text
+     Each saved picture is listed with its main colours. A page also says when it scrolls sideways.
+     A page whose name ends in -android gets 412x915, any other 402x874. Add &size=1280x800 for another size.
+     When everything is drawn, the element with the id "state" and the title say "ready". -->
+<style>
+#state { width: 100%; margin: 0; }
+body { margin: 0; padding: 16px; background: #ddd; color: #161616; font: 15px/1.4 system-ui, sans-serif; display: flex; flex-wrap: wrap; gap: 24px 16px; align-items: flex-start; }
+figure { margin: 0; }
+figcaption { margin-bottom: 6px; overflow-wrap: anywhere; }
+.bad { color: #b00020; font-weight: 700; }
+img { display: block; width: 100%; }
+iframe { display: block; border: 0; background: #fff; }
+</style>
+</head>
+<body>
+<p id="state">Drawing</p>
+<script>
+{
+  const ask = new URLSearchParams(location.search);
+  // Pages run code, so only files below this folder. A picture may also come from the web.
+  const isLocal = (p) => /^[\w-][\w./-]*$/.test(p) && !p.includes("..");
+  const isPicture = (p) => isLocal(p) || p.startsWith("https://");
+  const list = (name) => (ask.get(name) || "").split(",");
+  const sizeOf = (path) => (/^\d{2,4}x\d{2,4}$/.test(ask.get("size")) ? ask.get("size") : /-android\.html$/.test(path) ? "412x915" : "402x874").split("x").map(Number);
+  const text = Number(ask.get("text")) || 100;
+  const DRAWING = 2500; // time for fonts and drawings in a page
+
+  const figure = (node, words, bad) => {
+    const box = document.createElement("figure");
+    const caption = document.createElement("figcaption");
+    caption.textContent = words;
+    if (bad) caption.className = "bad";
+    box.append(caption, node);
+    document.body.append(box);
+    return box;
+  };
+
+  // The most common colours, then the strong ones that cover little: often the accent. Counted in steps of 16.
+  const colours = (img) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 200;
+    canvas.height = Math.max(1, Math.round(200 * img.naturalHeight / img.naturalWidth));
+    const pen = canvas.getContext("2d");
+    pen.imageSmoothingEnabled = false;
+    pen.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dots = pen.getImageData(0, 0, canvas.width, canvas.height).data;
+    const found = new Map();
+    for (let i = 0; i < dots.length; i += 4) {
+      const rgb = [dots[i], dots[i + 1], dots[i + 2]];
+      const key = rgb.map((v) => v >> 4).join();
+      const seen = found.get(key) || { count: 0, rgb };
+      seen.count += 1;
+      found.set(key, seen);
+    }
+    const all = [...found.values()].sort((a, b) => b.count - a.count);
+    const share = (c) => 400 * c.count / dots.length;
+    const strong = all.slice(4).filter((c) => Math.max(...c.rgb) - Math.min(...c.rgb) > 90 && share(c) > 0.04).slice(0, 4);
+    const name = (c) => "#" + c.rgb.map((v) => v.toString(16).padStart(2, "0")).join("") + " " + share(c).toFixed(share(c) < 2 ? 1 : 0) + "%";
+    return all.slice(0, 4).map(name).join(", ") + (strong.length ? "; accents " + strong.map(name).join(", ") : "");
+  };
+
+  const crop = (path, box) => new Promise((done) => {
+    const [x, y, w, h] = box;
+    const scale = 402 / w;
+    const part = document.createElement("div");
+    part.id = "crop";
+    part.style.cssText = "overflow:hidden;width:402px;height:" + Math.round(h * scale) + "px";
+    const img = new Image();
+    img.style.maxWidth = "none";
+    img.onload = () => {
+      img.style.width = img.naturalWidth * scale + "px";
+      img.style.margin = -y * scale + "px 0 0 " + -x * scale + "px";
+      done();
+    };
+    img.onerror = () => { part.textContent = path + ": does not load"; part.className = "bad"; done(); };
+    img.src = path;
+    part.append(img);
+    document.body.append(part);
+  });
+
+  const picture = (path) => new Promise((done) => {
+    const img = new Image();
+    const box = figure(img, path);
+    box.style.width = "260px";
+    img.onload = () => { box.firstChild.textContent = path + ", " + img.naturalWidth + " x " + img.naturalHeight + (isLocal(path) ? ": " + colours(img) : ""); done(); };
+    img.onerror = () => { box.firstChild.textContent = path + ": does not load"; box.firstChild.className = "bad"; done(); };
+    img.src = path;
+  });
+
+  const load = (path) => new Promise((done) => {
+    const frame = document.createElement("iframe");
+    const [width, height] = sizeOf(path);
+    frame.style.width = width + "px";
+    frame.style.height = height + "px";
+    frame.title = path;
+    const box = figure(frame, path);
+    frame.onload = () => {
+      frame.contentDocument.documentElement.style.fontSize = text + "%";
+      setTimeout(() => done({ frame, caption: box.firstChild }), DRAWING);
+    };
+    frame.src = path;
+  });
+
+  // The part that scrolls: the page itself, or a box inside it.
+  const scroller = (frame) => {
+    const inside = frame.contentDocument;
+    const page = inside.scrollingElement;
+    const boxes = [...inside.querySelectorAll("body *")].filter((e) => /auto|scroll/.test(frame.contentWindow.getComputedStyle(e).overflowY));
+    return [page, ...boxes].sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0];
+  };
+
+  const page = async (path) => {
+    const first = await load(path);
+    const part = scroller(first.frame);
+    const extra = part.scrollHeight - part.clientHeight;
+    const step = part.clientHeight - 80;
+    const sideways = part.scrollWidth > part.clientWidth + 1 || first.frame.contentDocument.documentElement.scrollWidth > sizeOf(path)[0] + 1;
+    first.caption.textContent = path + ": scrolls " + extra + " px" + (sideways ? ", AND SIDEWAYS" : "");
+    if (sideways) first.caption.className = "bad";
+    for (let top = step; top - step < extra; top += step) {
+      const next = await load(path);
+      scroller(next.frame).scrollTop = top;
+      next.caption.textContent = path + ", from " + Math.min(top, extra) + " px";
+    }
+  };
+
+  (async () => {
+    const box = (ask.get("box") || "").split(",").map(Number);
+    if (isPicture(ask.get("crop") || "") && box.length === 4 && box[2] > 0 && box[3] > 0) await crop(ask.get("crop"), box);
+    await Promise.all(list("pictures").filter(isPicture).map(picture));
+    for (const path of list("pages").filter(isLocal)) await page(path);
+    document.getElementById("state").textContent = "ready";
+    document.title = "Check: ready";
+  })();
+}
+</script>
+</body>
+</html>
