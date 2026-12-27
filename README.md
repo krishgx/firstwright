@@ -289,7 +289,7 @@ Until you do, tickets are Markdown files in `.firstwright/tickets/`.
 <summary>What the panel looks like (shortened)</summary>
 
 ```text
-firstwright 0.9.1  ✔ doctor clear
+firstwright 0.9.2  ✔ doctor clear
 
 Fleet  tool, model and effort of each helper; a change counts from the next helper
     preset     balanced

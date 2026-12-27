@@ -3,15 +3,17 @@
 <head>
 <meta charset="utf-8">
 <!-- The text comes from web pages, so only the script below may run. Change it, and update its sha256 here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-9TUIAHk6P72dWKBVBon4KNFfvRXoyvx0Y1RRPdFolYI='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-1XKKnSzjz/d2/ckA6CM4aDe+Sj0e3Lf06CC/rJQE/os='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reference sites</title>
 <link rel="icon" href="data:,">
 <!-- Fill in this block. Write every < in a value as \u003c, because a closing script tag inside the text would end the block and run as HTML.
-     Pictures are paths below shots/. Never publish this page. -->
+     Pictures are paths below shots/. Never publish this page.
+     "screens" is "wide" for websites and "phone" for native apps. "motion" is calm, light, heavy or not seen. -->
 <script type="application/json" id="references">
 {
   "title": "Reference sites",
+  "screens": "wide",
   "question": "Which 2 or 3 feel right for this product, and what do you like in each? None is a good answer too.",
   "sites": [
     {"name": "Site name", "url": "https://example.com", "motion": "calm", "fits": "Why it fits this product and audience.", "look": "What to look at.",
@@ -33,17 +35,27 @@ section { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap:
 .main { display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
 .main img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .main img.phone { object-fit: contain; object-position: center; }
+/* Native apps: whole phone screens, large enough to judge, four in a row. */
+.phones { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 28px; }
+.phones .main { aspect-ratio: auto; background: none; border: 0; }
+.phones .main img { height: auto; border: 1px solid var(--line); }
 .shots { display: flex; flex-wrap: wrap; gap: 8px; }
 .shots button { width: 96px; height: 60px; padding: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+.phones .shots button { width: 44px; height: 92px; }
 .shots button[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
 .shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 h2 { font-size: 20px; line-height: 1.3; margin: 0 0 4px; }
 section p { margin: 0 0 4px; max-width: 65ch; }
 .soft { color: var(--soft); font-size: 15px; }
+.soft a { white-space: nowrap; }
 a { color: inherit; }
 :focus-visible { outline: 3px solid #2f7bf6; outline-offset: 3px; }
+@media (max-width: 1000px) {
+  .phones { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+}
 @media (max-width: 760px) {
-  main { grid-template-columns: minmax(0, 1fr); padding: 16px 12px 40px; }
+  main { padding: 16px 12px 40px; }
+  main:not(.phones) { grid-template-columns: minmax(0, 1fr); }
   header { padding: 12px; }
 }
 </style>
@@ -57,7 +69,7 @@ a { color: inherit; }
 <script>
 {
   const data = JSON.parse(document.getElementById("references").textContent);
-  const moves = { calm: "Calm, almost no motion", light: "Light motion", heavy: "Heavy motion" };
+  const moves = { calm: "Calm, almost no motion", light: "Light motion", heavy: "Heavy motion", "not seen": "Movement not seen, only still pictures" };
 
   const make = (tag, text, className) => {
     const node = document.createElement(tag);
@@ -102,7 +114,7 @@ a { color: inherit; }
     if (shots.length) show(shots[0]);
 
     const text = make("div");
-    const link = make("a", "Open the site");
+    const link = make("a", "Open the page");
     if (/^https?:\/\//.test(s.url)) link.href = s.url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
@@ -116,6 +128,7 @@ a { color: inherit; }
   document.title = data.title;
   document.getElementById("title").textContent = data.title;
   document.getElementById("question").textContent = data.question;
+  document.getElementById("main").className = data.screens === "phone" ? "phones" : "";
   document.getElementById("main").replaceChildren(...data.sites.map(site));
 }
 </script>

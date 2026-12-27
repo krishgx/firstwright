@@ -31,7 +31,8 @@ The main session prepares the round:
 4. Collect real material for the main visuals in `round-<n>/files/`: the logo, artwork, product screenshots, true output from the product.
    Product screens and output show made-up data, never real customers, keys or internal names.
    The designer cannot download files, so fetch what it lists, and record the licence and credit of anything not made for the project.
-5. Brief the designer with full paths: `frame.md`, `references.md`, `decisions.md`, the `shots/` folder, this file, `references/generic-looks.md`, the round folder and its local address.
+5. Copy `assets/check.html` into the topic folder, if it is not there yet. Its first lines explain how to use it.
+6. Brief the designer with full paths: `frame.md`, `references.md`, `decisions.md`, the `shots/` folder, this file, `references/generic-looks.md`, the round folder and its local address.
 
 Tell the designer that its shell is read-only: it changes files with the Write and Edit tools only.
 
@@ -40,6 +41,7 @@ Tell it how to use its design skill:
 - The user's picks decide the direction. The design skill supplies the working process.
 - Load the skill's guides for this kind of page and for new work, layout, lettering, colour and strong visuals before building, and its finishing guide before the check. One general page is not enough.
 - Skip only its steps that choose a direction, ask the user or run its own review rounds. This skill has those.
+- Its rules for finished code, such as no browser screenshots or no web icons in an app, do not count for mockups. Say so in the brief.
 - Use one design skill. Several at once pull in different directions.
 
 ## Plan
@@ -91,7 +93,7 @@ Look at the visual alone, at full size. If it is thin, crude or could belong to 
 ```
 round-<n>/
   index.html            the review page
-  files/                shared material: logo, product pictures
+  files/                shared material: logo, product pictures, and code all three use, such as icons
   a/  b/  c/            one folder per direction
     style.css           every colour, size, space and time as a named variable on :root
     home.html           the main screen
@@ -124,8 +126,15 @@ Open the finished main screens first. They set the level and the rules: use the 
 ```
 
 - **Inner screen:** the same topic in all three. It must work for reading and doing, so it is quieter than the opening, but anyone can tell it is the same product.
+  Quieter means: what people came to read or do takes the most space, and a drawn visual takes at most half of what it has on the main screen.
+- **Drawings may grow.** A script that draws the main visual may be extended for new states. Open the main screen again afterwards, because it uses the same script.
+- **A code to scan** is dark on light, at least 240 px wide, with an empty edge of four of its small squares on every side.
+  Try it: point a phone's camera at it, or use the browser's own `BarcodeDetector` where there is one.
 - **UI kit:** one designed sheet, not a list of leftovers. Colours with their jobs, the lettering scale in real words, buttons, menu, tabs, form fields, a card or table, a message or popup, and the signature component.
-  Show normal, hover, focus and disabled for the controls. The other states come after the choice.
+  Show normal, hover, focus and disabled for the controls, as fixed pictures beside each other, so nobody has to touch them to see them.
+  Show the signature component in its hardest case as well: the longest number, the longest name, the fullest list. A design that only works with one short value fails here, not after the choice.
+  Show the inner screen's other states small, such as used, expired, empty or no network. A state that shows a code keeps the code at full size.
+  The full versions come after the choice.
   Name the library that would build each part in small print.
 - A stock part beside a strong opening is the usual way to look generic. Every part is drawn in the direction's own style.
 
@@ -138,14 +147,19 @@ Two checks, never merged. A page can pass the first and still be dull.
 
 **Does it work?** For each screen at 1280 px and at 375 px: no sideways scroll, nothing cut off or overlapping, no missing font or picture, no script error, readable contrast.
 If a screenshot is black or empty, wait and retake it.
+Look at the full length of long pages, such as the kit: `check.html?pages=round-<n>/a/parts.html&size=1280x800` shows them one screen beside the next.
+It reports sideways scrolling only, so look at every frame for cut or covered text.
+Save our own screenshots in the topic folder's `check/`, named like `round-1-a-home.png`. In the round folder they would be published with it.
 
 **Is it beautiful?** For each screen, open its screenshot and the screenshot of its dominant reference, one after the other, at the same size.
+When the reference is cut off, compare the part that both show.
 
 1. Would our screen look out of place in the same gallery? Name what is weaker: visual, lettering, space, colour or finish.
 2. Is there one thing you would remember an hour later?
 3. With another logo, could this be any competitor?
 4. Do the sharp traits from its plan still show, or did they turn safe?
 5. Go through `references/generic-looks.md` and answer its final questions.
+6. Last, look at all three side by side in the review page. If two open the same way, or share the place and size of a big element, change one.
 
 Fix the weakest thing first, and look again. If a direction still falls short after two repairs, start that screen again from a different layout or visual.
 Do not polish a weak idea.
@@ -160,7 +174,7 @@ Do not show a direction you would have to apologise for.
 - Give the user the local address of the round. The local page is the source of truth.
 - In Claude Code, offer a private artifact as well, and publish it only after the user's yes.
   First name what is in `files/`, because product screens leave the machine with it.
-  Publish only the round folder, so `shots/`, `references.md` and `decisions.md` stay here.
+  Publish only the round folder, so `shots/`, `check/`, `references.md` and `decisions.md` stay here.
   Open the published copy once, and say so if anything looks different there.
 - Say that every other page will be made from these parts, and that motion and the remaining pages come after the choice.
 - Give one line per direction: its idea and its risk. Recommend one only when you can say why it is better for this audience.
@@ -206,6 +220,7 @@ If the user chooses early, before stage 2, stop work on the other two at once. T
 - **The full main screen,** first to last section. The rest of the page keeps the level of the opening: each section gets its own reason, shape and rhythm.
 - **The inner screen,** if it is not there yet, by the rules of stage 2.
 - **The complete kit** in `parts.html`: every component the known screens need, in every state that applies to it: normal, hover, focus, pressed, disabled, loading, empty, error and success.
+- **The inner screen's other states,** at full size.
 - **Motion last,** within the level in `frame.md`. Each movement explains a change, answers an action or gives one good opening moment. It stops with reduced motion.
 - List only this direction in the review page.
 

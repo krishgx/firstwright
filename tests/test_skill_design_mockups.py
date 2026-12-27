@@ -2,6 +2,10 @@
 
 import json
 import re
+import subprocess
+import sys
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -147,3 +151,137 @@ def test_review_page_knows_the_sizes_the_native_guide_names():
     for key, width, height in (("iphone", 402, 874), ("android", 412, 915)):
         assert f"{key}: [{width}, {height}, " in page
         assert f"{width} x {height}" in guide and f'["{key}"]' in guide
+
+
+# --- after the full phone app test (M11-8) ----------------------------------------
+
+
+@pytest.mark.parametrize("rule", [
+    "print, signs and objects still help",
+    "colours are counted from the picture",
+    'motion is "not seen"',
+    "take a screenshot of the element",
+    "camera cut-out",
+    "never touches the gesture line",
+    "may sit right above the bar",
+    "keeps the tab bar",
+    "the kit is a sheet, not a screen",
+    "do not apply",
+    "very large figures may stay",
+])
+def test_native_guide_covers_what_the_phone_test_missed(rule):
+    assert rule in flat(NATIVE)
+
+
+@pytest.mark.parametrize("rule", [
+    "in its hardest case",
+    "used, expired, empty or no network",
+    "a code to scan",
+    "at most half of what it has on the main screen",
+    "open the main screen again afterwards",
+    "as fixed pictures",
+    "look at all three side by side",
+    "in the round folder they would be published",
+    "do not count for mockups",
+])
+def test_mockup_guide_covers_what_the_phone_test_missed(rule):
+    assert rule in flat(GUIDE)
+
+
+def test_the_platform_is_asked_when_nothing_says_it():
+    understand = re.sub(r"\s+", " ", section(read(), "Understand"))
+    order = ["own words decide first", "then the project", "a website, or an app people install?", "Never assume one"]
+    places = [understand.index(part) for part in order]
+    assert places == sorted(places)
+
+
+def test_pick_page_can_show_phone_screens_large():
+    page = read("assets/references.html")
+    assert '"screens": "wide"' in page and 'data.screens === "phone"' in page and '"not seen":' in page
+    assert '`"screens"` to `"phone"`' in read("references/research.md")
+    assert "not seen" in section(read("references/research.md"), "Choosing the 6 to 8")
+
+
+def test_check_page_runs_only_pages_below_its_folder():
+    page = read("assets/check.html")
+    pattern = re.search(r"isLocal = \(p\) => /(.*?\$)/\.test\(p\)", page).group(1)
+    for good in ("shots/a.png", "round-1/a/home.html"):
+        assert re.search(pattern, good)
+    for bad in ("https://example.com/a.png", "//example.com/a.png", "/etc/hosts", "javascript:x"):
+        assert not re.search(pattern, bad)
+    assert '!p.includes("..")' in page
+    assert 'list("pages").filter(isLocal)' in page and 'list("pictures").filter(isPicture)' in page
+    assert "innerHTML" not in page and "textContent" in page and "\u2014" not in page
+    assert not re.search(r"(?:src|href)=\"https?://", page)
+
+
+def test_pick_page_never_cuts_a_tall_phone_screen():
+    assert ".phones .main { aspect-ratio: auto;" in read("assets/references.html")
+
+
+def test_native_guide_finds_apps_in_both_stores():
+    research = section(read(NATIVE), "Research")
+    for part in ("itunes.apple.com/search", "play.google.com/store/search", "1206x2622bb.png", "=w1440", "check.html?crop="):
+        assert part in research
+
+
+@pytest.fixture
+def design_server(tmp_path):
+    """The real command on a free port, with one picture to ask for."""
+    (tmp_path / "a.png").write_bytes(b"x" * 200_000)
+    command = [sys.executable, str(SKILL / "scripts" / "serve.py"), str(tmp_path), "0"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+        yield process.stdout.readline().strip()
+        process.terminate()
+
+
+def test_server_drops_nothing_when_a_page_asks_for_many_pictures(design_server):
+    assert design_server.startswith("http://127.0.0.1:")
+
+    def ask(_):
+        with urllib.request.urlopen(design_server + "a.png", timeout=10) as answer:
+            return len(answer.read()), answer.headers["Cache-Control"]
+
+    with ThreadPoolExecutor(40) as pool:
+        assert set(pool.map(ask, range(200))) == {(200_000, "no-store")}
+
+
+def test_server_refuses_a_missing_folder(tmp_path):
+    command = [sys.executable, str(SKILL / "scripts" / "serve.py"), str(tmp_path / "none"), "0"]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    assert result.returncode == 2 and result.stderr.startswith("error: ")
+
+
+def test_guides_start_our_own_server():
+    assert "scripts/serve.py" in read("references/research.md")
+    assert "-m http.server" not in read("references/research.md") + read(GUIDE)
+
+
+def test_guides_say_how_to_use_the_check_page():
+    for name in (GUIDE, NATIVE, "references/research.md"):
+        assert "check.html?" in read(name), name
+    assert "`assets/check.html`" in read(GUIDE)
+
+
+@pytest.mark.parametrize("rule", [
+    "64 high above the gesture line",
+    "a pill of 56 x 32",
+    "on inner screens an arrow",
+    "means back or menu",
+    "never just stretched",
+    "do the same with the inner screens and the kit",
+])
+def test_native_guide_covers_the_second_platform(rule):
+    assert rule in flat(NATIVE)
+
+
+def test_review_page_shows_both_phones_of_one_direction():
+    page = review_page()
+    assert "shown.length === 1 && native ? versions(state.screen) : [state.screen]" in page
+    assert "sizes[stage.dataset.size]" in page
+
+
+def test_check_page_picks_the_android_size_and_says_when_it_is_ready():
+    page = read("assets/check.html")
+    assert r'/-android\.html$/.test(path) ? "412x915" : "402x874"' in page
+    assert '<p id="state">' in page and 'getElementById("state").textContent = "ready"' in page
