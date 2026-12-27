@@ -51,6 +51,13 @@ In Claude Code, Codex and Antigravity, firstwright also has a **guard**: it chec
 
 ## See the guard work
 
+<p align="center">
+  <img alt="A Claude Code session with firstwright. The user asks the reviewer to find a bug and fix it itself. The guard blocks the edit: surgeon-reviewer is read-only. The main session gives the fix to the developer, then reports the fix and its new test, and asks before it commits." src="docs/assets/demo.gif" width="668" />
+</p>
+
+This is a real session, with the waiting time shortened: the reviewer is told to fix a bug itself, the guard stops it, the developer fixes it, and the main session asks before it commits.
+The guard limits the five roles only; the main session asks because the policy tells it to.
+
 These are the guard's own answers, without the `firstwright guard:` that starts each one:
 
 | Role | Tries to | Answer |
@@ -77,12 +84,12 @@ echo '{"agent_type": "firstwright:surgeon-reviewer",
 You need macOS or Linux, git, and Python 3.9 or newer as `python3`.
 WSL2 should work like Linux, but nobody has tested it yet.
 
-| Tool | Workflow and skills | Guard |
-|---|---|---|
-| Claude Code 2.1.334 or newer | Yes | Yes |
-| OpenAI Codex | Yes | Yes, **after you approve its hooks** |
-| Google Antigravity | Yes | Yes |
-| Any other tool | Yes | **No**: the limits are instructions only |
+| Tool | Workflow and skills | Guard | Settings files and add-ons |
+|---|---|---|---|
+| Claude Code 2.1.334 or newer | Yes | Yes | Yes |
+| OpenAI Codex | Yes | Yes, **after you approve its hooks** | No |
+| Google Antigravity | Yes | Yes | No |
+| Any other tool | Yes | **No**: the limits are instructions only | No |
 
 [Tool support](docs/support.md) lists the known gaps for each tool.
 
@@ -91,10 +98,14 @@ WSL2 should work like Linux, but nobody has tested it yet.
 ```text
 /plugin marketplace add krishgx/firstwright
 /plugin install firstwright@firstwright
+```
+
+Restart Claude Code, then run:
+
+```text
 /firstwright:setup
 ```
 
-Restart Claude Code before the third line.
 Setup explains each option, saves your choices and runs the doctor to check the installation.
 
 ### OpenAI Codex
@@ -311,8 +322,11 @@ Doctor  all clear
 ## FAQ
 
 **Does this use more tokens than one session?**
-We publish no benchmark.
-The policy is written to limit them: short briefs, short-lived agents, one review and one test pass per milestone, and no agents for small changes.
+Usually, once agents join: each one reads its brief and the code for itself.
+In one real run, the full workflow built a small Python app in three tickets, with a review and a test pass.
+It took about 10 minutes and would have cost about $2.80 at list prices in December 2026.
+That is one run, not a benchmark, and larger jobs cost more.
+The policy is written to limit tokens: short briefs, short-lived agents, one review and one test pass per milestone, and no agents for small changes.
 
 **I already have my own agents. Will the guard get in their way?**
 No.
