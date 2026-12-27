@@ -1,18 +1,19 @@
-"""Merge an agent worktree's work into the main checkout, prove it landed, then remove it.
+"""Merge an agent worktree's work into the checkout you run this from, prove it landed, then remove it.
 
-Usage: merge_worktree.py [--dry-run] [--into <checkout>] <worktree-path>
+Usage: merge_worktree.py [--dry-run] [--into <checkout>] <worktree-path> [<worktree-path> ...]
 
---into merges into another checkout (worktree) of the same repository instead of the
-main one; the diff is taken from the merge base with that checkout, and every check
-and rollback below applies to it. "main" below means the target checkout.
+The target is the checkout of the same repository that the command runs from. Run from
+inside a worktree that is being merged, or from outside the repository, the target is
+the main checkout. --into names another one. The diff is taken from the merge base with
+the target, and every result names it. "main" in the code below means the target.
 
 Order, exactly:
-  1. Check everything before touching the main checkout: the worktree's branch is at
-     its HEAD, no path it changed has uncommitted changes in main, the edits apply
-     (three-way onto main's newer commits when plain context no longer matches, only
-     when that leaves no conflict), no new file collides with a different file in main,
+  1. Check everything before touching the target: the worktree's branch is at
+     its HEAD, no path it changed has uncommitted changes there, the edits apply
+     (three-way onto the target's newer commits when plain context no longer matches, only
+     when that leaves no conflict), no new file collides with a different file there,
      and no git-ignored path would vanish with the worktree. Expected build output, an
-     ignored file identical in main and a generated Next.js AGENTS.md or CLAUDE.md are
+     ignored file identical in the target and a generated Next.js AGENTS.md or CLAUDE.md are
      fine to lose.
   2. Apply the edits (committed and uncommitted, deletions and binary included)
      and copy the new files. Symlinked new files are refused so nothing is lost when
@@ -217,6 +218,17 @@ def toplevel(path):
     return Path(os.fsdecode(top.stdout).strip())
 
 
+def current_checkout(targets):
+    """The checkout this command runs from, or None: outside the repository, or in a worktree that is being merged."""
+    top = git(Path.cwd(), "rev-parse", "--show-toplevel", check=False)
+    if top.returncode != 0:
+        return None
+    here, merged = os.fsdecode(top.stdout).strip(), [toplevel(target) for target in targets]
+    if any(same_path(here, wt) for wt in merged) or not any(same_path(t["path"], here) for t in worktrees(merged[0])):
+        return None
+    return here
+
+
 def merge(target, dry_run, into=None, ticket=None):
     wt = toplevel(target)
     trees = worktrees(wt)
@@ -288,17 +300,17 @@ def _check_edits(main, patch_file):
     error = os.fsdecode(check.stderr).strip()
     conflicted, three_way_error = three_way(main, patch_file)
     if conflicted:
-        print("Edited files that conflict with the main checkout:")
+        print("Edited files that conflict with the target checkout:")
         for f in conflicted:
             print(f"  {f}")
         return False
     if not three_way_error:
         check = git(main, *APPLY, "--check", str(patch_file), check=False)
         if check.returncode == 0:
-            print("edits merged three-way onto the main checkout's newer commits")
+            print("edits merged three-way onto the target checkout's newer commits")
             return True
         three_way_error = os.fsdecode(check.stderr).strip()
-    print("Edited files that do not apply to the main checkout:")
+    print("Edited files that do not apply to the target checkout:")
     for line in f"{error}\n{three_way_error}".splitlines():
         print(f"  {line}")
     return False
@@ -306,7 +318,7 @@ def _check_edits(main, patch_file):
 
 def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked, ticket=None):
     patch, edited, untracked = state["patch"], state["edited"], state["untracked"]
-    # 1. Check everything before touching the main checkout.
+    # 1. Check everything before touching the target.
     bad = False
     new_files, touched = [], set(edited)
     for f in untracked:
@@ -325,12 +337,12 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked, 
             continue
         touched.add(f)
         if os.path.lexists(dst):
-            print(f"New file already exists with different content in main: {f}")
+            print(f"New file already exists with different content in the target checkout: {f}")
             bad = True
     # Never touch the user's own uncommitted work in main; unrelated dirty paths are fine.
     overlap = sorted(touched & dirty_paths(main))
     if overlap:
-        print("Paths the merge would change that have uncommitted changes in the main checkout:")
+        print("Paths the merge would change that have uncommitted changes in the target checkout:")
         for f in overlap:
             print(f"  {f}")
         bad = True
@@ -350,14 +362,14 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked, 
             if generated_nextjs_rules(wt / rel):
                 print(f"skip generated Next.js agent rules: {rel}")
             elif identical(wt / rel, main / rel):
-                print(f"skip ignored file identical in main: {rel}")
+                print(f"skip ignored file identical in the target checkout: {rel}")
             else:
                 print(f"Git-ignored path the agent may have made (copy it by hand or delete it, then rerun): {rel}")
                 bad = True
     if bad:
-        raise Stop(REFUSED, "nothing applied; resolve the items above by hand (see the firstwright:merge-worktree skill)")
+        raise Stop(REFUSED, f"nothing applied to {main}; resolve the items above by hand (see the firstwright:merge-worktree skill)")
     if dry_run:
-        print(f"dry run: {len(edited)} edited and {len(new_files)} new files would merge cleanly")
+        print(f"dry run: {len(edited)} edited and {len(new_files)} new files would merge cleanly into {main}")
         return OK
 
     # 2. Apply edits, copy new files. `git apply` is atomic, so a failure there leaves main as it was.
@@ -388,7 +400,7 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked, 
 
         # 3. Prove it: every edit hunk is present, every new file is identical.
         if patch and git(main, *APPLY, "--reverse", "--check", str(patch_file), check=False).returncode != 0:
-            raise Stop(FAILED, "edits did not all land in the main checkout")
+            raise Stop(FAILED, "edits did not all land in the target checkout")
         for f in new_files:
             dst = main / f
             if not (dst.is_file() and filecmp.cmp(wt / f, dst, shallow=False)):
@@ -396,11 +408,11 @@ def _merge(wt, main, base, branch, state, patch_file, ignored, dry_run, locked, 
     except Stop as stop:
         problems = _rollback(main, patch_file, applied, copied, made_dirs)
         undone = (
-            "rolled back, the main checkout is as before"
+            "rolled back, the target checkout is as before"
             if not problems
-            else "rollback incomplete, check the main checkout: " + "; ".join(problems)
+            else "rollback incomplete, check the target checkout: " + "; ".join(problems)
         )
-        raise Stop(FAILED, f"{stop}; {undone}; worktree kept at {wt}") from stop
+        raise Stop(FAILED, f"{stop}; target {main}: {undone}; worktree kept at {wt}") from stop
 
     # 4. Remove the worktree and its branch. Leave it first: Windows refuses to delete
     # a folder that is this process's working folder.
@@ -450,31 +462,35 @@ def preflight_many(targets, into=None):
         for p, wts in sorted(overlaps.items()):
             print(f"  {p} ({', '.join(sorted(wts))})")
         raise Stop(REFUSED, "cross-worktree path overlap; merge sequentially and resolve conflicts by hand")
-    print(f"dry run: {len(targets)} worktrees have disjoint paths and would merge cleanly")
+    where = toplevel(into) if into is not None else worktrees(toplevel(targets[0]))[0]["path"]
+    print(f"dry run: {len(targets)} worktrees have disjoint paths and would merge cleanly into {where}")
     return OK
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="merge_worktree.py",
-        description="Merge one or more agent worktrees into the main checkout, then remove them.",
+        description="Merge one or more agent worktrees into the checkout you run this from, then remove them.",
     )
     parser.add_argument("--dry-run", action="store_true", help="check only; change nothing")
     parser.add_argument(
         "--into", metavar="CHECKOUT",
-        help="merge into this checkout of the same repository instead of the main one",
+        help="merge into this checkout of the same repository instead of the one you run this from",
     )
     parser.add_argument("--ticket", metavar="REF", help="optional ticket ref to move to in_review on clean merge")
     parser.add_argument("worktrees", nargs="+", help="one or more paths inside agent worktrees")
     args = parser.parse_args(argv)
+    # A merge ends in another working folder, so the paths and the target are settled before the first one.
+    targets = [os.path.abspath(path) for path in args.worktrees]
     try:
-        if len(args.worktrees) == 1:
-            return merge(args.worktrees[0], args.dry_run, args.into, ticket=args.ticket)
-        preflight_many(args.worktrees, args.into)
+        into = os.path.abspath(args.into) if args.into is not None else current_checkout(targets)
+        if len(targets) == 1:
+            return merge(targets[0], args.dry_run, into, ticket=args.ticket)
+        preflight_many(targets, into)
         if args.dry_run:
             return OK
-        for wt in args.worktrees:
-            merge(wt, False, args.into)
+        for wt in targets:
+            merge(wt, False, into)
         return OK
     except Stop as stop:
         sys.stdout.flush()  # the items above come first when both streams are piped
