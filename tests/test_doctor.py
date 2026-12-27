@@ -86,6 +86,17 @@ def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
     assert "invalid value 'bogus'" in out
 
 
+def test_doctor_says_that_built_in_guidance_stands_in_for_a_default_skill_that_is_not_installed(run_script, tmp_path):
+    transcript = tmp_path / "session.jsonl"
+    line = "design: 'impeccable:impeccable' is not installed, so the agent's built-in guidance is used."
+    for names, told in ((["firstwright:grill"], True), (["firstwright:grill", "impeccable:impeccable"], False)):
+        listing = {"type": "skill_listing", "isInitial": True, "names": names}
+        transcript.write_text(json.dumps({"attachment": listing}) + "\n", encoding="utf-8")
+        out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", "--transcript", str(transcript))
+        assert "Skill slots: ok." in out
+        assert (line in out) is told
+
+
 def test_tracker_check_uses_the_saved_option_when_the_skill_command_has_no_option_env(run_script, sandbox, tmp_path):
     claude = sandbox.home / ".claude"
     (claude / "plugins").mkdir(parents=True)

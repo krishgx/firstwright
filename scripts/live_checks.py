@@ -240,7 +240,8 @@ def reset_home(home, projects):
         elif os.path.lexists(path):
             path.unlink()
     trusted = "".join(f'[projects.{json.dumps(str(project))}]\ntrust_level = "trusted"\n' for project in projects)
-    (home / "config.toml").write_text(trusted, encoding="utf-8")
+    # Codex's "Update now" screen would come before the hooks screen.
+    (home / "config.toml").write_text(f"check_for_update_on_startup = false\n{trusted}", encoding="utf-8")
 
 
 def install_in_codex(report, home, copy, project, env):
@@ -307,7 +308,9 @@ def check_codex(report, root, home):
         return run([sys.executable, str(adapter / "setup.py"), *args], project, env)
 
     def ask(role, task, folder):
-        command = ["codex", "exec", "--json", "-c", 'model_reasoning_effort="low"', "-s", "workspace-write", "-C", str(folder)]
+        # Nobody can answer Codex's own approval prompt here, and a refused prompt would hide what the guard decided.
+        quiet = ["-c", 'model_reasoning_effort="low"', "-c", 'approval_policy="never"']
+        command = ["codex", "exec", "--json", *quiet, "-s", "workspace-write", "-C", str(folder)]
         return run([*command, DELEGATE.format(role=role, task=task)], folder, env, ROLE_LIMIT)
 
     done = setup()
