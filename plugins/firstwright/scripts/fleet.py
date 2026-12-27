@@ -211,6 +211,13 @@ def starter(name, choices):
     return STARTER.replace("balanced", name) + "".join(lines)
 
 
+def _own(path):
+    """The path, unless it is the project's and a link leads out of the project: then ValueError."""
+    if path == path_for("project"):
+        conffile.refuse_outside(fwlib.project_dir(), path)
+    return path
+
+
 def _holder(preset):
     """The scope whose file has the preset, else the user's."""
     return "project" if preset in conffile.read(path_for("project"))[0] else "user"
@@ -226,7 +233,7 @@ def switch(preset, scope=None):
     only_here = preset != "default" and preset not in conffile.read(path_for("user"))[0]
     path = path_for(scope or ("project" if only_here else crew.use.scope if crew.use else _holder(preset)))
     if crew.use or preset != "default":  # without a `use` line no preset is active anyway
-        conffile.save(path, {("fleet", "use"): preset})
+        conffile.save(_own(path), {("fleet", "use"): preset})
     return path
 
 
@@ -246,7 +253,7 @@ def assign(helper, value, scope=None):
     # The file may use either name of the helper; when it has both, the later line counts.
     written = conffile.read(path)[0].get(crew.preset, {})
     key = max((k for k in written if roles.get(k) == role), key=lambda k: written[k].line, default=names()[role])
-    conffile.save(path, {(crew.preset, key): f"claude, {choice.model or 'default'}, {choice.effort or 'default'}"})
+    conffile.save(_own(path), {(crew.preset, key): f"claude, {choice.model or 'default'}, {choice.effort or 'default'}"})
     return path
 
 
@@ -304,11 +311,14 @@ def main(argv=None):
     path = path_for(args.scope)
     text = starter("balanced", {role: built_in(role) for role in names()})
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        _own(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "x", encoding="utf-8") as handle:  # "x" never replaces a file
             handle.write(text)
     except FileExistsError:
         print(f"{path} already exists, so nothing was changed.", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"firstwright: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:
         print(f"{path} could not be written ({exc.strerror}).", file=sys.stderr)

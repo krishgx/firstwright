@@ -112,6 +112,7 @@ def save_configured(value):
         raise TrackerError(f"{old_path} does not hold a JSON object; fix it by hand first")
     old = data.get("mintask")
     try:
+        conffile.refuse_outside(project_folder().parent, path, old_path)
         conffile.save(path, {CONF_KEY: value}, CONF_HEAD)
         if isinstance(old, dict) and "project" in old:
             del old["project"]

@@ -403,6 +403,16 @@ def test_set_project_saves_to_the_project_conf_and_drops_only_its_old_key(tracke
     assert tracker("project").stdout.strip() == "AB"
 
 
+def test_set_project_does_not_follow_a_link_out_of_the_project(tracker, sandbox):
+    outside = sandbox.home / "elsewhere.conf"
+    outside.write_text("# not the project's\n")
+    sandbox.project_config.mkdir(exist_ok=True)
+    (sandbox.project_config / "firstwright.conf").symlink_to(outside)
+    result = tracker("set-project", "AB")
+    assert result.returncode == 1 and "outside the project" in result.stderr
+    assert outside.read_text() == "# not the project's\n"
+
+
 def test_set_project_removes_a_config_that_held_nothing_else(tracker, sandbox):
     result = tracker("set-project", "AB")
     assert result.returncode == 0, result.stderr

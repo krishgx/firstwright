@@ -239,6 +239,7 @@ A slot is a place where a role loads a skill that you can swap.
 Change a slot under `[skills]` in `firstwright.conf`, with `/firstwright:skills`, or in the `/firstwright` pane.
 `builtin` means the role's built-in guidance.
 More names after the first one, with commas between them, are extra skills for the same slot, such as `design = impeccable:impeccable, my-brand`.
+Your own extra skills are never copied into a project's file.
 
 ## Context reminder
 

@@ -118,6 +118,8 @@ type Opts = {
   settingsProblems?: string[]
   /** Refuses every `use` and `set` with this sentence. */
   refuse?: string
+  /** The user's own extra skills that a project choice leaves out. */
+  leftOut?: string[]
   /** A core from before fleet.py and settings.py. */
   old?: boolean
 }
@@ -151,7 +153,7 @@ function engine(on: any, calls: string[][], o: Opts = {}) {
     if (name === 'skills_cmd.py' && args[0] === 'set') {
       slots = slotList(args[3], args[5])
       warn = false
-      return reply({ ok: true, action: 'set', changed: true, effective: { skill: args[3], describe: args[5] } })
+      return reply({ ok: true, action: 'set', changed: true, left_out: o.leftOut ?? [], effective: { skill: args[3], describe: args[5] } })
     }
     if (o.old) return { value: { exitCode: 2, stdout: '', stderr: `python3: can't open file '${path}': [Errno 2] No such file or directory` } }
     if (o.refuse && (args[0] === 'use' || args[0] === 'set')) return reply({ ok: false, errors: [o.refuse] }, 1)
@@ -432,6 +434,17 @@ test('changing a slot runs skills_cmd set and refreshes Doctor automatically', a
   expect(doctorCountAfter).toBe(doctorCountBefore + 1)
   await has(ui, /doctor clear/)
   expect(await textOf(ui, 'slot:ui-designer:design')).toMatch(/acme:design-kit · project/)
+  await ui.unmount()
+})
+
+test('a project choice that leaves out your own extra skills says so', async ($, on) => {
+  const ui = await open($, on, [], { leftOut: ['my-brand', 'my-voice'] })
+  await ui.press({ key: 'slot:ui-designer:design' })
+  await ui.select({ key: 'slot-skill', value: 'acme:design-kit' })
+  await ui.select({ key: 'slot-scope', value: 'project' })
+  await ui.press({ key: 'slot-save' })
+  const text = (await allText(ui)).replace(/\s+/g, ' ')
+  expect(text).toContain('ui-designer design is now acme:design-kit (project). Your own extra skills (my-brand, my-voice) do not count for it in this project')
   await ui.unmount()
 })
 

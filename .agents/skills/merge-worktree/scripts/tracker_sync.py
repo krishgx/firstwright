@@ -102,10 +102,7 @@ def _save_state(state):
     folder = fwlib.project_folder()
     if not folder.is_dir():
         return
-    try:
-        fwlib.write_atomic(folder / "state.json", json.dumps(state, indent=2) + "\n")
-    except OSError:
-        pass
+    fwlib.save_state(state)
 
 
 def _reopen_parent_if_bug(script, ref, ticket, texts):

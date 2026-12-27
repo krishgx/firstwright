@@ -78,7 +78,8 @@ def _check_hooks(session, beats):
                 if not rec:
                     lines.append(f"  {label}: never ran")
                     status = WARN if event == "SessionStart" else status
-                elif session and rec.get("session_id") == session:
+                elif session and (rec.get("session_id") == session or (event == "SessionStart" and fwlib.session_model(session))):
+                    # A session that started later replaces the hook's record, but not this session's own one.
                     lines.append(f"  {label}: ok, fired this session")
                 else:
                     age = max(0, int(now - float(rec.get("time") or now)))
@@ -113,8 +114,11 @@ def _check_policy(installed):
     warn = policy.tracker_warning(installed)
     lines.append(warn or f"Tracker: {fwlib.option('tracker')}: ok.")
     lines += [f"Fleet: preset '{crew.preset}' is active." if crew.preset else "Fleet: no preset is active.", *(f"  warning: {m}" for m in fleet.messages(crew))]
-    slot_warns = [w for role in fwlib.load_roles()["roles"] for s in slotlib.resolve(role, installed) for w in s["warnings"]]
+    slots = [s for role in fwlib.load_roles()["roles"] for s in slotlib.resolve(role, installed)]
+    slot_warns = [w for s in slots for w in s["warnings"]]
     lines.extend([f"  warning: {w}" for w in slot_warns] if slot_warns else ["Skill slots: ok."])
+    lines += [f"  {s['slot']}: '{s['chosen']}' is not installed, so the agent's built-in guidance is used. Nothing to fix."
+              for s in slots if s["source"] == "fallback" and s["skill"] == slotlib.BUILTIN and not s["warnings"]]
     return (WARN if warn or crew.problems or slot_warns else status), lines
 
 

@@ -9,7 +9,7 @@
   <a href="#update-and-uninstall"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrishgx%2Ffirstwright%2Fmain%2Fplugins%2Ffirstwright%2F.claude-plugin%2Fplugin.json&amp;query=%24.version&amp;prefix=v&amp;label=version&amp;color=7657e6" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-d98a00" /></a>
   <a href="#install"><img alt="Python 3.9 or newer" src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&amp;logoColor=white" /></a>
-  <a href="docs/support.md#operating-systems-and-trackers"><img alt="Runs on macOS, Linux and WSL2" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Linux%20%7C%20WSL2-4d5661" /></a>
+  <a href="docs/support.md#operating-systems-and-trackers"><img alt="Runs on macOS and Linux" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Linux-4d5661" /></a>
 </p>
 
 <p align="center">
@@ -74,7 +74,8 @@ echo '{"agent_type": "firstwright:surgeon-reviewer",
 
 ## Install
 
-You need macOS, Linux or WSL2, git, and Python 3.9 or newer as `python3`.
+You need macOS or Linux, git, and Python 3.9 or newer as `python3`.
+WSL2 should work like Linux, but nobody has tested it yet.
 
 | Tool | Workflow and skills | Guard |
 |---|---|---|
@@ -273,7 +274,7 @@ Until you do, tickets are Markdown files in `.firstwright/tickets/`.
 <summary>What the panel looks like (shortened)</summary>
 
 ```text
-firstwright 0.8.0  ✔ doctor clear
+firstwright 0.8.1  ✔ doctor clear
 
 Fleet  model and effort of each helper; a change counts from the next helper
     preset     balanced
@@ -338,7 +339,8 @@ python3 scripts/live_checks.py --help        # the same for Codex and Antigravit
 ```
 
 See [Development](docs/development.md) before you test local changes.
-Bug reports and pull requests are welcome: [open an issue](https://github.com/krishgx/firstwright/issues).
+Bug reports and pull requests are welcome: see [Contributing](CONTRIBUTING.md).
+Report security problems [privately](SECURITY.md).
 
 ## Credits and license
 

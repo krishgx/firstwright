@@ -2,7 +2,7 @@
   "name": "firstwright",
   "owner": {"name": "Krishna"},
   "metadata": {
-    "description": "firstwright: an orchestrated multi-agent workflow for Claude Code."
+    "description": "firstwright: an orchestrated multi-agent workflow for Claude Code, Codex and Antigravity."
   },
   "plugins": [
     {

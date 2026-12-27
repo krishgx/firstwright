@@ -11,7 +11,7 @@ Save firstwright settings only after confirmation, with the scripts below.
 
 ## 1. Platform and Python 3.9+
 
-firstwright supports macOS, Linux, and Windows via WSL2, and runs hooks directly via `python3` (Python 3.9 or newer, stdlib only; stock macOS Python 3.9 works).
+firstwright supports macOS and Linux (WSL2 should work like Linux, but is untested), and runs hooks directly via `python3` (Python 3.9 or newer, stdlib only; stock macOS Python 3.9 works).
 Native Windows shells are not supported; recommend WSL2 on Windows.
 The doctor (step 6) confirms `python3` is available and >= 3.9.
 

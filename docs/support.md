@@ -21,14 +21,15 @@ Needs version 2.1.334 or newer.
 | Tool | Level | Good to know |
 |---|---|---|
 | OpenAI Codex | **Full**, once you approve the hooks | Checked live on `codex-cli 0.179.0`. Roles cannot open interactive shells, because Codex does not run hooks for text typed into them. See the [Codex adapter](../adapters/codex/README.md). |
-| Google Antigravity | **Full** | Checked live on `agy 1.6.2`. Plugin hooks in the IDE are not verified. See the [Antigravity adapter](../adapters/antigravity/README.md). |
+| Google Antigravity | **Full** | Checked live on `agy 1.6.4`. Plugin hooks in the IDE are not verified. See the [Antigravity adapter](../adapters/antigravity/README.md). |
 | OpenCode, Grok Build, Copilot CLI | **Advisory** | They read `AGENTS.md` and `.agents/skills/`. |
 | Gemini CLI, Aider | **Advisory** | They read `AGENTS.md` only after you change a setting; setup tells you which. |
 | Windsurf, Cline, Roo Code, Kiro, Goose and others | **Advisory** | Install with `npx skills add krishgx/firstwright`, then run the setup skill. |
 
 ## Operating systems and trackers
 
-macOS (with its stock Python 3.9), Linux and WSL2 are supported.
+macOS (with its stock Python 3.9) and Linux are supported.
+WSL2 should work like Linux, but it is not tested yet.
 Native Windows shells are not.
 
 Tickets in Markdown files work in every tool.

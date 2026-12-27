@@ -67,6 +67,15 @@ def test_session_defaults_to_claude_code_session_id(run_script, tmp_path):
     assert "guard: warn (plugin option)\n" in out
 
 
+def test_a_session_that_starts_later_does_not_make_the_doctor_warn_in_this_one(run_script, tmp_path):
+    for sid in ("S1", "S2"):
+        run_script("session_start.py", {"hook_event_name": "SessionStart", "session_id": sid, "source": "startup", "model": "opus"})
+    for sid, status in (("S1", "ok"), ("S2", "ok"), ("S3", "warn")):
+        out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", "--session", sid, "--json")
+        hooks = next(c for c in json.loads(out)["checks"] if c["id"] == "hooks")
+        assert (hooks["status"], "fired this session" in hooks["lines"][1]) == (status, status == "ok"), sid
+
+
 def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
     sandbox.user_config.mkdir(parents=True)
     (sandbox.user_config / "skills.json").write_text(
@@ -84,6 +93,17 @@ def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
     assert "Project memory: 2,100 chars, over 2,000-char cap." in out
     assert "warning: firstwright: ui-designer slot 'design'" in out
     assert "invalid value 'bogus'" in out
+
+
+def test_doctor_says_that_built_in_guidance_stands_in_for_a_default_skill_that_is_not_installed(run_script, tmp_path):
+    transcript = tmp_path / "session.jsonl"
+    line = "design: 'impeccable:impeccable' is not installed, so the agent's built-in guidance is used."
+    for names, told in ((["firstwright:grill"], True), (["firstwright:grill", "impeccable:impeccable"], False)):
+        listing = {"type": "skill_listing", "isInitial": True, "names": names}
+        transcript.write_text(json.dumps({"attachment": listing}) + "\n", encoding="utf-8")
+        out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", "--transcript", str(transcript))
+        assert "Skill slots: ok." in out
+        assert (line in out) is told
 
 
 def test_tracker_check_uses_the_saved_option_when_the_skill_command_has_no_option_env(run_script, sandbox, tmp_path):

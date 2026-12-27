@@ -3,6 +3,8 @@
 import json
 import sys
 
+import pytest
+
 from conftest import SCRIPTS_DIR
 
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -57,6 +59,18 @@ def test_session_start_enforces_project_memory_cap(run_script, sandbox):
     out = _start(run_script)
     assert "2,000-char cap" in out["systemMessage"]
     assert ("p" * 100) not in out["hookSpecificOutput"]["additionalContext"]
+
+
+@pytest.mark.parametrize("before", ["[1, 2, 3]", '{"mine": true}', None])
+def test_session_start_writes_nothing_through_a_link_out_of_the_project(run_script, sandbox, tmp_path, before):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if before:
+        (outside / "state.json").write_text(before)
+    sandbox.project_config.symlink_to(outside)
+    out = _start(run_script, source="startup", session_id="s1")
+    assert out["hookSpecificOutput"]["additionalContext"]  # the session starts as usual
+    assert [p.read_text() for p in outside.iterdir()] == ([before] if before else [])
 
 
 def test_session_start_tracks_session_counter_and_post_compact_pointers(run_script, sandbox):

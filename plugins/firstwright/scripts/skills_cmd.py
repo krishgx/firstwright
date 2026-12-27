@@ -157,8 +157,11 @@ def _finish(args, result, message):
 def cmd_set(args):
     _validate(args.role, args.slot)
     skill = args.skill.strip()
+    left_out = []
     if args.extras is None:  # keep the ones that count now, because the saved line says everything
-        extras = slotlib.extras_for(slotlib.load_choices(), args.role, args.slot, args.scope)[0]
+        extras, source = slotlib.extras_for(slotlib.load_choices(), args.role, args.slot, args.scope)
+        if args.scope == "project" and source == "user":  # a team may share the project's file
+            left_out, (extras, _) = extras, slotlib.extras_for({}, args.role, args.slot)
     else:
         extras = [e.strip() for e in args.extras.split(",") if e.strip()]
     if not skill or any(re.search(r"[\s,]", name) for name in (skill, *extras)):
@@ -166,8 +169,9 @@ def cmd_set(args):
     path = settings.path_for(args.scope)
     _save(args, {"skill": skill, "extras": extras})
     result = {"action": "set", "role": args.role, "slot": args.slot, "scope": args.scope,
-              "skill": skill, "path": str(path), "changed": True}
-    return _finish(args, result, f"Saved {args.role} {args.slot} = {skill} in {path}.")
+              "skill": skill, "path": str(path), "changed": True, "left_out": left_out}
+    note = f" Your own extra skills ({', '.join(left_out)}) do not count for it in this project; --extras adds them." if left_out else ""
+    return _finish(args, result, f"Saved {args.role} {args.slot} = {skill} in {path}.{note}")
 
 
 def cmd_reset(args):

@@ -147,3 +147,11 @@ def test_merge_worktree_works_from_its_own_folder_and_moves_the_ticket(copy_skil
     assert not worktree.exists()
     assert "- Status: in_review" in board.read_text(encoding="utf-8")
     assert _files(skill) == shipped
+
+
+@pytest.mark.parametrize("folder", sorted(SKILLS.glob("*/scripts")), ids=lambda path: path.parent.name)
+def test_the_scripts_of_a_skill_load_with_only_their_own_folder(folder, tmp_path):
+    names = [path.stem for path in folder.glob("*.py")]
+    code = f"import sys; sys.path.insert(0, {str(folder)!r}); [__import__(name) for name in {names!r}]"
+    done = subprocess.run([sys.executable, "-B", "-I", "-c", code], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr

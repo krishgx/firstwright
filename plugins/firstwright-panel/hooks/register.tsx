@@ -269,13 +269,14 @@ async function changeSlot($: $T, how: 'set' | 'reset') {
   await act($, at, async () => {
     const args = how === 'set' ? ['set', e.role, e.slot, e.skill] : ['reset', e.role, e.slot]
     const r = await script($, root, 'skills_cmd.py', [...args, '--scope', e.scope, '--json', ...(await sessionArgs($))])
-    const res = parse<{ ok: boolean; errors?: string[]; changed?: boolean; effective?: { skill: string; describe: string } }>(r)
+    const res = parse<{ ok: boolean; errors?: string[]; changed?: boolean; left_out?: string[]; effective?: { skill: string; describe: string } }>(r)
     if (!res?.ok) return `✖ ${res?.errors?.[0] ?? firstError(r)}`
     await reload($, root)
     await closeEditor($, at)
     const now = res.effective ? `${e.role} ${e.slot} is now ${res.effective.skill} (${res.effective.describe})` : 'saved'
     if (how === 'reset' && !res.changed) return `✔ No ${e.scope} choice to reset; ${now}`
-    return `✔ ${now}`
+    const left = res.left_out?.length ? `. Your own extra skills (${res.left_out.join(', ')}) do not count for it in this project` : ''
+    return `✔ ${now}${left}`
   })
 }
 
