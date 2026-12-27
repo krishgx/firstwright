@@ -8,6 +8,7 @@ import pytest
 from test_skill_design_research import SKILL, flat, read, section
 
 GUIDE = "references/mockups.md"
+NATIVE = "references/native-apps.md"
 
 
 def review_page():
@@ -107,3 +108,42 @@ def test_review_page_is_self_contained_and_treats_data_as_text():
 
 def test_an_empty_switch_group_takes_no_space():
     assert "fieldset:not(:has(button)) { display: none; }" in review_page()
+
+
+# --- native mobile apps (M11-7) -------------------------------------------------
+
+
+@pytest.mark.parametrize("rule", [
+    "at least one of the 6 to 8 candidates is the platform's own guidance",
+    "a home screen is not a landing page",
+    "44 x 44",
+    "48 x 48",
+    "3 to 5 places",
+    "floats above the content",
+    "no hover",
+    "under the camera area",
+    "never copy apple's fonts or symbols",
+    "the user still picks the look",
+])
+def test_native_guide_states_the_platform_rules(rule):
+    assert rule in flat(NATIVE)
+
+
+def test_native_directions_show_a_home_and_an_inner_screen():
+    shown = section(read(NATIVE), "What each direction shows")
+    for page in ("home.html", "inner.html", "parts.html"):
+        assert f"`{page}`" in shown
+
+
+def test_every_step_that_differs_points_to_the_native_guide():
+    assert "PLATFORM: web | iPhone | Android" in read()
+    for name in ("SKILL.md", GUIDE, "references/research.md", "references/design-system.md"):
+        assert NATIVE in read(name), name
+
+
+def test_review_page_knows_the_sizes_the_native_guide_names():
+    assert review_data()["sizes"] == ["desktop", "phone"]
+    page, guide = review_page(), read(NATIVE)
+    for key, width, height in (("iphone", 402, 874), ("android", 412, 915)):
+        assert f"{key}: [{width}, {height}, " in page
+        assert f"{width} x {height}" in guide and f'["{key}"]' in guide

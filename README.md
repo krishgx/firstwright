@@ -285,7 +285,7 @@ Until you do, tickets are Markdown files in `.firstwright/tickets/`.
 <summary>What the panel looks like (shortened)</summary>
 
 ```text
-firstwright 0.8.1  ✔ doctor clear
+firstwright 0.8.2  ✔ doctor clear
 
 Fleet  model and effort of each helper; a change counts from the next helper
     preset     balanced
@@ -350,6 +350,7 @@ claude plugin test plugins/firstwright-panel # panel tests
 python3 scripts/compare_guard.py             # no guard change allows what origin/main refuses
 python3 scripts/smoke.py                     # real-Claude smoke tests, on demand
 python3 scripts/live_checks.py --help        # the same for Codex and Antigravity, on demand
+python3 scripts/check_sources.py             # do the listed design sources still open, on demand
 ```
 
 See [Development](docs/development.md) before you test local changes.

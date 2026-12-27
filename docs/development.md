@@ -32,6 +32,12 @@ Edit the sources in `plugins/firstwright/` and `adapters/`, then run the script 
 Both take `--check` to report differences without writing.
 The [decision records](adr/) explain why the repository root is a plugin.
 
+## Design sources
+
+`python3 scripts/check_sources.py` asks every site in the design-research source list whether it still opens, and names the ones that moved, vanished or refuse scripts.
+Run it before a release, then fix the list by hand.
+It needs a connection and a Python with HTTPS support, and it refuses to run in CI.
+
 ## Releases
 
 Bump `version` in a plugin's `plugin.json` for every change that users should get.

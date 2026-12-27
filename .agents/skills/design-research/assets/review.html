@@ -7,12 +7,15 @@
 <link rel="icon" href="data:,">
 <meta name="claude:search" content="Three design directions for one product, shown as working mockups. Switch between directions, screens and desktop or phone width, or compare all three side by side.">
 <!-- Fill in this block. Write every < in a value as \u003c, because a closing script tag inside the text would end the block and run as HTML.
-     "labels" names the screens that exist: add "inner" and "parts" in stage 2. -->
+     "labels" names the screens that exist: add "inner" and "parts" in stage 2.
+     "sizes" is ["desktop", "phone"] for the web. For a native app use ["iphone"], ["android"] or both, the leading one first.
+     A screen whose key ends in -iphone or -android always gets that phone. -->
 <script type="application/json" id="directions">
 {
   "title": "Design directions",
   "round": 1,
   "labels": {"home": "Main screen"},
+  "sizes": ["desktop", "phone"],
   "directions": [
     {"key": "a", "name": "Direction name", "idea": "One sentence on the idea.", "why": "Why it fits this product.", "risk": "The honest downside.",
      "references": [{"name": "Reference", "url": "https://example.com", "note": "What we took from it"}]},
@@ -80,9 +83,16 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
 <script>
 {
   const data = JSON.parse(document.getElementById("directions").textContent);
-  const sizes = { desktop: [1280, 800], phone: [375, 812] };
+  // Width, height and corner of each screen. A phone app gets the rounded corners of its device.
+  const sizes = { desktop: [1280, 800, 0], phone: [375, 812, 0], iphone: [402, 874, 55], android: [412, 915, 40] };
+  const sizeNames = { desktop: "Desktop", phone: "Phone", iphone: "iPhone", android: "Android" };
+  const known = (data.sizes || []).filter((size) => Object.hasOwn(sizes, size));
+  const shownSizes = known.length ? known : ["desktop", "phone"];
+  // A native screen is drawn for one phone, so its size follows from the screen and needs no switch.
+  const native = shownSizes.every((size) => size === "iphone" || size === "android");
+  const sizeOf = (screen) => shownSizes.find((size) => screen.endsWith("-" + size)) || shownSizes[0];
   const letter = (key) => key.toUpperCase();
-  const state = { direction: "all", screen: "home", size: "desktop" };
+  const state = { direction: "all", screen: "home", size: shownSizes[0] };
   const main = document.getElementById("main");
 
   const make = (tag, text, className) => {
@@ -128,7 +138,7 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
     const path = d.key + "/" + state.screen + ".html";
     const stage = make("div", "", "stage");
     const frame = make("iframe");
-    frame.title = letter(d.key) + ", " + data.labels[state.screen] + ", " + state.size;
+    frame.title = letter(d.key) + ", " + data.labels[state.screen] + ", " + sizeNames[state.size];
     frame.src = path;
     stage.append(frame);
     const open = make("a", "Open full size", "open");
@@ -139,7 +149,7 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
   };
 
   const fit = () => {
-    const [width, height] = sizes[state.size];
+    const [width, height, corner] = sizes[state.size];
     for (const stage of document.querySelectorAll(".stage")) {
       const scale = Math.min(1, stage.parentElement.clientWidth / width);
       const frame = stage.firstElementChild;
@@ -148,10 +158,12 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
       frame.style.transform = "scale(" + scale + ")";
       stage.style.width = Math.floor(width * scale) + "px";
       stage.style.height = Math.floor(height * scale) + "px";
+      stage.style.borderRadius = corner * scale + "px";
     }
   };
 
   const draw = () => {
+    if (native) state.size = sizeOf(state.screen);
     for (const [id, name] of [["pick-direction", "direction"], ["pick-screen", "screen"], ["pick-size", "size"]]) {
       for (const button of document.getElementById(id).querySelectorAll("button")) {
         button.setAttribute("aria-pressed", String(button.dataset.value === state[name]));
@@ -165,10 +177,10 @@ iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
 
   document.title = data.title;
   document.getElementById("title").textContent = data.title + ", round " + data.round;
-  // One direction, or one screen, needs no switch.
+  // One direction, screen or size needs no switch.
   if (data.directions.length > 1) choices("pick-direction", "direction", [["all", "Compare"], ...data.directions.map((d) => [d.key, letter(d.key)])]);
   if (Object.keys(data.labels).length > 1) choices("pick-screen", "screen", Object.entries(data.labels));
-  choices("pick-size", "size", [["desktop", "Desktop"], ["phone", "Phone"]]);
+  if (!native && shownSizes.length > 1) choices("pick-size", "size", shownSizes.map((size) => [size, sizeNames[size]]));
   addEventListener("resize", fit);
   draw();
 }

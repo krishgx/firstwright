@@ -45,6 +45,7 @@ A component may use only names that are defined, written like `{colors.primary}`
 Write hover, focus and other states as their own entries, such as `button-primary-hover`.
 
 Then these sections, in this order. Leave one out only when it does not apply.
+For a native app, `references/native-apps.md` says what changes.
 
 | Section | What it must settle |
 |---|---|

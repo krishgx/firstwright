@@ -9,7 +9,9 @@ Each direction shows enough to judge the whole UI, and no more. The rest is buil
 |---|---|---|---|
 | Website or shop | top of the home page and one full content section | the page that explains or sells most | yes |
 | Web app or dashboard | the screen people work in all day, full of believable data; no hero | a detail, form or settings screen | yes |
-| Mobile app | the first two screens of the main task, side by side | the next two screens of that task | yes |
+| Native mobile app | the home screen on an ordinary day | a detail, a form or a step of the main task | yes |
+
+For a native app, read `references/native-apps.md` too: its sizes, platform rules and checks replace the ones here.
 
 A strong opening can hide a design that fails on normal content.
 The content section and the inner screen are there to show that, so give them real, ordinary material.
@@ -104,6 +106,7 @@ round-<n>/
 - **Good standing still.** Judge and show the design without movement. Motion comes after the choice, so it cannot hide a weak design.
 - **Loading:** plain HTML, CSS and a little script. Fonts come from Google Fonts or from `files/`; everything else is in the round folder, so a published copy works too.
 - **Sizes:** designed for 1280 px and for 375 px, not a shrunken desktop page. The main visual must also work on the phone.
+  A native app has one size, the phone's.
 - **Basics that no direction may skip:** readable contrast, visible keyboard focus, 44 px touch targets, labels on fields, and reduced motion respected.
 
 Then fill in the `directions` block at the top of `index.html`: name, idea, why, risk and reference links.
