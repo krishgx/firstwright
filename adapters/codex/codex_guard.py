@@ -48,6 +48,15 @@ def resolve_role(agent_type: object, roles: dict) -> str | None:
     return None
 
 
+def session_role(roles: dict) -> tuple[str | None, str]:
+    """(role, problem) of a whole `codex exec` session that firstwright started as one helper, from FIRSTWRIGHT_ROLE."""
+    named = os.environ.get("FIRSTWRIGHT_ROLE", "").strip()
+    if not named:
+        return None, ""
+    role = named.removeprefix(CODEX_ROLE_PREFIX)
+    return (role, "") if role in roles else (None, f"unknown FIRSTWRIGHT_ROLE {named!r}")
+
+
 def extract_patch_paths(patch_text: str) -> tuple[str, ...]:
     paths: list[str] = []
     for m in _PATCH_PATH.finditer(patch_text or ""):
@@ -158,7 +167,7 @@ def evaluate_payload(raw: str) -> tuple[bool, str]:
     try:
         payload = json.loads(raw)
     except ValueError:
-        if _CLAIMS_SUBAGENT.search(raw):
+        if _CLAIMS_SUBAGENT.search(raw) or os.environ.get("FIRSTWRIGHT_ROLE"):
             return False, "firstwright guard: malformed Codex hook input for a subagent."
         return True, ""
 
@@ -168,6 +177,10 @@ def evaluate_payload(raw: str) -> tuple[bool, str]:
     try:
         roles = fwlib.load_roles()["roles"]
         role = resolve_role(payload.get("agent_type"), roles)
+        if not role:  # also an agent that such a session starts: the limits are those of the session
+            role, problem = session_role(roles)
+            if problem:
+                return False, f"firstwright guard: BLOCKED: {problem}."
         if not role:
             return True, ""
 
