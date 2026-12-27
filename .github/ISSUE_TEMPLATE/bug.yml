@@ -1,0 +1,39 @@
+name: Bug report
+description: Something does not work as the documentation says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove secrets, private paths and project names before you paste output.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - Claude Code
+        - OpenAI Codex
+        - Google Antigravity
+        - Another tool
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The versions of the tool and of firstwright, and your operating system.
+      placeholder: Claude Code 2.1.358, firstwright 0.8.1, macOS 26
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor or setup result
+      description: In Claude Code, the output of /firstwright:doctor. In other tools, what the firstwright-setup skill says.
+      render: text

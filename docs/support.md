@@ -28,7 +28,8 @@ Needs version 2.1.334 or newer.
 
 ## Operating systems and trackers
 
-macOS (with its stock Python 3.9), Linux and WSL2 are supported.
+macOS (with its stock Python 3.9) and Linux are supported.
+WSL2 should work like Linux, but it is not tested yet.
 Native Windows shells are not.
 
 Tickets in Markdown files work in every tool.
