@@ -78,7 +78,8 @@ def _check_hooks(session, beats):
                 if not rec:
                     lines.append(f"  {label}: never ran")
                     status = WARN if event == "SessionStart" else status
-                elif session and rec.get("session_id") == session:
+                elif session and (rec.get("session_id") == session or (event == "SessionStart" and fwlib.session_model(session))):
+                    # A session that started later replaces the hook's record, but not this session's own one.
                     lines.append(f"  {label}: ok, fired this session")
                 else:
                     age = max(0, int(now - float(rec.get("time") or now)))

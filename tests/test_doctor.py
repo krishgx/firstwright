@@ -67,6 +67,15 @@ def test_session_defaults_to_claude_code_session_id(run_script, tmp_path):
     assert "guard: warn (plugin option)\n" in out
 
 
+def test_a_session_that_starts_later_does_not_make_the_doctor_warn_in_this_one(run_script, tmp_path):
+    for sid in ("S1", "S2"):
+        run_script("session_start.py", {"hook_event_name": "SessionStart", "session_id": sid, "source": "startup", "model": "opus"})
+    for sid, status in (("S1", "ok"), ("S2", "ok"), ("S3", "warn")):
+        out = run_doctor(run_script, tmp_path, "--claude-version", "2.1.337", "--session", sid, "--json")
+        hooks = next(c for c in json.loads(out)["checks"] if c["id"] == "hooks")
+        assert (hooks["status"], "fired this session" in hooks["lines"][1]) == (status, status == "ok"), sid
+
+
 def test_policy_taste_addenda_and_slot_warnings(run_script, sandbox, tmp_path):
     sandbox.user_config.mkdir(parents=True)
     (sandbox.user_config / "skills.json").write_text(
