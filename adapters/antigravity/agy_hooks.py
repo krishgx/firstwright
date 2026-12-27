@@ -197,7 +197,8 @@ def _handle_subagent_start(payload: dict, cwd: str | None) -> dict:
                     "prompt": prompt,
                     "description": role_desc,
                     "cwd": cwd or "",
-                }
+                },
+                add_ons=False,
             )
         except Exception:  # noqa: BLE001, S110 - never block invoke_subagent
             pass
@@ -319,7 +320,7 @@ def _handle_subagent_stop(payload: dict, role: str | None, cwd: str | None) -> d
         "cwd": cwd or "",
     }
     try:
-        tracker_sync.on_subagent_stop(stop_payload)
+        tracker_sync.on_subagent_stop(stop_payload, add_ons=False)
     except Exception:  # noqa: BLE001, S110 - lifecycle hooks always fail open cleanly
         pass
     return {}

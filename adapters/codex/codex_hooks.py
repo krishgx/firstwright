@@ -146,7 +146,7 @@ def handle_event(event_kind: str, payload: dict) -> dict | None:
         translated["agent_type"] = mapped
 
     if event_kind == "subagent-start":
-        tracker_sync.on_subagent_start(translated)
+        tracker_sync.on_subagent_start(translated, add_ons=False)
         if mapped:
             sub_ctx = build_subagent_context(cwd, role=mapped)
             if sub_ctx:
@@ -159,7 +159,7 @@ def handle_event(event_kind: str, payload: dict) -> dict | None:
         return None
 
     if event_kind == "subagent-stop":
-        tracker_sync.on_subagent_stop(translated)
+        tracker_sync.on_subagent_stop(translated, add_ons=False)
         return None
 
     return None
