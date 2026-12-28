@@ -184,7 +184,12 @@ For a purely linear chain that means top to bottom.
 While the work runs, keep the tracker current through the contract:
 
 - Move a ticket to `in_progress` when work starts, to `in_review` when it is ready for the user to check, and to `done` only after the user approves it.
+- A yes to merging a pull request, or the user merging it, is that approval, also where the project's own instructions ask for one.
+  Once the merge is confirmed, move the tickets it finished to `done` and report it; do not ask again.
+  A ticket with work left, such as a deployment, stays open: say what is left.
+- Without a merge, such as a local commit or a pull request left open, ask before you move tickets to `done`.
+- Move the milestone ticket to `done` when all its slices are `done`.
 - Add a note at real milestones only, like a decision, a blocker or a finished part.
 - Link the pull request when one is opened.
 
-Do NOT close or modify any parent ticket the plan came from.
+Do NOT close or modify any ticket the plan came from.
