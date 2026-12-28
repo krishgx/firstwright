@@ -1,0 +1,151 @@
+"""How a ticket ends at night: committed with proof (`finish`), or set aside with its work on a branch (`park`).
+
+`run["last"]` is the last finished commit. It is stored before the branch moves there, so a process that dies in
+between leaves enough to complete the move.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+
+import night_packages
+import night_proof
+import night_reviews
+from autopilot_plan import Refused, one_line
+from autopilot_run import git, own_tree, run_checks, tip, tree_now
+
+ENDED = ("finished", "parked")
+
+
+def tree_of(folder, commit):
+    return git(folder, "rev-parse", f"{commit}^{{tree}}")
+
+
+def move(tree, branch, old, new):
+    """Move the night branch and the index, and no file. The branch comes last: it shows that all is done."""
+    git(tree, "read-tree", "--reset", new)
+    git(tree, "update-ref", f"refs/heads/{branch}", new, old)
+
+
+def begin(project, ref):
+    """(the run, the ticket, the night worktree, the last finished commit, [what is wrong with the place])"""
+    run = project.in_state("running")
+    tree, last, wrong = project.tree(run["id"]), run.get("last") or run["base"], []
+    ticket = next((t for t in run["tickets"] if t["ref"] == ref), None)
+    if not ticket:
+        raise Refused(f"{ref!r} is not a ticket of the run {run['id']}. Its tickets: {', '.join(run['order'])}")
+    if project.root != os.path.realpath(tree):
+        wrong.append(f"this command does not run in the night worktree; enter {tree} first")
+    if not own_tree(tree, run["branch"]):
+        wrong.append(f"{tree} is not on the branch {run['branch']}, and only the user can switch it back")
+    elif last != run["base"] and tip(tree, "HEAD") == tip(tree, f"{last}^"):
+        move(tree, run["branch"], tip(tree, "HEAD"), last)
+        print(f"completed: an earlier `finish` was cut off, and {run['branch']} is now at its commit {last[:10]}")
+    if ticket["state"] in ENDED:
+        raise Refused(f"{ref} is already {ticket['state']}")
+    return run, ticket, tree, last, wrong
+
+
+def why_not(project, run, ticket, tree, last, now):
+    """Every reason why this state of the code is not a finished ticket, except for the checks."""
+    states = {t["ref"]: t["state"] for t in run["tickets"]}
+    for needed in ticket["needs"]:
+        if states[needed] != "finished":
+            yield f"{ticket['ref']} needs {needed}, which is {states[needed]} and not finished"
+    if tip(tree, "HEAD") != last:
+        yield f"the night worktree is not at the last finished commit {last[:10]}. Only `finish` commits at night. Park the ticket: that keeps the work and the other commits on a branch of their own"
+    if now == tree_of(tree, last):
+        yield "there are no changes, so there is nothing to finish"
+        return
+    yield from night_proof.weakened(tree, last, now, ticket["may_change"])
+    added = night_packages.added_packages(tree, last, now)
+    if extra := night_packages.unapproved(added, run["packages"]):
+        yield f"these new packages were not approved in the evening: {', '.join(extra)}. Do without them, or park the ticket"
+    reviews = night_reviews.read(project.reviews(run), max(t.get("time", 0) for t in run["tickets"]))
+    for role, needed in (("surgeon-reviewer", True), ("security-reviewer", bool(added))):
+        if wrong := night_reviews.objection(role, reviews, now, needed):
+            yield wrong
+
+
+def finish(project, ref, message):
+    run, ticket, tree, last, wrong = begin(project, ref)
+    now = tree_now(tree)
+    if wrong := wrong + list(why_not(project, run, ticket, tree, last, now)):
+        raise Refused(*wrong)
+    results = run_checks(tree, run["checks"])
+    if failed := [one_line(result["command"]) for result in results if result["exit"]]:
+        wrong.append(f"{ref} is not done, because these checks fail: {', '.join(failed)}. Fix the cause, then have it reviewed again")
+    if (after := tree_now(tree)) != now:
+        names = git(tree, "diff-tree", "-r", "--name-only", now, after).splitlines()
+        wrong.append(f"these files changed while the checks ran, so nobody reviewed them as they are now: {', '.join(names)}. Undo that, or keep it and start a new review")
+    if tip(tree, "HEAD") != last:
+        wrong.append("the night branch moved while the checks ran, so nothing was committed")
+    if wrong:
+        raise Refused(*wrong)
+    # Not `git commit`: the project's commit hooks could change what was reviewed and checked.
+    commit = git(tree, "commit-tree", now, "-p", last, "-m", message.strip() or f"{ref}: {one_line(ticket['title'])}")
+    run = project.in_state("running")  # the user may have stopped it meanwhile
+    ended = {"state": "finished", "commit": commit, "time": time.time(), "results": results}
+    project.store({**run, "last": commit, "tickets": [{**t, **ended} if t["ref"] == ref else t for t in run["tickets"]]})
+    move(tree, run["branch"], last, commit)
+    print(f"finished: {ref}, commit {commit[:10]} on {run['branch']}")
+    return 0
+
+
+# --- park --------------------------------------------------------------------------
+
+
+def save_work(tree, run, ticket, question, now, last):
+    """The branch that holds exactly this state of the code, or None when there is no work."""
+    head = tip(tree, "HEAD")  # the last finished commit, or a commit made by hand, which must not get lost
+    empty = head == last and now == tree_of(tree, last)
+    first = f"{run['branch']}-parked-" + re.sub(r"\.(?=\.|$|lock$)", "-", ticket["ref"])  # git refuses such names
+    name, number, found = first, 1, None
+    while commit := tip(tree, f"refs/heads/{name}"):
+        if tip(tree, f"{commit}^") == head and (empty or tree_of(tree, commit) == now):
+            found = name  # an earlier `park` was cut off after it had saved the work
+        number += 1
+        name = f"{first}-{number}"
+    if found or empty:
+        return found
+    commit = git(tree, "commit-tree", now, "-p", head, "-m", f"Parked {ticket['ref']}: {one_line(ticket['title'])}\n\n{question}")
+    git(tree, "update-ref", f"refs/heads/{name}", commit, "")
+    return name
+
+
+def dependents(tickets, ref):
+    """The open tickets that need this one, directly or through others."""
+    found = {ref}
+    for ticket in tickets:  # needed tickets come first
+        if ticket["state"] not in ENDED and found.intersection(ticket["needs"]):
+            found.add(ticket["ref"])
+    return found - {ref}
+
+
+def park(project, ref, question):
+    run, ticket, tree, last, wrong = begin(project, ref)
+    question = question.strip()
+    if not question:
+        wrong.append("the question is empty, and the user needs to know what to answer")
+    if wrong:
+        raise Refused(*wrong)
+    now = tree_now(tree)
+    branch = save_work(tree, run, ticket, question, now, last)
+    if tree_now(tree) != now:
+        raise Refused("files changed while the work was saved, so nothing was removed. End the helper or command that still writes there, then park again")
+    git(tree, "add", "-A")  # git removes only files that it knows
+    git(tree, "read-tree", "--reset", "-u", last)
+    git(tree, "update-ref", f"refs/heads/{run['branch']}", last)
+    run = project.latest()
+    ended = {ref: {"state": "parked", "question": question, "time": time.time(), "branch": branch}}
+    for other in dependents(run["tickets"], ref):
+        ended[other] = {"state": "parked", "waits_for": ref, "time": ended[ref]["time"]}
+    project.store({**run, "tickets": [{**t, **ended.get(t["ref"], {})} for t in run["tickets"]]})
+    print(f"parked: {ref}. " + (f"Its work is on {branch}" if branch else "It had no changes, so there is no branch"))
+    for other in (t for t in run["order"] if t in ended and t != ref):
+        print(f"parked too: {other}, because it waits for {ref}")
+    if left := git(tree, "status", "--porcelain", "--untracked-files=normal"):
+        print(f"note: only the parked work told git to ignore these files, so they show up now: {one_line(left)}. Remove what the next ticket does not need")
+    return 0

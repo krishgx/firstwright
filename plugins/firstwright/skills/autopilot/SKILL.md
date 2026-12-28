@@ -82,6 +82,7 @@ Write the plan as JSON to the session scratchpad or the system temp folder:
 
 - List the tickets by priority; the script puts needed ones first.
 - `checks` are the project's own commands, from its instructions, manifest or CI.
+  Night commits do not run the project's commit hooks, so list here what those check.
 - `may_change` names the existing tests, CI files and check settings that the ticket has to change, relative to the project.
   Adding new tests to an existing file needs no entry; changing or removing a test that is there does.
 - `needs` names tickets of this plan only.

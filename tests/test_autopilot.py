@@ -14,6 +14,7 @@ from conftest import PLUGIN_ROOT, SCRIPTS_DIR
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import autopilot
+import autopilot_run
 
 DAY = "2026-12-28"
 PASS = f'"{sys.executable}" -c "print(1)"'
@@ -51,7 +52,7 @@ def sealed(monkeypatch, sandbox):
     monkeypatch.setenv("USERPROFILE", str(sandbox.home))
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(PLUGIN_ROOT))
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(sandbox.home))  # the current folder decides, not this
-    monkeypatch.setattr(autopilot, "today", lambda: DAY)
+    monkeypatch.setattr(autopilot_run, "today", lambda: DAY)
 
 
 @pytest.fixture
@@ -200,7 +201,7 @@ def test_needed_tickets_come_first_and_the_rest_keeps_its_order(repo, save):
 
 def test_a_planned_run_is_replaced_in_its_own_folder(repo, save, monkeypatch):
     save(plan(ticket("old")))
-    monkeypatch.setattr(autopilot, "today", lambda: "2026-12-29")
+    monkeypatch.setattr(autopilot_run, "today", lambda: "2026-12-29")
     assert save(plan(ticket("new")))[0] == 0
     assert sorted(p.name for p in home(repo).iterdir()) == [".gitignore", DAY]
     assert sorted(p.name for p in (home(repo) / DAY).iterdir()) == ["new.md", "run.json"]

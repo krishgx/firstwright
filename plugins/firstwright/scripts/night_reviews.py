@@ -1,0 +1,92 @@
+"""What the reviewers said at night: the plugin's helper hooks record it, `autopilot.py finish` reads it.
+
+`reviews.jsonl` in the run's folder gets one line when a reviewer starts and one each time it stops, with the
+exact state of the night worktree at that moment. So the session cannot claim a review that did not happen.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import fwlib
+
+GOOD = {"surgeon-reviewer": "SHIP", "security-reviewer": "PASS"}  # the only verdict of each that lets a ticket pass
+
+
+def verdict(report):
+    """What the last line that starts with `VERDICT:` says, or ""."""
+    marks = " \t*_`#>"  # some write it in bold or as a heading
+    lines = [line.strip(marks) for line in report.splitlines()] if isinstance(report, str) else []
+    return next((line[len("VERDICT:"):].strip(marks) for line in reversed(lines) if line.startswith("VERDICT:")), "")
+
+
+def runs_exist(folder):
+    root = fwlib.git_root(Path(folder) / "_")
+    if root and not os.path.isdir(os.path.join(root, ".git")):  # only a linked worktree must ask git for the main checkout
+        place = fwlib.handoff_place(root)
+        root = place and place[0]
+    return bool(root) and Path(root, ".firstwright", "autopilot").is_dir()
+
+
+def record(payload, event):
+    """Note that a reviewer of this session's run starts or stops. Never raises: without the line, `finish` refuses."""
+    try:
+        role = fwlib.agent_role(payload.get("agent_type"))
+        folder = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
+        if role not in GOOD or not folder or not runs_exist(folder):
+            return
+        import autopilot_run  # only a project with runs needs it
+
+        project = autopilot_run.Project(folder)
+        run = project.latest()
+        if not run or run["state"] != "running" or run["session"] != payload["session_id"]:
+            return
+        line = {"event": event, "agent": payload["agent_id"], "role": role, "time": time.time(), "tree": None}
+        if event == "stop":
+            line["verdict"] = verdict(payload.get("last_assistant_message"))
+        try:
+            line["tree"] = autopilot_run.tree_now(project.tree(run["id"]))
+        except (autopilot_run.Refused, OSError):
+            pass  # the line still counts, so an earlier stop of this reviewer does not
+        with open(project.reviews(run), "a", encoding="utf-8") as file:
+            file.write(json.dumps(line) + "\n")
+    except Exception:  # noqa: BLE001, S110 - a helper hook never fails because of the night
+        pass
+
+
+def read(file, since):
+    """The complete reviews that started at or after this time, the one that stopped last at the end."""
+    found = {}
+    for text in file.read_text(encoding="utf-8").splitlines() if file.exists() else ():
+        try:
+            line = json.loads(text)
+        except ValueError:
+            continue
+        earlier = found.pop(line["agent"], None)
+        if line["event"] == "start":
+            found[line["agent"]] = {"role": line["role"], "time": line["time"], "start": line["tree"]}
+        elif earlier:
+            found[line["agent"]] = {**earlier, "end": line["tree"], "verdict": line["verdict"]}
+    return [review for review in found.values() if "end" in review and review["time"] >= since]
+
+
+def objection(role, reviews, tree, needed=True):
+    """Why the reviews of this role do not let this state of the code pass, or ""."""
+    name, good = f"firstwright:{role}", GOOD[role]
+    own = [review for review in reviews if review["role"] == role]
+    here = [review for review in own if review["start"] == review["end"] == tree]
+    if here:
+        said = here[-1]["verdict"]
+        if said == good:
+            return ""
+        if not said:
+            return f"the last review by {name} has no line that starts with `VERDICT:`. Start a new review"
+        return f"{name} says {said!r}, and only {good!r} counts. Fix what it found, then start a new review"
+    if not needed:
+        return ""
+    if own:
+        return f"the code changed during or after the last review by {name}, so nobody reviewed it as it is now. Start a new review and change nothing until `finish`"
+    return f"there is no review of this ticket by {name}. Start one, and change nothing until `finish`"

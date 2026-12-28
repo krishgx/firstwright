@@ -6,10 +6,13 @@ Usage, from anywhere in the project:
     autopilot.py show [--json]          the plan and the check results
     autopilot.py discard                remove a planned run, unless its worktree holds work
     autopilot.py start                  start the planned run; only in its worktree, and only when night_hook.py answers
+    autopilot.py finish REF [--message TEXT]    commit a ticket, only with proof; in the night worktree
+    autopilot.py park REF --question TEXT       set a ticket aside with its work on a branch; in the night worktree
     autopilot.py stop [--reason TEXT]   stop the running one, from any session; deletes nothing
 
 A run is `.firstwright/autopilot/<date>/` in the main checkout: `run.json`, which only this script writes,
-and one `<ref>.md` per ticket for the developer who builds it.
+`reviews.jsonl`, which only the helper hooks write (night_reviews.py), and one `<ref>.md` per ticket for
+the developer who builds it.
 
 Exit codes: 0 done (`check`: every check passed); 1 refused, failed, or a check failed; 2 usage error.
 """
@@ -19,99 +22,23 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
-from collections import deque
-from pathlib import Path
 
+import autopilot_finish
 import conffile
 import fleet
 import fwlib
 import settings
 import worktree_setup
 from autopilot_plan import GROUPS, Refused, one_line, read_plan, ticket_text
+from autopilot_run import Project, git, own_tree, result_line, run_checks, tip
 
-TAIL = 30  # lines of a failing check
-RUN_ID = re.compile(r"\d{4}-\d\d-\d\d(-\d+)?")
 PLAN_AGE, SIGN_AGE, SHORTEST = 24 * 3600, 60, 30 * 60  # seconds
 MAC = sys.platform == "darwin"
-
-
-def today():
-    return time.strftime("%Y-%m-%d")
-
-
-def git(folder, *args, check=True):
-    """The output of a git command; without `check`, "" when it fails."""
-    done = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, encoding="utf-8", errors="replace", check=False)
-    if done.returncode and check:
-        raise Refused(f"git {args[0]} failed: {done.stderr.strip()}")
-    return "" if done.returncode else done.stdout.rstrip()
-
-
-def tip(folder, ref):
-    return git(folder, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False)
-
-
-class Project:
-    """The checkout that the command runs in, and the main checkout, which keeps the runs."""
-
-    def __init__(self, folder=None):
-        self.root = fwlib.git_root(Path(folder or Path.cwd()) / "_")
-        place = fwlib.handoff_place(self.root) if self.root else None
-        if not place:
-            raise Refused("this folder is not in a git repository, and autopilot needs one")
-        self.main = place[0]
-        self.runs = self.main / ".firstwright" / "autopilot"
-        self.trees = self.main / ".claude" / "worktrees"  # Claude Code enters a worktree there without asking
-
-    def tree(self, run_id):
-        return self.trees / f"night-{run_id}"
-
-    def sign(self, run):
-        """Where the night hook shows that it saw the start command."""
-        return self.runs / run["id"] / "sign.json"
-
-    def every(self):
-        """[(run.json, the run, or None when the file cannot be read)]"""
-        found = []
-        for file in self.runs.glob("[0-9]*/run.json"):
-            run = fwlib._read_json(file)
-            good = run.get("state") and run.get("id") == file.parent.name and RUN_ID.fullmatch(run["id"])
-            found.append((file, run if good else None))
-        return found
-
-    def latest(self):
-        """The newest run, or None."""
-        found = self.every()
-        for file, run in found:
-            if not run:
-                raise Refused(f"{file} cannot be read; repair it, or set it aside with `stop`")
-        return max((run for _, run in found), key=lambda run: (run["id"][:10], int(run["id"][11:] or 1)), default=None)
-
-    def planned(self):
-        run = self.latest()
-        if not run:
-            raise Refused("there is no run; save a plan first")
-        if run["state"] != "planned":
-            raise Refused(f"the run {run['id']} is {run['state']}, and this works only for a planned one")
-        return run
-
-    def new_id(self):
-        day = today()
-        run_id, number = day, 1
-        while (self.runs / run_id).exists() or self.tree(run_id).exists() or tip(self.main, f"refs/heads/night/{run_id}"):
-            number += 1
-            run_id = f"{day}-{number}"
-        return run_id
-
-    def store(self, run):
-        fwlib.write_atomic(self.runs / run["id"] / "run.json", json.dumps(run, indent=2) + "\n")
 
 
 def save(project, file):
@@ -158,12 +85,6 @@ def save(project, file):
     return 0
 
 
-def own_tree(tree, branch):
-    """Whether the folder is a worktree on this branch."""
-    top = git(tree, "rev-parse", "--show-toplevel", check=False) if tree.is_dir() else ""
-    return bool(top) and os.path.samefile(top, tree) and git(tree, "symbolic-ref", "--short", "HEAD", check=False) == branch
-
-
 def remove_tree(project, run):
     if project.tree(run["id"]).exists():
         git(project.main, "worktree", "remove", "--force", str(project.tree(run["id"])))
@@ -200,30 +121,22 @@ def prepare(project, run):
 
 
 def check(project):
-    run = project.planned()
+    run = project.in_state("planned")
     run["checked"] = None
     project.store(run)
-    tree, results = prepare(project, run), []
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(tree)}
-    for command in run["checks"]:
-        print(f"running: {one_line(command)}", flush=True)
-        start = time.monotonic()
-        with tempfile.TemporaryFile() as output:  # a pipe would wait for a server that the command leaves running
-            code = subprocess.run(command, shell=True, cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, check=False).returncode
-            output.seek(0)
-            last = deque(output, TAIL) if code else ()
-        results.append({"command": command, "exit": code, "seconds": round(time.monotonic() - start, 1)})
-        for line in last:
-            print("  " + line.decode("utf-8", "replace").rstrip())
-        print(result_line(results[-1]), flush=True)
+    tree = prepare(project, run)
+    results = run_checks(tree, run["checks"])
     run["checked"] = {"commit": tip(tree, "HEAD"), "results": results}
     project.store(run)
     return int(any(result["exit"] for result in results))
 
 
-def result_line(result):
-    outcome = f"failed (exit {result['exit']})" if result["exit"] else "passed"
-    return f"{outcome}: {one_line(result['command'])} ({result['seconds']} s)"
+def ticket_state(ticket):
+    if ticket["state"] == "finished":
+        return f"finished, commit {ticket['commit'][:10]}"
+    if ticket["state"] == "parked":
+        return f"parked, waits for {ticket['waits_for']}" if "waits_for" in ticket else f"parked: {one_line(ticket['question'])}"
+    return ticket["state"]
 
 
 def show(project, as_json):
@@ -239,7 +152,8 @@ def show(project, as_json):
     print(f"New packages allowed: {one_line(', '.join(run['packages'])) or 'none'}")
     print("\nTickets, in this order:")
     for number, ticket in enumerate(run["tickets"], 1):
-        print(f"  {number}. {ticket['ref']}: {one_line(ticket['title'])}")
+        state = "" if run["state"] == "planned" else f" ({ticket_state(ticket)})"
+        print(f"  {number}. {ticket['ref']}: {one_line(ticket['title'])}{state}")
     for group, name in GROUPS.items():
         if rows := [t for t in run["later"] if t["group"] == group]:
             print(f"\n{name}:")
@@ -252,7 +166,7 @@ def show(project, as_json):
 
 
 def discard(project):
-    run = project.planned()
+    run = project.in_state("planned")
     tree, branch, made = project.tree(run["id"]), run["branch"], run["worktree"]
     if made:  # without it, this run never made a worktree
         if tree.exists():
@@ -365,7 +279,7 @@ def let_sleep(awake):
 
 
 def start(project):
-    run, now = project.planned(), time.time()
+    run, now = project.in_state("planned"), time.time()
     ends = next_time(run["stop_at"], now)
     if reasons := list(why_not(project, run, now, ends)):
         raise Refused(*reasons)
@@ -416,6 +330,12 @@ def main(argv=None):
     sub.add_parser("discard", help="remove a planned run")
     sub.add_parser("start", help="start the planned run")
     sub.add_parser("stop", help="stop the running one").add_argument("--reason", default="", help="why, for the report")
+    finish = sub.add_parser("finish", help="commit a ticket when everything proves that it is done")
+    finish.add_argument("ref", help="the ticket")
+    finish.add_argument("--message", default="", help="the commit message; otherwise the ticket's title")
+    park = sub.add_parser("park", help="set a ticket aside and keep its work on a branch")
+    park.add_argument("ref", help="the ticket")
+    park.add_argument("--question", required=True, help="what the user has to answer")
     args = parser.parse_args(argv)
     try:
         project = Project()
@@ -425,6 +345,10 @@ def main(argv=None):
             return start(project)
         if args.cmd == "stop":
             return stop(project, args.reason)
+        if args.cmd == "finish":
+            return autopilot_finish.finish(project, args.ref, args.message)
+        if args.cmd == "park":
+            return autopilot_finish.park(project, args.ref, args.question)
         if args.cmd == "save":
             return save(project, args.file)
         if args.cmd == "show":

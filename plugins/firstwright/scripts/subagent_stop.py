@@ -9,6 +9,7 @@ import subprocess
 
 import agent_model
 import fwlib
+import night_reviews
 import settings
 import tracker_sync
 
@@ -124,6 +125,7 @@ def main():
         payload = fwlib.read_input()
         if not isinstance(payload, dict):
             return 0
+        night_reviews.record(payload, "stop")
         tracker_sync.on_subagent_stop(payload)
         hint = context_hint(payload)
         if hint:
