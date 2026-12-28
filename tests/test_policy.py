@@ -67,6 +67,13 @@ def test_policy_uses_scoped_names_and_merge_worktree_skill(run_script):
     assert "{{" not in text and "{if " not in text
 
 
+def test_policy_takes_a_merge_as_approval_of_its_tickets(run_script):
+    """Sessions without the make-tickets skill only have this line."""
+    text = context(run_script("policy.py", payload()))
+    assert "A yes to a merge approves that PR's tickets" in text
+    assert "tickets and milestones to `done` without asking" in text
+
+
 def test_core_policy_stays_tool_neutral():
     core = (PLUGIN_ROOT / "policy" / "core.md").read_text(encoding="utf-8")
     for claude_only in ("firstwright:", "AskUserQuestion", "/clear", "/compact"):
