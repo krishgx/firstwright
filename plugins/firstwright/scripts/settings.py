@@ -29,6 +29,7 @@ import slotlib
 
 FILE = "firstwright.conf"
 OPTION = "option"
+TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")  # always fullmatch
 COPIED = ("mintask_project", "github_repo")  # `init` leaves the old value, because an older add-on still reads it
 
 USER_HEAD = f"""# firstwright settings for all your projects (Claude Code only).
@@ -42,7 +43,7 @@ PROJECT_HEAD = f"""# firstwright settings for this project. They win over your o
 class Setting(NamedTuple):
     section: str
     key: str
-    kind: str  # switch, choice, text, number (a percentage) or skill
+    kind: str  # switch, choice, text, number (a percentage), time or skill
     choices: tuple  # for a switch: its words for on and off
     default: str  # as it is written in the file
     old: tuple  # the older place: (OPTION, name), or a JSON file and the keys in it; () without one
@@ -80,6 +81,7 @@ def table():
         Setting("worktrees", "setup_command", "text", (), "", (config, "worktree_setup"), "One command to run in each new worktree, like: npm ci"),
         Setting("workflow", "max_fix_rounds", "choice", tuple("12345"), "2", (), "How many times findings are fixed and checked again before the rest is reported to you: 1 to 5."),
         Setting("workflow", "offer_retro", "switch", yes_no, "yes", (), "Offer a retro after a milestone that you approved: yes or no."),
+        Setting("autopilot", "stop_at", "time", (), "07:00", (), "When a night run stops, unless you choose another time that evening: 00:00 to 23:59."),
         Setting("reminders", "context", "switch", on_off, "on", (), "Suggest /compact or /clear when the main session fills up: on or off."),
         Setting("reminders", "suggest_compact_at", "number", (), "60", (), "The first reminder comes when this percentage of the context is used: 1 to 99."),
         Setting("reminders", "suggest_clear_at", "number", (), "75", (), "From this percentage on it suggests /clear: 1 to 99, above suggest_compact_at."),
@@ -130,6 +132,10 @@ def _parse(setting, text):
         if re.fullmatch(r"[1-9][0-9]?", text):
             return int(text), ""
         return None, f"'{setting.key}' cannot be '{text[:40]}' (use a whole number from 1 to 99)"
+    elif setting.kind == "time":
+        if TIME.fullmatch(text):
+            return text, ""
+        return None, f"'{setting.key}' cannot be '{text[:40]}' (use a time from 00:00 to 23:59, like 07:00)"
     else:
         return text, ""
     return None, f"'{setting.key}' cannot be '{text[:40]}' (use {' or '.join(setting.choices)})"

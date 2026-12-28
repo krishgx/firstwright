@@ -29,7 +29,7 @@ export type Fleet = {
 export type Setting = {
   section: string
   key: string
-  kind: 'switch' | 'choice' | 'text' | 'number' | 'skill'
+  kind: 'switch' | 'choice' | 'text' | 'number' | 'time' | 'skill'
   /** For a switch: its words for on and off. */
   choices: string[]
   note: string

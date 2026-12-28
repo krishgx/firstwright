@@ -546,6 +546,9 @@ def test_an_empty_value_unsets_also_the_older_copy(put, call):
     (("reminders.suggest_compact_at", "60%"), "whole number from 1 to 99"),
     (("workflow.max_fix_rounds", "0"), "use 1 or 2 or 3 or 4 or 5"),
     (("workflow.max_fix_rounds", "6"), "use 1 or 2 or 3 or 4 or 5"),
+    (("autopilot.stop_at", "7:00"), "use a time from 00:00 to 23:59"),
+    (("autopilot.stop_at", "24:00"), "use a time from 00:00 to 23:59"),
+    (("autopilot.stop_at", "07:60"), "use a time from 00:00 to 23:59"),
     (("reminders.suggest_compact_at", "75"), "must be above"),
     (("reminders.suggest_clear_at", "0"), "whole number from 1 to 99"),
 ])
@@ -563,6 +566,20 @@ def test_the_guard_is_saved_in_the_users_file(put, call):
     put("project", "firstwright.conf", "[safety]\nguard = enforce\n")
     assert call("set", "safety.guard", "warn")[0] == 0
     assert used("guard") == ("warn", "~/.config/firstwright/firstwright.conf")
+
+
+def test_a_time_works_with_show_init_and_set(put, call, sandbox):
+    assert used("stop_at") == ("07:00", "default")
+    settings.init("user")
+    assert "\n[autopilot]\n" in (sandbox.user_config / "firstwright.conf").read_text() and used("stop_at")[0] == "07:00"
+    code, reply = call("set", "autopilot.stop_at", "23:45")
+    [row] = [row for row in reply["settings"] if row["key"] == "stop_at"]
+    assert code == 0 and (row["kind"], row["value"], row["choices"]) == ("time", "23:45", [])
+    assert any(line.startswith("  stop_at: 23:45 (") for line in settings.lines())
+    put("project", "firstwright.conf", "[autopilot]\nstop_at = 7 am\n")
+    assert used("stop_at")[0] == "23:45"
+    [problem] = settings.problems()
+    assert "line 2: 'stop_at' cannot be '7 am'" in problem
 
 
 # --- reminders ---------------------------------------------------------------------
