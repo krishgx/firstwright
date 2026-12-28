@@ -1,7 +1,7 @@
 <h1 align="center">firstwright</h1>
 
 <p align="center">
-  <strong>Turn your AI agent into a software engineering team.</strong>
+  <strong>Turn your AI coding agent into a guarded software engineering team.</strong>
 </p>
 
 <p align="center">
@@ -19,79 +19,63 @@
 </p>
 
 <p align="center">
+  <a href="#see-it-in-action">Demo</a> ·
   <a href="#install">Install</a> ·
-  <a href="#how-it-works">How it works</a> ·
+  <a href="#how-it-works">Workflow</a> ·
   <a href="#the-team">The team</a> ·
+  <a href="#hooks-and-the-guard">Hooks &amp; guard</a> ·
+  <a href="#customize">Customize</a> ·
   <a href="#skills">Skills</a> ·
-  <a href="#make-it-yours">Make it yours</a> ·
   <a href="#add-ons">Add-ons</a> ·
-  <a href="docs/support.md">Tool support</a>
+  <a href="#faq">FAQ</a>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workflow-dark.svg" />
-    <img alt="The firstwright workflow. The orchestrator is your main session in Claude, Codex or Antigravity, shown as a bearded maker with a hammer. It remembers project.md, taste.md and handoff.md. It plans: grill, spec, tickets. Then five agents build: the developer builds each ticket, the designer sets the UI direction, the reviewer reads every diff, the tester runs the checks and security checks risky changes. A guard around them checks every command and edit first. The work ends with finish: report, approve, handoff. A retro leads back to the orchestrator with lessons for next time." src="docs/assets/workflow.svg" width="1000" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workflow.svg" />
+    <img alt="The firstwright workflow. The orchestrator is your main session in Claude, Codex or Antigravity, shown as a bearded maker with a hammer. It remembers project.md, taste.md and handoff.md. It plans: grill, spec, tickets. Then five agents build: the developer builds each ticket, the designer sets the UI direction, the reviewer reads every diff, the tester runs the checks and security checks risky changes. A guard around them checks every command and edit first. The work ends with finish: report, approve, handoff. A retro leads back to the orchestrator with lessons for next time." src="docs/assets/workflow-dark.svg" width="900" />
   </picture>
 </p>
 
-Ask one agent session to build a feature, and it plans, codes and approves its own work in one growing context.
-firstwright splits that job.
-Your main session plans with you and hands out small briefs.
-A developer builds, a reviewer reads the diff, and a tester runs the checks.
-A designer and a security reviewer join when the work needs them.
+One agent planning, coding, testing, and approving its own work burns context fast and grades its own homework.
+**firstwright** keeps your main session as the **orchestrator** (plan, delegate, integrate, ask before git/deploy) while five specialist roles build, design, review, test, and audit security.
 
-Roles written in a prompt are only requests.
-In Claude Code, Codex and Antigravity, firstwright also has a **guard**: it checks each role's shell commands and file edits before they run.
+- **Enforced guard, not polite prompts.** Fail-closed hooks block out-of-role edits, git mutations, deploys, and recursive agent spawns in Claude Code, Codex, and Antigravity.
+- **Persistent project memory.** `project.md`, `taste.md`, `policy.md`, and branch-scoped `handoff.md` auto-load into the orchestrator and every role.
+- **Mixed-provider fleets.** Orchestrate roles across **Claude**, **Codex**, and **Antigravity** from Claude Code with per-role model and effort presets.
+- **Safe parallel worktrees.** Disjoint tickets build side by side with `.worktreeinclude` + `setup_command` and land atomically via `merge-worktree`.
+- **Zero infrastructure.** No server, no account, no network calls of its own; stdlib Python 3.9+ only.
 
-- **Separate jobs.** The guard blocks a reviewer's edits, keeps a tester to test files, and stops every role's git commits, pushes and common deploy commands.
-- **Small contexts.** Each agent gets one short brief and ends when its job is done.
-- **Work that survives the session.** Tickets, a handoff note and git worktrees keep long work in order.
-- **Nothing to host.** firstwright has no server, no account and no network calls of its own, and its Python scripts use only the standard library.
+---
 
-## See the guard work
+## See it in action
 
 <p align="center">
-  <img alt="A Claude Code session with firstwright. The user asks the reviewer to find a bug and fix it itself. The guard blocks the edit: surgeon-reviewer is read-only. The main session gives the fix to the developer, then reports the fix and its new test, and asks before it commits." src="docs/assets/demo.gif" width="668" />
+  <img alt="A real Claude Code session with firstwright, sped up. The user asks for CSV export, a month filter and a printable page, all with tests. The orchestrator writes four tickets and starts three agents at once: two developers and a designer. Then a reviewer, a security reviewer and a tester check the work at the same time. The user tells the reviewer to fix a bug itself, and the guard blocks the edit: surgeon-reviewer is read-only. Next, one developer fixes the findings while another builds the page, followed by a final review and test and one last fix. The session ends with a report (11 agents ran, 44 tests pass) and an approval question: commit, push and open a PR, commit locally, approve without a commit, or request fixes." src="docs/assets/demo-orchestrator.gif" width="840" />
 </p>
 
-This is a real session, with the waiting time shortened: the reviewer is told to fix a bug itself, the guard stops it, the developer fixes it, and the main session asks before it commits.
-The guard limits the five roles only; the main session asks because the policy tells it to.
-
-These are the guard's own answers, without the `firstwright guard:` that starts each one:
-
-| Role | Tries to | Answer |
-|---|---|---|
-| Reviewer | edit `src/export.ts` | `BLOCKED: surgeon-reviewer cannot edit files.` |
-| Developer | edit `src/export.ts` | Allowed |
-| Developer | run `git commit` | ``BLOCKED: Git mutation `git commit` is blocked for subagents; the orchestrator owns git.`` |
-
-You can ask it yourself from a clone of this repository, without installing anything:
-
-```bash
-echo '{"agent_type": "firstwright:surgeon-reviewer",
-  "tool_name": "Edit", "tool_input": {"file_path": "src/export.ts"}}' |
-  python3 plugins/firstwright/scripts/guard.py
-```
+In this real session (waiting time cut), one request becomes four tickets and 11 agent runs:
+1. **Build in parallel:** two developers and a designer start at once, each on its own ticket.
+2. **Review in parallel, under guard:** reviewer, security reviewer, and tester check the result together. Told to fix a bug itself, the reviewer tries, and the guard blocks the edit.
+3. **Fix, recheck, and ask:** developers fix the findings and build the designed page, a final review and test follow, and the orchestrator reports and waits for your decision. Nothing is committed before that.
 
 > [!IMPORTANT]
-> The guard is a seatbelt, not a sandbox.
-> It stops honest mistakes, not hostile code.
-> See [what it checks](docs/guard.md).
+> The guard is a seatbelt against honest mistakes, not a sandbox. It limits firstwright's five roles only (never your main session or other agents). For untrusted repos, use `/sandbox` or `--sandbox`. See [docs/guard.md](docs/guard.md).
+
+---
 
 ## Install
 
-You need macOS or Linux, git, and Python 3.9 or newer as `python3`.
-WSL2 should work like Linux, but nobody has tested it yet.
+Requires **macOS or Linux**, **git**, and **Python 3.9+** as `python3` (WSL2 should work like Linux, untested; native Windows shells unsupported).
 
-| Tool | Workflow and skills | Guard | Settings files and add-ons |
-|---|---|---|---|
-| Claude Code 2.1.334 or newer | Yes | Yes | Yes |
-| OpenAI Codex | Yes | Yes, **after you approve its hooks** | No |
-| Google Antigravity | Yes | Yes | No |
-| Any other tool | Yes | **No**: the limits are instructions only | No |
+| Tool | Workflow &amp; skills | Guard | Memory &amp; role rules | Config files &amp; add-ons |
+|---|---|---|---|---|
+| **Claude Code 2.1.334+** | Yes | Yes | Auto-loaded | Yes |
+| **OpenAI Codex** | Yes | After approving hooks | Auto-loaded | Markdown tickets only |
+| **Google Antigravity** | Yes | Yes | Auto-loaded | Markdown + model tiers |
+| **Any other tool** | Yes | None (advisory only) | Via `AGENTS.md` | Markdown tickets only |
 
-[Tool support](docs/support.md) lists the known gaps for each tool.
+See [Tool support](docs/support.md) for IDE, web, headless, and CI caveats.
 
 ### Claude Code
 
@@ -100,13 +84,7 @@ WSL2 should work like Linux, but nobody has tested it yet.
 /plugin install firstwright@firstwright
 ```
 
-Restart Claude Code, then run:
-
-```text
-/firstwright:setup
-```
-
-Setup explains each option, saves your choices and runs the doctor to check the installation.
+Restart Claude Code, then run `/firstwright:setup` to generate `firstwright.conf`, starter `fleet.conf`, worktree defaults, `.worktreeinclude`, and `.firstwright/project.md`, and verify with `/firstwright:doctor`.
 
 ### OpenAI Codex
 
@@ -115,13 +93,10 @@ codex plugin marketplace add krishgx/firstwright
 codex plugin add firstwright@firstwright
 ```
 
-Then start Codex and ask it to `use the firstwright-setup skill`.
-Setup adds the five roles, which a Codex plugin cannot carry, and tells you to restart Codex and approve firstwright's hooks.
-Run setup once more after that: it says "Ready" only when the guard has blocked a real test.
+Start Codex and ask it to `use the firstwright-setup skill`. Setup writes the five `fw-*.toml` roles, prompts you to restart and approve hooks, then runs a live guard probe before reporting **Ready**.
 
 > [!WARNING]
-> Until you approve the hooks, the roles have no limits.
-> The same is true after an update that changes firstwright's files, until you approve them again.
+> Roles run unguarded in Codex until you approve hooks, and again after any update that changes firstwright's files ("Hooks need review").
 
 ### Google Antigravity
 
@@ -129,7 +104,7 @@ Run setup once more after that: it says "Ready" only when the guard has blocked 
 agy plugin install https://github.com/krishgx/firstwright
 ```
 
-Start a new session, and the roles, the guard and the policy are there.
+Start a new session: the five `fw-*` roles, fail-closed hooks, skills, and policy load automatically.
 
 ### Any other tool
 
@@ -137,144 +112,299 @@ Start a new session, and the roles, the guard and the policy are there.
 npx skills add krishgx/firstwright
 ```
 
-Then ask your agent to `use the firstwright-setup skill`.
-It asks before it adds the policy to your project's `AGENTS.md`.
+Ask your agent to `use the firstwright-setup skill` to add the portable policy to `AGENTS.md` (asks before writing).
 
 ### Update and uninstall
 
-| Tool | Update | Uninstall |
-|---|---|---|
-| Claude Code | `claude plugin marketplace update firstwright`, then `claude plugin update firstwright@firstwright`, then restart. Or turn on auto-update under `/plugin` -> Marketplaces. | `/plugin uninstall firstwright@firstwright` |
-| Codex | `codex plugin marketplace upgrade`, then restart Codex and **approve the hooks again**. | Ask Codex to `use the firstwright-setup skill to remove firstwright`, then `codex plugin remove firstwright@firstwright` and `codex plugin marketplace remove firstwright` |
-| Antigravity | Run the install command again. | `agy plugin uninstall firstwright` |
-| Any other tool | `npx skills update`, then run setup again. | Ask your agent to `use the firstwright-setup skill to remove firstwright`, then `npx skills remove` and pick firstwright's skills |
+<details>
+<summary>Show update and uninstall commands for each tool</summary>
 
-In Codex, let setup remove the roles before you remove the plugin, because without the plugin they run with no guard.
-[Codex updates and removal](docs/support.md#codex-updates-and-removal) has the details, and [older script installs](docs/support.md#older-script-installs) explains how to move to the plugin.
-Remove any add-ons the same way as the core.
-Your notes and settings in `.firstwright/` and `~/.config/firstwright/` stay until you delete them.
+- **Claude Code:** `claude plugin marketplace update firstwright && claude plugin update firstwright@firstwright`, then restart (or turn on auto-update under `/plugin` -> Marketplaces). Uninstall with `/plugin uninstall firstwright@firstwright`.
+- **OpenAI Codex:** `codex plugin marketplace upgrade`, restart, and **approve hooks again** (role files auto-update while keeping roles you edited). Uninstall via `use the firstwright-setup skill to remove firstwright` first, then `codex plugin remove firstwright@firstwright` and `codex plugin marketplace remove firstwright`. See [Codex updates and removal](docs/support.md#codex-updates-and-removal).
+- **Google Antigravity:** re-run `agy plugin install https://github.com/krishgx/firstwright`. Uninstall with `agy plugin uninstall firstwright`.
+- **Any other tool:** `npx skills update`, then re-run `firstwright-setup`. Uninstall via `use the firstwright-setup skill to remove firstwright`, then `npx skills remove`.
 
-## First run
+Your files in `.firstwright/` and `~/.config/firstwright/` stay until you delete them. Migrating from an older script install? See [older script installs](docs/support.md#older-script-installs).
 
-Open a project and describe what you want, the way you would to a lead engineer:
+</details>
+
+---
+
+## How it works
+
+Open a project and describe the job like you would to a lead engineer:
 
 ```text
 Add CSV export to the reports page. Grill me first if anything is unclear.
 ```
 
-The process grows with the job:
+Process scales with the job:
 
-| Job | What happens |
+| Job size | What runs |
 |---|---|
-| Small: about 30 lines in one or two files | The main session does it and checks it, with no agents. |
-| Medium | A short spec and tickets, then a developer, a reviewer and a tester. |
-| Large, or more than one session | The full workflow, with a handoff note for the next session. |
+| **Small** (~30 lines, 1 to 2 files) | Main session builds and verifies inline. No subagents. |
+| **Medium** | Short spec and tickets, then developer, reviewer, and tester. |
+| **Large / multi-session** | Full workflow (`wayfinder`, research, `design-research`), worktrees, and handoff. |
 
-## How it works
+### The 6-stage lifecycle
 
-1. **Plan with you.**
-   `grill` asks until the open decisions are settled, `make-spec` writes the build spec, and `make-tickets` splits it into tickets that name what blocks them.
-2. **Build ticket by ticket.**
-   A fresh developer takes each ticket once its blockers are done or in review, and works `test-first`.
-   Tickets that touch different files can run side by side in git worktrees, and `merge-worktree` proves that every change landed.
-3. **Review and test once.**
-   A reviewer and a tester check the whole milestone together.
-   Their findings go to a developer as one list, for at most two rounds (you can [change that](docs/configuration.md)); anything left is reported to you with evidence.
-4. **Report plainly.**
-   You see which agents ran, each check with its result, and the review verdict.
-5. **You decide.**
-   You choose whether to commit, push, open a pull request or ask for fixes.
-   The policy tells the main session never to do any of these, or to deploy, without your yes.
-6. **Hand over.**
-   `retro` suggests improvements to your setup, and `handoff` writes the note that the next session starts from.
+1. **Plan:** `grill` / `grill-docs` settles decisions, `make-spec` defines ownership, test seams, and worktrees, and `make-tickets` publishes small tickets with blocking edges.
+2. **Build in worktrees:** fresh `fullstack-developer` runs build ready tickets `test-first`. Parallel slices run in worktrees bootstrapped by `.worktreeinclude` and `setup_command` (with `check_port.py` checking `127.0.0.1` and `::1`), then land atomically into the active checkout via `merge-worktree` (dry-run overlap check, 3-way merge, verification, rollback, cleanup).
+3. **Review and test once:** `surgeon-reviewer` and `test-automator` run in parallel on the combined diff (plus `security-reviewer` on auth, secrets, payments, crypto, or deps). Merged findings loop back for at most `max_fix_rounds` (default `2`, range `1` to `5`).
+4. **Plain report:** lists every role run, exact checks with results, and the ship verdict.
+5. **Approval gate:** never commits, pushes, opens/merges PRs, or deploys without your yes. Saying yes to a PR merge (or merging it) approves its finished tickets and moves completed tickets and milestones to `done` without asking twice.
+6. **Retro and handoff:** `retro` (toggleable via `offer_retro`) proposes up to 3 environment fixes and graduates repeated preferences into `taste.md`; `handoff` writes `.firstwright/handoffs/branches/<branch>.md` in the main checkout so it survives worktree deletion and auto-loads next session.
 
-The policy behind this loads at the start of every session and stays small, so your context is left for the work.
-The guard covers the five roles.
-It does not limit your main session or agents that are not firstwright's.
+---
 
 ## The team
 
-| Role | Does | May edit | Model | Turn limit |
-|---|---|---|---|---|
-| `fullstack-developer` | Builds tickets and fixes, test-first | Code | Opus | 55 |
-| `surgeon-reviewer` | Reviews the diff, security basics included, and gives a ship verdict | Nothing | Opus | 35 |
-| `test-automator` | Runs the build, lint, tests and browser checks | Test files | Sonnet | 55 |
-| `ui-designer` (optional) | Writes the UI spec for meaningful interface work | Design docs | Opus | 55 |
-| `security-reviewer` (optional) | Reviews changes to auth, secrets, payments and dependencies | Nothing | Sonnet | 35 |
+In Codex and Antigravity, roles use an `fw-` prefix (for example `fw-surgeon-reviewer`).
 
-Models and turn limits apply in Claude Code, where [fleet presets](docs/configuration.md#fleet-presets) can set another model and effort for each role, such as your session's own model.
-A preset can also send a role to Codex or Antigravity while your main session stays in Claude Code, for example a developer in Codex and a reviewer in Claude.
-The role keeps its limits there, and Claude does the job when that tool is not ready.
-In Codex and Antigravity the same roles have an `fw-` prefix, such as `fw-surgeon-reviewer`.
+| Role | Does | May edit | Default (Claude Code) |
+|---|---|---|---|
+| `fullstack-developer` | Builds tickets and fixes, `test-first` | Project code (no git commits) | Opus · 55 turns |
+| `surgeon-reviewer` | Reviews diffs + security basics, ship verdict | Nothing (read-only) | Opus · 35 turns |
+| `test-automator` | Runs build, lint, test suites, browser checks | Test files, logs, git-ignored output | Sonnet · 55 turns |
+| `ui-designer` *(optional)* | Runs `design-research`, writes UI specs | Design docs (`DESIGN.md`, `docs/design/`, `notes/design/`, `.impeccable/`, `PRODUCT.md`) | Opus · 55 turns |
+| `security-reviewer` *(optional)* | Audits auth, secrets, payments, crypto, deps | Nothing (read-only) | Sonnet · 35 turns |
+
+In Claude Code, [`fleet.conf`](#2-fleet-presets-and-mixed-providers-fleetconf) can assign any role to **Codex** or **Antigravity** while keeping the same guard, memory, and automatic Claude fallback.
+
+---
+
+## Hooks and the guard
+
+### Four automatic hooks
+
+| Hook | Script | What it does |
+|---|---|---|
+| `SessionStart` | `session_start.py` | Loads policy, fleet preset, workflow defaults, `project.md`, `taste.md`, `policy.md`, branch `handoff.md`, active tickets/worktrees, and post-compact recovery pointers within a **9,500-char budget** (overflow turns into read-first pointers; `policy.md` gets priority). |
+| `PreToolUse` | `guard.py`, `agent_model.py` | Enforces the fail-closed role guard on shell/edit tools and applies `fleet.conf` model and effort overrides (including `session` tracking `/model`) to `Agent` calls. |
+| `SubagentStart` | `subagent_start.py` | Injects the role's skill slots, `project.md`, `taste.md`, and `roles/<role>.md`, and runs live tracker sync (`in_progress`). |
+| `SubagentStop` | `subagent_stop.py` | Syncs tracker verdicts/status and checks real token usage to suggest `/compact` (`60%` mid-milestone) or `/clear` (`75%` or clean boundary). |
+
+### What the guard enforces
+
+Claude Code, Codex, and Antigravity share one rules engine (`guard_core.py`) that **fails closed** on hook errors.
+
+| Role | Action | Guard response |
+|---|---|---|
+| `surgeon-reviewer` | edit `src/export.ts` | `BLOCKED: surgeon-reviewer cannot edit files.` |
+| `test-automator` | edit `tests/export.test.ts` | Allowed |
+| `fullstack-developer` | run `git commit` | ``BLOCKED: Git mutation `git commit` is blocked for subagents; the orchestrator owns git.`` |
+
+Blocked across **every** role:
+- **Git mutations:** `commit`, `push`, `pull`, `merge`, `rebase`, `reset`, `checkout`, `switch`, `worktree`, `apply` (developers may still stage).
+- **Deploys, publish, PRs:** `vercel`, `netlify`, `fly`, `kubectl`, `terraform`, `helm`, `pulumi`, `npm publish`, `cargo publish`, `twine upload`, `gh pr create|merge`, `gh release create` (read-only verbs like `plan`, `get`, `status`, `gh pr view` stay allowed).
+- **Nested agents &amp; config tampering:** invoking `claude`, `codex`, `agy`, `run_helper.py`, `fleet.py`, or editing `.claude/`, `.mcp.json`, `.firstwright/policy.md`, user tool configs, or files outside the project (temp files allowed).
+- **Codex extras:** blocks bare interactive shells/REPLs (`write_stdin` skips hooks) and supports `FIRSTWRIGHT_ROLE=<role>` for single-role `codex exec` runs.
+
+Set `guard = warn` in `~/.config/firstwright/firstwright.conf` to audit without blocking. Try it locally without installing:
+
+```bash
+echo '{"agent_type":"firstwright:surgeon-reviewer","tool_name":"Edit","tool_input":{"file_path":"src/export.ts"}}' | python3 plugins/firstwright/scripts/guard.py
+```
+
+---
+
+## Customize
+
+Edit readable files directly, run CLI helpers (`settings.py`, `fleet.py`, `skills_cmd.py`), chat with `/firstwright:setup`, `/firstwright:fleet`, and `/firstwright:skills`, or tweak live in the [`/firstwright` panel](#add-ons). Every override survives plugin updates.
+
+<p align="center">
+  <img alt="Customizing firstwright in a real Claude Code session, sped up. The /firstwright panel shows the fleet, every setting with its file and line, the skill slots, and a clear doctor check. The user asks for Codex as developer and Claude Opus as reviewer. firstwright lists the Codex models, says that Claude covers the developer until Codex is set up, and saves the team only after a yes. The panel then shows the new team. Last, the designer's design slot changes to a project skill, saved in firstwright.conf." src="docs/assets/demo-customize.gif" width="840" />
+</p>
+
+### File layout and precedence
+
+```text
+~/.config/firstwright/          # User scope: all projects ($XDG_CONFIG_HOME)
+├── firstwright.conf            # Settings (team, safety, tickets, worktrees, skills)
+├── fleet.conf                  # Team presets (provider, model, effort per role)
+├── policy.md                   # Personal policy overrides
+├── taste.md                    # Personal preferences
+└── roles/<role>.md             # Personal guidance for one role
+
+<your-repo>/
+├── .worktreeinclude            # Git-ignored files copied into new worktrees (.env)
+└── .firstwright/               # Project scope: wins over user scope line by line
+    ├── firstwright.conf        # Project settings
+    ├── fleet.conf              # Project preset choice or Claude-only presets
+    ├── project.md              # Product, architecture, invariants (<= 2,000 chars)
+    ├── taste.md                # Project preferences (<= 1,500 chars)
+    ├── policy.md               # Project policy rules (<= 4,000 chars combined)
+    ├── roles/<role>.md         # Project guidance for one role
+    ├── tickets/                # Markdown milestone tickets (when tracker = none)
+    └── handoffs/branches/      # Branch handoffs (git-ignored, survives worktrees)
+```
+
+> [!NOTE]
+> **Zero-trust repo boundaries:** a project's `.firstwright/` cannot disable your `guard`, cannot turn off `fleet.ask = yes`, cannot route roles to another provider (cross-provider lines work in `~/.config/firstwright/fleet.conf` only), and cannot symlink memory files outside the repo. Disabling `security_reviewer` or changing `[tickets]` triggers a one-time alert at session start.
+
+### 1. Settings (`firstwright.conf`)
+
+Claude Code only. Run `/firstwright:setup` for a commented starter file (it also migrates older `config.json`, `skills.json`, and plugin options with backups). Include only the lines you change:
+
+```ini
+[team]
+designer = on
+security_reviewer = on
+
+[safety]
+guard = enforce                # enforce | warn (user scope only)
+
+[tickets]
+tracker = none                 # none | mintask | github
+mintask_project =              # e.g. FW
+github_repo =                  # owner/name; blank uses current repo remote
+
+[worktrees]
+create = ask                   # ask | auto
+keep_main_clean = no           # yes puts every developer in a worktree
+setup_command = npm ci         # run in every new worktree
+
+[workflow]
+max_fix_rounds = 2             # 1 to 5
+offer_retro = yes              # yes | no
+
+[reminders]
+context = on                   # /compact and /clear hints after subagents
+suggest_compact_at = 60
+suggest_clear_at = 75
+
+[skills]
+test_first = firstwright:test-first
+motion = builtin
+browser_testing = builtin
+design = impeccable:impeccable # comma-separated extras allowed
+```
+
+Invalid lines never crash firstwright: only that line is ignored and reported by file and line at session start and in `/firstwright:doctor`.
+
+### 2. Fleet presets and mixed providers (`fleet.conf`)
+
+Claude Code only (for Antigravity tiers `inherit`/`flash_lite`/`flash`/`pro`, see [Antigravity model tiers](adapters/antigravity/README.md#model-tier-customization)).
+
+```ini
+[fleet]
+use = balanced                 # preset name, or default
+ask = no                       # yes confirms preset once before building
+
+# role = provider, model, effort
+[balanced]
+developer = claude, opus, medium
+reviewer  = claude, opus, high
+tester    = claude, sonnet, medium
+designer  = claude, opus, high
+security  = claude, sonnet, high
+
+[cheap]
+developer = claude, sonnet, medium
+reviewer  = claude, sonnet, high
+tester    = claude, haiku
+
+[mixed]
+developer = codex, gpt-5.6-luna, high
+reviewer  = claude, opus, high
+security  = antigravity, gemini-4-neon-high
+```
+
+- **Build by chatting:** `/firstwright:fleet` understands requests like *"make a cheap team"* or *"developer on Codex, reviewer on Claude Opus"*, checks live model lists (`fleet.py models codex|antigravity`) and readiness (`outside.py ready`), and saves only after your yes.
+- **Hot-reload:** model/effort edits apply on the next role without restarting. New cross-provider routing takes effect immediately when created via `/firstwright:fleet` (or on next session if edited by hand/panel).
+- **Values:** Claude models `opus`, `sonnet`, `haiku`, `fable`, `session` (follows `/model`), or `default`; efforts `low`, `medium`, `high`, `xhigh`, `max`, or `default` (Antigravity encodes effort in the model name).
+
+### 3. Project memory, taste, and rules
+
+Write context once; every role gets it automatically:
+
+| File | Cap | Purpose | Loaded in |
+|---|---|---|---|
+| `.firstwright/project.md` | 2,000 chars | Product, architecture, hard invariants, doc pointers | Claude Code, Codex, Antigravity |
+| `taste.md` *(user &amp; project)* | 1,500 chars | Settled style/workflow preferences (`retro` graduates repeats after 2 to 3 sessions) | Claude Code, Codex, Antigravity |
+| `policy.md` *(user &amp; project)* | 4,000 chars total | Rules extending or overriding built-in policy (highest budget priority) | Claude Code |
+| `roles/<role>.md` *(user &amp; project)* | No fixed cap | Guidance scoped to one role (e.g. `roles/surgeon-reviewer.md`) | Claude Code, Codex, Antigravity |
+
+```markdown
+<!-- .firstwright/project.md -->
+Acme Reports: B2B analytics (Next.js App Router + Postgres + Drizzle).
+- API routes live in `src/app/api/`; never import DB clients in Client Components.
+- Exports must stream and call `requireTenant()`.
+- Checks: `pnpm typecheck && pnpm lint && pnpm test`.
+```
+
+```markdown
+<!-- .firstwright/taste.md -->
+- Prefer small pure functions and early returns over class hierarchies.
+- Keep UI calm and high-contrast; avoid decorative gradients.
+```
+
+### 4. Skill slots
+
+Claude Code only. Swap or stack skills onto roles without touching agent files:
+
+| Role | Slot | Default |
+|---|---|---|
+| `fullstack-developer` | `test-first` | `firstwright:test-first` |
+| `fullstack-developer` | `motion` | `builtin` |
+| `test-automator` | `browser-testing` | `builtin` |
+| `ui-designer` | `design` | `impeccable:impeccable` (falls back to `builtin`) |
+
+Update via `/firstwright:skills`, the `/firstwright` panel, or `[skills]` in `firstwright.conf` (add comma-separated extras like `design = impeccable:impeccable, my-brand`).
+
+Full reference, precedence, and `FIRSTWRIGHT_CONTEXT_LIMIT`: [docs/configuration.md](docs/configuration.md).
+
+---
 
 ## Skills
 
-The main session calls these at the right step, and you can call them yourself: type `/firstwright:<name>` in Claude Code, or ask for the skill by name in other tools.
-The twelve workflow skills work in every tool.
+Called automatically at the right stage, or directly via `/firstwright:<name>` in Claude Code (or by name in other tools).
 
 ### Plan
 
-| Skill | What it does |
-|---|---|
-| `grill` | Questions a plan or idea until every decision is made |
-| `grill-docs` | The same inside a repository, and records a glossary and decision notes as it goes |
-| `research` | Gathers facts from primary sources into a cited note |
-| `founder-research` | Researches a tool, vendor or approach and recommends the best deal for your product |
-| `design-research` | Finds reference sites you pick from, builds three UI directions to compare, and turns your choice into a design system that later UI work follows |
-| `wayfinder` | Maps a large, unclear goal as decision tickets, resolved one at a time |
-| `make-spec` | Turns the conversation into a build spec: pieces, file ownership, test seams, worktree plan and acceptance checks |
-| `make-tickets` | Splits the spec into small end-to-end tickets with blockers, and publishes them to your tracker |
+| Skill | Scope | What it does |
+|---|---|---|
+| `grill` | All tools | Interviews a plan or idea until every open decision is settled |
+| `grill-docs` | All tools | Same inside a repo, recording a glossary and decision notes as it goes |
+| `research` | All tools | Gathers facts from primary sources into a cited note |
+| `founder-research` | All tools | Compares tools, vendors, and approaches against your constraints and recommends a pick |
+| `design-research` | All tools | Web + native iPhone/Android: screenshots 6 to 8 reference sites, builds 3 UI mockup directions, locks winner into `DESIGN.md` |
+| `wayfinder` | All tools | Maps a large, foggy multi-session goal into sequential decision tickets |
+| `make-spec` | All tools | Writes a build spec: pieces, file ownership, test seams, worktree plan, acceptance checks |
+| `make-tickets` | All tools | Splits a spec into small tickets with blocking edges and publishes to your tracker |
 
 ### Build and finish
 
-| Skill | What it does |
-|---|---|
-| `test-first` | Builds with a red, green, refactor loop at the agreed test seams |
-| `merge-worktree` | Merges an agent's worktree, proves that every change landed, then removes the worktree and its branch |
-| `retro` | After a milestone, suggests improvements to your setup and applies the ones you approve |
-| `handoff` | Writes the branch's handoff note for the next session, in the main checkout so it outlives a worktree, and archives the earlier one |
-
-### Set up
-
-| Skill | Where | What it does |
+| Skill | Scope | What it does |
 |---|---|---|
-| `setup` | Claude Code | Walks you through the settings and writes the files for them |
-| `doctor` | Claude Code | Checks the version, Python, hooks, policy and settings |
-| `skills` | Claude Code | Changes which skill each role loads |
-| `fleet` | Claude Code | Shows, builds or switches your team by chatting: the tool, model and effort of each role |
-| `firstwright-setup` | Every other tool | Finishes the installation, tests the guard in Codex, and helps you remove firstwright |
+| `test-first` | All tools | Red, green, refactor loop at the agreed test seams |
+| `merge-worktree` | All tools | Dry-run overlap preflight, 3-way merge into active checkout, verification + rollback, cleanup |
+| `retro` | All tools | Post-milestone retro (rule-of-two, 3-item cap): backs up files, updates `taste.md`, drafts upstream issues |
+| `handoff` | All tools | Saves branch handoff note in main checkout (survives worktree deletion) and archives the previous one |
 
-## Make it yours
+### Setup and management
 
-Every default has an override, and your settings survive updates.
+| Skill | Scope | What it does |
+|---|---|---|
+| `setup` | Claude Code | Guided wizard for `firstwright.conf`, `fleet.conf`, worktrees, `project.md`, context hygiene, `doctor` |
+| `doctor` | Claude Code | Read-only check of version, Python 3.9+, hooks, char budget, config syntax, tracker, skill slots |
+| `skills` | Claude Code | Lists, swaps, or stacks installed skills on role skill slots |
+| `fleet` | Claude Code | Shows, builds, validates, and switches team presets by chatting |
+| `firstwright-setup` | Other tools | Finishes install, probes Codex guard, cleans up old script installs, and removes firstwright safely |
 
-- **Your rules.**
-  Add to the policy, or overrule it, in `.firstwright/policy.md` for one project or `~/.config/firstwright/policy.md` for all of them.
-- **Project memory.**
-  `project.md` holds lasting facts about the product and `taste.md` your preferences; every role gets both, so you explain them once.
-- **Guidance for one role.**
-  A file such as `.firstwright/roles/test-automator.md` reaches only that role.
-- **Settings.**
-  One readable text file, `firstwright.conf`, holds the ticket tracker, the optional roles, the guard, worktrees, reminders, and the skill each role uses.
-- **Fleet presets.**
-  Set the tool, model and effort of each role in a second text file, `fleet.conf`, and switch between presets by changing one line.
-  Or say what you want, such as "make a cheap team with Codex as the developer", and `/firstwright:fleet` writes the preset after your yes.
+Tracker add-ons also ship `firstwright-mintask:tracker` and `firstwright-github:tracker` implementing the 6-op [tracker contract](plugins/firstwright/trackers/contract.md).
 
-Both files can live in `~/.config/firstwright/` for all your projects and in `.firstwright/` for one project, which wins.
-`/firstwright:setup` writes them for you, and takes over settings you saved in an older version.
-
-Your rules, the settings file and fleet presets work in Claude Code only.
-[Configuration](docs/configuration.md) lists every setting, its default and where it works.
+---
 
 ## Add-ons
 
-The add-ons work in **Claude Code only**, and each one installs the core for you.
+**Claude Code only.** Each add-on installs the `firstwright` core automatically.
 
 | Add-on | What it adds |
 |---|---|
-| [mintask](plugins/firstwright-mintask/README.md) | Tickets on a [mintask](https://mintask.vercel.app) board, through the `mt` command |
-| [GitHub](plugins/firstwright-github/README.md) | Tickets as GitHub Issues with milestones, sub-issues and dependencies, through the `gh` command |
-| [Panel](plugins/firstwright-panel/README.md) | A `/firstwright` pane beside the chat for settings, fleet presets, skill slots and the doctor's result |
+| [firstwright-mintask](plugins/firstwright-mintask/README.md) | Syncs milestones and tickets with a [mintask](https://mintask.vercel.app) board via `mt` (`tracker = mintask`) |
+| [firstwright-github](plugins/firstwright-github/README.md) | Syncs GitHub Issues with milestones, native sub-issues, blocked-by deps, and `fw:*` labels via `gh` (`tracker = github`) |
+| [firstwright-panel](plugins/firstwright-panel/README.md) | Live `/firstwright` side pane for **Fleet**, **Settings** (with file/line sources), **Skill slots**, and **Doctor** |
 
 ```text
 /plugin install firstwright-mintask@firstwright
@@ -282,92 +412,62 @@ The add-ons work in **Claude Code only**, and each one installs the core for you
 /plugin install firstwright-panel@firstwright
 ```
 
-After you install a tracker add-on, set `tracker` to `mintask` or `github` in `firstwright.conf`, or run `/firstwright:setup`, then start a new session.
-Until you do, tickets are Markdown files in `.firstwright/tickets/`.
+Set `tracker = mintask` or `tracker = github` under `[tickets]` in `firstwright.conf` (or run `/firstwright:setup`) and restart. Otherwise tickets live as Markdown files in `.firstwright/tickets/`.
 
-<details>
-<summary>What the panel looks like (shortened)</summary>
+The [panel in action](#customize) is shown under Customize.
 
-```text
-firstwright 0.9.5  ✔ doctor clear
-
-Fleet  tool, model and effort of each helper; a change counts from the next helper
-    preset     balanced
-    developer  opus     medium
-    reviewer   opus     high
-    tester     sonnet   medium
-
-Settings  Enter on a setting to change it; a change counts from the next session
-  safety
-    guard               enforce  default
-  tickets
-    tracker             mintask  user, line 16
-    mintask_project     FW       project, line 4
-
-Skill slots  Enter on a slot to clip any installed skill; saved in firstwright.conf
-  fullstack-developer
-    test-first       firstwright:test-first · default
-
-Doctor  all clear
-  ✔ Claude Code: ok.
-```
-
-</details>
+---
 
 ## Reference
 
-| Page | What is in it |
+| Guide | Contents |
 |---|---|
-| [Configuration](docs/configuration.md) | Every setting, fleet presets, memory files and skill slots |
-| [The guard](docs/guard.md) | What each role may do, and what the guard does not protect against |
-| [Tool support](docs/support.md) | Support levels and known gaps for each tool |
-| [Development](docs/development.md) | Repository layout and working on firstwright locally |
+| [Configuration](docs/configuration.md) | Every `firstwright.conf` and `fleet.conf` option, precedence, memory caps, `FIRSTWRIGHT_CONTEXT_LIMIT` |
+| [The guard](docs/guard.md) | Role permissions, blocked commands, `warn` mode, Codex hook approval, seatbelt limits |
+| [Tool support](docs/support.md) | Full, Partial, and Advisory matrices for Claude Code, Codex, Antigravity, and other tools |
+| [Development](docs/development.md) | Repo layout, local plugin testing, sync scripts, release checklist |
+
+---
 
 ## FAQ
 
 **Does this use more tokens than one session?**
-Usually, once agents join: each one reads its brief and the code for itself.
-In one real run, the full workflow built a small Python app in three tickets, with a review and a test pass.
-It took about 10 minutes and would have cost about $2.80 at list prices in December 2026.
-That is one run, not a benchmark, and larger jobs cost more.
-The policy is written to limit tokens: short briefs, short-lived agents, one review and one test pass per milestone, and no agents for small changes.
+Usually, once roles join. One real 3-ticket run (build, review, test) took ~10 minutes and cost ~$2.80 at December 2026 list prices (one data point, not a benchmark). Small changes skip subagents, briefs stay short, review/test runs once per milestone, and `fleet.conf` lets you tune cheaper models.
 
-**I already have my own agents. Will the guard get in their way?**
-No.
-It checks only firstwright's five roles and leaves every other agent alone.
+**Can a cloned repo weaken my guard or route code to another provider?**
+No. See the [zero-trust repo boundaries](#file-layout-and-precedence): `guard` and cross-provider fleet lines are read from `~/.config/firstwright/` only, `fleet.ask = yes` cannot be disabled by a repo, and symlinked notes outside the repo are rejected.
+
+**What works in Codex and Antigravity vs Claude Code?**
+Codex (after approving hooks) and Antigravity get **Full** support: all five `fw-*` roles, the same fail-closed guard, all twelve workflow skills, live Markdown tracker sync, and auto-loaded `project.md`, `taste.md`, and `roles/<role>.md`. `firstwright.conf`, `fleet.conf`, skill slots, and add-ons are Claude Code only.
+
+**Will the guard interfere with my own custom agents?**
+No. It inspects firstwright's five roles only.
 
 **Does anything leave my machine?**
-firstwright itself makes no network calls.
-Your agents talk to your model provider as usual, and the tracker add-ons use your own `mt` or `gh` command.
-A role that a preset sends to Codex or Antigravity sends its task and the code it reads to that tool's provider.
+firstwright itself makes zero network calls. Agents talk to your model provider as usual, tracker add-ons call local `mt` or `gh`, and cross-provider roles send their brief, memory, and read files to that tool's provider.
 
 **Something seems off. Where do I look?**
-In Claude Code, run `/firstwright:doctor`.
-In Codex, run the `firstwright-setup` skill again: it tests the guard.
+Run `/firstwright:doctor` in Claude Code, or re-run `firstwright-setup` in Codex to re-probe the guard.
+
+---
 
 ## Development
 
 ```bash
-python3 -m pytest -q -n auto                 # unit and process tests, side by side (needs pytest-xdist)
+python3 -m pytest -q -n auto                 # unit and process tests (needs pytest-xdist)
 ruff check .                                 # lint
 claude plugin validate --strict .            # marketplace; repeat for each folder in plugins/
 claude plugin test plugins/firstwright-panel # panel tests
 python3 scripts/compare_guard.py             # no guard change allows what origin/main refuses
 python3 scripts/smoke.py                     # real-Claude smoke tests, on demand
-python3 scripts/live_checks.py --help        # the same for Codex and Antigravity, on demand
-python3 scripts/check_sources.py             # do the listed design sources still open, on demand
+python3 scripts/live_checks.py --help        # Codex and Antigravity live checks, on demand
+python3 scripts/check_sources.py             # verify design-research reference URLs, on demand
 ```
 
-See [Development](docs/development.md) before you test local changes.
-Bug reports and pull requests are welcome: see [Contributing](CONTRIBUTING.md).
-Report security problems [privately](SECURITY.md).
+See [Development](docs/development.md) before testing local changes. Contributions welcome ([CONTRIBUTING.md](CONTRIBUTING.md)); report security issues [privately](SECURITY.md).
 
 ## Credits and license
 
-Several workflow skills, including `grill`, `test-first` and `handoff`, are adapted from [Matt Pocock's skills](https://github.com/mattpocock/skills) under the MIT License.
-See [NOTICE](NOTICE).
-
-The Claude, Codex and Antigravity names and logos belong to their owners.
-firstwright is an independent project and is not affiliated with them.
-
-firstwright is released under the [MIT License](LICENSE).
+Several workflow skills (`grill`, `test-first`, `retro`, `handoff`) are adapted from [Matt Pocock's skills](https://github.com/mattpocock/skills) under the MIT License; see [NOTICE](NOTICE).
+The Claude, Codex, and Antigravity names and logos belong to their owners; firstwright is an independent project.
+Released under the [MIT License](LICENSE).
