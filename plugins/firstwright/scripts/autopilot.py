@@ -1,10 +1,12 @@
-"""The evening part of autopilot: keep the plan of a night, and prove that the project works where the night happens.
+"""Autopilot's run: keep the plan of a night, prove that the project works where the night happens, start and stop.
 
 Usage, from anywhere in the project:
-    autopilot.py save FILE       check the plan (JSON) and write the run
-    autopilot.py check           run the plan's checks in the night worktree, on the starting commit
-    autopilot.py show [--json]   the plan and the check results
-    autopilot.py discard         remove a planned run, unless its worktree holds work
+    autopilot.py save FILE              check the plan (JSON) and write the run
+    autopilot.py check                  run the plan's checks in the night worktree, on the starting commit
+    autopilot.py show [--json]          the plan and the check results
+    autopilot.py discard                remove a planned run, unless its worktree holds work
+    autopilot.py start                  start the planned run; only in its worktree, and only when night_hook.py answers
+    autopilot.py stop [--reason TEXT]   stop the running one, from any session; deletes nothing
 
 A run is `.firstwright/autopilot/<date>/` in the main checkout: `run.json`, which only this script writes,
 and one `<ref>.md` per ticket for the developer who builds it.
@@ -19,33 +21,25 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 from collections import deque
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import conffile
+import fleet
 import fwlib
 import settings
 import worktree_setup
+from autopilot_plan import GROUPS, Refused, one_line, read_plan, ticket_text
 
-REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-GROUPS = {"decision": "Needs a decision", "not_tonight": "Not for tonight"}
 TAIL = 30  # lines of a failing check
-# What each part of the plan holds; "+" means at least one.
-PLAN = {"stop_at": "time", "checks": "texts+", "packages": "texts", "tickets": "list+", "later": "list"}
-TICKET = {
-    "ref": "text", "title": "text", "goal": "text", "proof": "texts+", "leave_alone": "texts",
-    "answers": "list", "may_change": "texts", "needs": "texts",
-}
-ANSWER = {"question": "text", "answer": "text"}
-LATER = {"ref": "text", "title": "text", "group": "text", "reason": "text"}
-
-
-class Refused(Exception):
-    """Holds one message for the user per argument."""
+RUN_ID = re.compile(r"\d{4}-\d\d-\d\d(-\d+)?")
+PLAN_AGE, SIGN_AGE, SHORTEST = 24 * 3600, 60, 30 * 60  # seconds
+MAC = sys.platform == "darwin"
 
 
 def today():
@@ -64,156 +58,41 @@ def tip(folder, ref):
     return git(folder, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False)
 
 
-def one_line(text):
-    return " ".join(str(text).split())
-
-
-# --- the plan ----------------------------------------------------------------------
-
-
-def fields(item, shape, where, wrong):
-    """The valid fields of a part of the plan. Every mistake goes to `wrong`."""
-    if not isinstance(item, dict):
-        wrong.append(f"{where} must be an object")
-        return {}
-    wrong += [f"{where}: unknown key {key!r}" for key in item if key not in shape]
-    good = {}
-    for key, kind in shape.items():
-        value, why = item.get(key), ""
-        if key not in item:
-            why = "" if kind == "time" else "is missing"
-        elif kind == "time":
-            why = "" if isinstance(value, str) and settings.TIME.fullmatch(value) else "must be a time like 07:00"
-        elif kind == "text":
-            why = "" if isinstance(value, str) and value.strip() else "must be text"
-        elif not isinstance(value, list):
-            why = "must be a list of texts" if kind.startswith("texts") else "must be a list"
-        elif kind.startswith("texts") and not all(isinstance(text, str) and text.strip() for text in value):
-            why = "must be a list of texts"
-        elif kind.endswith("+") and not value:
-            why = "needs at least one"
-        if why:
-            wrong.append(f"{where}: {key!r} {why}")
-        elif key in item:
-            good[key] = value
-    return good
-
-
-def inside(path, root):
-    """Whether a path is relative and stays in the project, also through links. Both kinds of slashes count."""
-    parts = PureWindowsPath(path)
-    return bool(parts.parts) and not parts.anchor and ".." not in parts.parts and fwlib._within(os.path.realpath(os.path.join(root, path)), root)
-
-
-def in_order(tickets):
-    """(the refs with needed tickets first and otherwise as given, [each circle of needs])"""
-    needs, done, path, circles = {t["ref"]: t.get("needs", []) for t in tickets}, [], [], []
-
-    def place(ref):
-        if ref in path:
-            circles.append([*path[path.index(ref):], ref])
-        elif ref in needs and ref not in done:
-            path.append(ref)
-            for needed in needs[ref]:
-                place(needed)
-            path.pop()
-            done.append(ref)
-
-    for ref in needs:
-        place(ref)
-    return done, circles
-
-
-def read_plan(file, root):
-    """The checked plan with its tickets in order. Raises Refused with every mistake."""
-    try:
-        data = json.loads(Path(file).read_text(encoding="utf-8-sig"))
-    except OSError as exc:
-        raise Refused(f"cannot read the plan: {exc}") from None
-    except ValueError as exc:
-        raise Refused(f"the plan is not valid JSON: {exc}") from None
-    wrong, seen, tickets = [], set(), []
-    plan = fields(data, PLAN, "the plan", wrong)
-
-    def entries(key, shape, name):
-        for number, item in enumerate(plan.get(key, []), 1):
-            ref = item.get("ref") if isinstance(item, dict) else None
-            valid = isinstance(ref, str) and REF.fullmatch(ref)
-            where = f"{name} {ref if valid else number}"
-            good = fields(item, shape, where, wrong)
-            if not valid:
-                if "ref" in good:
-                    wrong.append(f"{where}: 'ref' may hold only letters, digits, '.', '_' and '-', and starts with a letter or digit")
-                good.pop("ref", None)
-            elif ref.lower() in seen:  # some disks take M1 and m1 for the same file
-                wrong.append(f"{where}: the ref {ref!r} is there twice")
-            else:
-                seen.add(ref.lower())
-            yield good, where
-
-    for good, where in entries("tickets", TICKET, "ticket"):
-        if "ref" in good:
-            tickets.append(good)
-            if good["ref"].lower() == "report":
-                wrong.append(f"{where}: 'ref' cannot be 'report', because report.md is the morning report")
-        for number, answer in enumerate(good.get("answers", []), 1):
-            fields(answer, ANSWER, f"{where}, answer {number}", wrong)
-        wrong += [f"{where}: {path!r} must be a path inside the project" for path in good.get("may_change", []) if not inside(path, root)]
-    for good, where in entries("later", LATER, "set-aside ticket"):
-        if good.get("group", "decision") not in GROUPS:
-            wrong.append(f"{where}: 'group' must be {' or '.join(GROUPS)}")
-    refs = {t["ref"]: t for t in tickets}
-    wrong += [f"ticket {t['ref']} needs {need!r}, which is not a ticket of this plan" for t in tickets for need in t.get("needs", []) if need not in refs]
-    order, circles = in_order(tickets)
-    wrong += [f"these tickets need each other: {', '.join(circle)}" for circle in circles]
-    if wrong:
-        raise Refused(*wrong)
-    return {**plan, "tickets": [refs[ref] for ref in order]}
-
-
-def ticket_text(ticket):
-    """The ticket's short plan for the developer at night."""
-
-    def items(texts):
-        return "\n".join("- " + text.strip().replace("\n", "\n  ") for text in texts) or "None."
-
-    answers = [f"{a['question'].strip()}\nAnswer: {a['answer'].strip()}" for a in ticket["answers"]]
-    parts = (
-        ("Goal", ticket["goal"].strip()), ("Proof that it works", items(ticket["proof"])), ("Leave alone", items(ticket["leave_alone"])),
-        ("Answers from the user", items(answers)), ("Existing tests, CI files and check settings that may change", items(ticket["may_change"])),
-        ("Needs these tickets first", items(ticket["needs"])),
-    )
-    return f"# {ticket['ref']}: {one_line(ticket['title'])}\n" + "".join(f"\n## {name}\n\n{text}\n" for name, text in parts)
-
-
-# --- the run -----------------------------------------------------------------------
-
-
 class Project:
     """The checkout that the command runs in, and the main checkout, which keeps the runs."""
 
-    def __init__(self):
-        self.root = fwlib.git_root(Path.cwd() / "_")
+    def __init__(self, folder=None):
+        self.root = fwlib.git_root(Path(folder or Path.cwd()) / "_")
         place = fwlib.handoff_place(self.root) if self.root else None
         if not place:
             raise Refused("this folder is not in a git repository, and autopilot needs one")
         self.main = place[0]
         self.runs = self.main / ".firstwright" / "autopilot"
-        self.trees = self.main / ".firstwright" / "worktrees"
-        conffile.refuse_outside(self.main, self.runs, self.trees)
+        self.trees = self.main / ".claude" / "worktrees"  # Claude Code enters a worktree there without asking
 
     def tree(self, run_id):
         return self.trees / f"night-{run_id}"
 
-    def latest(self):
-        """The newest run, or None."""
+    def sign(self, run):
+        """Where the night hook shows that it saw the start command."""
+        return self.runs / run["id"] / "sign.json"
+
+    def every(self):
+        """[(run.json, the run, or None when the file cannot be read)]"""
         found = []
         for file in self.runs.glob("[0-9]*/run.json"):
             run = fwlib._read_json(file)
-            if not run.get("state"):
-                raise Refused(f"{file} cannot be read; repair or remove that folder first")
-            found.append(run)
-        return max(found, key=lambda run: (run["id"][:10], int(run["id"][11:] or 1)), default=None)
+            good = run.get("state") and run.get("id") == file.parent.name and RUN_ID.fullmatch(run["id"])
+            found.append((file, run if good else None))
+        return found
+
+    def latest(self):
+        """The newest run, or None."""
+        found = self.every()
+        for file, run in found:
+            if not run:
+                raise Refused(f"{file} cannot be read; repair it, or set it aside with `stop`")
+        return max((run for _, run in found), key=lambda run: (run["id"][:10], int(run["id"][11:] or 1)), default=None)
 
     def planned(self):
         run = self.latest()
@@ -248,7 +127,7 @@ def save(project, file):
     dirty = git(project.root, "status", "--porcelain", "--untracked-files=normal")
     run_id = earlier["id"] if earlier else project.new_id()
     run = {
-        "id": run_id, "state": "planned", "base": base, "branch": f"night/{run_id}",
+        "id": run_id, "state": "planned", "saved": time.time(), "base": base, "branch": f"night/{run_id}",
         "stop_at": plan.get("stop_at") or settings.effective("autopilot")[0].value,
         "checks": plan["checks"], "packages": plan["packages"], "order": [t["ref"] for t in plan["tickets"]],
         "tickets": [{**ticket, "state": "waiting"} for ticket in plan["tickets"]], "later": plan["later"],
@@ -305,7 +184,7 @@ def prepare(project, run):
         if changed := git(tree, "status", "--porcelain", "--untracked-files=no"):
             print(f"note: files in the night worktree differ from the commit: {one_line(changed)}")
         return tree
-    run["worktree"] = {"base": run["base"], "ready": False}
+    run["worktree"] = {"path": str(tree), "base": run["base"], "ready": False}
     project.store(run)
     try:
         worktree_setup.create(tree, run["branch"], run["base"])
@@ -392,6 +271,139 @@ def discard(project):
     return 0
 
 
+# --- start and stop ----------------------------------------------------------------
+
+
+def next_time(clock, now):
+    """When the clock shows this time next, in seconds since 1970."""
+    day, (hour, minute) = time.localtime(now), map(int, clock.split(":"))
+    ends = [time.mktime((day.tm_year, day.tm_mon, day.tm_mday + later, hour, minute, 0, 0, 0, -1)) for later in (0, 1)]
+    return next(end for end in ends if end > now)
+
+
+def take_sign(project, run, now):
+    """What is wrong with the sign that the night hook left for this command, or "". A sign counts once."""
+    file, session = project.sign(run), os.environ.get("CLAUDE_CODE_SESSION_ID")
+    sign = fwlib._read_json(file)
+    file.unlink(missing_ok=True)
+    when = sign.get("time")
+    if not session or sign.get("session") != session or not isinstance(when, (int, float)) or not 0 <= now - when <= SIGN_AGE:
+        return "the night hook did not answer, so nothing would guard the night. The user calls /firstwright:autopilot again in this session"
+    if (mode := sign.get("mode")) != "auto":
+        return f"the session is in the permission mode {mode!r}, and the night needs auto mode. The user switches it (shift+tab), never the session"
+    return ""
+
+
+def why_not(project, run, now, ends):
+    """Every reason why this run cannot start now."""
+    tree, base, checked = project.tree(run["id"]), run["base"], run["checked"]
+    if not checked or checked["commit"] != base or any(result["exit"] for result in checked["results"]):
+        yield "the checks have not passed on the starting commit; run `check`"
+    if now - run.get("saved", 0) > PLAN_AGE:
+        yield "the plan is more than 24 hours old; go through it with the user and save it again"
+    if project.root != os.path.realpath(tree):
+        yield f"this command does not run in the night worktree; enter {tree} first"
+    if not own_tree(tree, run["branch"]):
+        yield f"{tree} is not on the branch {run['branch']}"
+    elif tip(tree, "HEAD") != base:
+        yield f"{tree} is not at the commit {base[:10]} that this plan starts from"
+    elif changed := git(tree, "status", "--porcelain", "--untracked-files=normal"):
+        yield f"{tree} has changes: {changed}"
+    if ends - now < SHORTEST:
+        yield f"the stop time {run['stop_at']} is less than 30 minutes away"
+    settings.load_options(session=os.environ.get("CLAUDE_CODE_SESSION_ID"))  # only hooks get the plugin options
+    if fwlib.option("guard") != "enforce":
+        yield "the setting `guard` is not `enforce`, so helpers would only be warned. The user sets it to `enforce`, never the session"
+    if wrong := take_sign(project, run, now):
+        yield wrong
+
+
+def caffeinate(seconds):
+    return ["caffeinate", "-i", "-t", str(seconds)]
+
+
+def launch(command):
+    """The pid of a new process that outlives this one."""
+    return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True).pid
+
+
+def output_of(*command):
+    try:
+        return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=5, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def on_battery():
+    return "Battery Power" in output_of("pmset", "-g", "batt")
+
+
+def command_of(pid):
+    return output_of("ps", "-p", str(pid), "-o", "args=").split()
+
+
+def keep_awake(seconds):
+    """What `let_sleep` needs, or None when this system cannot be kept awake."""
+    if not MAC:
+        return None
+    try:
+        return {"pid": launch(caffeinate(seconds)), "seconds": seconds}
+    except OSError:
+        return None
+
+
+def let_sleep(awake):
+    """End this run's own caffeinate. Its pid can belong to another process by now, so the whole command must match."""
+    now = command_of(awake["pid"]) if awake else []
+    if not now or [os.path.basename(now[0]), *now[1:]] != caffeinate(awake["seconds"]):
+        return False
+    try:
+        os.kill(awake["pid"], signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def start(project):
+    run, now = project.planned(), time.time()
+    ends = next_time(run["stop_at"], now)
+    if reasons := list(why_not(project, run, now, ends)):
+        raise Refused(*reasons)
+    awake = keep_awake(int(ends - now))
+    try:
+        project.store({**run, "state": "running", "session": os.environ["CLAUDE_CODE_SESSION_ID"], "started": now, "ends": ends, "awake": awake})
+    except BaseException:
+        let_sleep(awake)
+        raise
+    print(f"started: the run {run['id']}, until {run['stop_at']}")
+    if not awake:
+        print("warning: this computer cannot be kept awake from here, so the user turns off its sleep for the night")
+    elif on_battery():
+        print("warning: this Mac runs on battery. Plug it in, and leave the lid open")
+    os.environ["CLAUDE_PROJECT_DIR"] = str(project.main)  # a fleet.conf that is not in git is only there
+    crew = fleet.load()
+    if elsewhere := [name for role, name in fleet.names().items() if fleet.outside(crew, role)]:
+        print(f"warning: the fleet preset {crew.preset} gives {', '.join(elsewhere)} to another tool. At night the built-in Claude helper is used")
+    return 0
+
+
+def stop(project, reason):
+    broken = [file for file, run in project.every() if not run]
+    for file in broken:
+        aside = file.with_name(f"run.broken-{time.time_ns()}.json")
+        os.replace(file, aside)
+        print(f"set aside: {aside}, because it cannot be read. If that run kept this computer awake, that ends by itself at its stop time")
+    run = project.latest()
+    if not run or run["state"] != "running":
+        if broken:
+            return 0
+        raise Refused(f"nothing to stop: the run {run['id']} is {run['state']}" if run else "nothing to stop: there is no run")
+    project.store({**run, "state": "stopped", "stopped": time.time(), "reason": reason})
+    let_sleep(run.get("awake"))
+    print(f"stopped: the run {run['id']}. Its work stays on {run.get('branch')}")
+    return 0
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -402,10 +414,17 @@ def main(argv=None):
     sub.add_parser("check", help="run the plan's checks in the night worktree")
     sub.add_parser("show", help="show the newest run").add_argument("--json", action="store_true")
     sub.add_parser("discard", help="remove a planned run")
+    sub.add_parser("start", help="start the planned run")
+    sub.add_parser("stop", help="stop the running one").add_argument("--reason", default="", help="why, for the report")
     args = parser.parse_args(argv)
     try:
         project = Project()
+        conffile.refuse_outside(project.main, project.runs, project.trees)
         os.environ["CLAUDE_PROJECT_DIR"] = project.root  # for the settings and worktree_setup.py
+        if args.cmd == "start":
+            return start(project)
+        if args.cmd == "stop":
+            return stop(project, args.reason)
         if args.cmd == "save":
             return save(project, args.file)
         if args.cmd == "show":

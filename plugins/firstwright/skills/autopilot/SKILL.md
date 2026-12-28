@@ -1,15 +1,28 @@
 ---
 name: autopilot
-description: "For Claude Code only: plan a night of work with the user. It sorts the open tickets, asks every open decision at once, saves the plan and proves that the project's checks pass where the night will happen. Runs only when the user calls /firstwright:autopilot."
+description: "For Claude Code only: plan a night of work with the user and start it after one yes. It sorts the open tickets, asks every open decision at once, saves the plan and proves that the project's checks pass where the night will happen. Runs only when the user calls /firstwright:autopilot."
 disable-model-invocation: true
-argument-hint: "[plan]"
+argument-hint: "[plan | stop]"
+hooks:
+  PreToolUse:
+    - hooks:
+        - type: command
+          command: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/night_hook.py" || exit 2
+          timeout: 10
 ---
 
-# Autopilot: plan the night
+# Autopilot: plan and start the night
 
-Only planning exists so far: nothing starts at night yet.
-Without an argument, say that in one line and go on with the plan.
-If the user asks for something else, such as a start, a stop or a report, say it in one line and end there.
+- Without an argument: all steps below.
+- `plan`: steps 1 to 5, then end.
+- `stop`: run the command below, tell the user what it says, and end.
+- Anything else, such as a report: say in one line that it does not exist yet, and end.
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" stop --reason "the user asked for it"
+```
+
+Building at night is not there yet: a run can start and stop, but it builds nothing.
 Change no code and nothing on the tracker's board, and start no ticket.
 
 ## 1. Read what could be built
@@ -94,4 +107,35 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" show
 ```
 
 Give the user the result as a short plain list: the tickets in order, the set-aside ones with their reasons, the stop time, the packages and the checks.
-End by saying that nothing has started.
+With the argument `plan`, say that nothing has started, and end here.
+
+## 6. Ask for one yes
+
+Ask once with `AskUserQuestion` whether the night may start, and name what the yes covers:
+
+- the tickets of the list, in that order, and no others;
+- the stop time;
+- the new packages, or that there are none;
+- local commits on the night branch only: nothing is pushed, merged or published.
+
+Without a clear yes, say that the plan is saved and nothing has started, and end.
+
+## 7. Start
+
+1. Read `worktree.path` from `autopilot.py show --json`, and enter that folder with `EnterWorktree` and its `path`.
+2. Run the start there, as a command of its own:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" start
+```
+
+If it refuses, give the user every reason and end.
+Never switch the permission mode yourself, and never write the run's files by hand.
+If it starts, pass on its warnings.
+Then tell the user in one line that building at night is not there yet, and end the run:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" stop --reason "building at night is not there yet"
+```
+
+Done when `stop` says that the run is stopped.

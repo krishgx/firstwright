@@ -12,6 +12,8 @@ import pytest
 from conftest import REPO_ROOT
 
 _LINE = re.compile(r"(?P<key>[A-Za-z][\w-]*): (?P<value>\S.*)")
+# Only `hooks:` may hold more lines: indented, each `key: value` or `key:`, and the first of a list item after "- ".
+_NESTED, _OPENS = re.compile(r"(?:  )+(?:- )?(?=\w)"), re.compile(r"[A-Za-z]\w*:")
 _SINGLE_QUOTED = re.compile(r"'(?:[^']|'')*'")
 # A plain value may not start with a YAML indicator, hold ": " or " #", or end with ":".
 _NOT_PLAIN = re.compile(r"[\[\]{},&*!|>%@`\"'#]|[-?:](?:\s|$)|.*(?::(?:\s|$)|\s#)")
@@ -30,12 +32,18 @@ def _header_problems(text):
         return ["no header between two --- lines"]
     problems = []
     keys = []
+    in_hooks = False
     for line in match.group(1).split("\n"):
-        parts = _LINE.fullmatch(line)
+        nested = _NESTED.match(line) if in_hooks else None
+        in_hooks = bool(nested) or line == "hooks:"
+        if line == "hooks:" or (nested and _OPENS.fullmatch(line, nested.end())):
+            continue
+        parts = _LINE.fullmatch(line, nested.end() if nested else 0)
         if not parts:
             problems.append(f"not `key: value`: {line}")
             continue
-        keys.append(parts["key"])
+        if not nested:
+            keys.append(parts["key"])
         value = parts["value"].rstrip()
         if value.startswith('"'):
             try:
@@ -80,6 +88,28 @@ def test_header_rule(value, ok):
 @pytest.mark.parametrize("text", ["# no header\n", "---\nname: x\n---\n", "---\nname: x\ndescription: a\n  b\n---\n"])
 def test_header_rule_needs_both_keys_on_single_lines(text):
     assert _header_problems(text)
+
+
+@pytest.mark.parametrize(
+    ("lines", "ok"),
+    [
+        ("hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: python3 \"x\"", True),
+        ("hooks:\n  PreToolUse:\n    - type: a: b", False),
+        ("hooks:\n  just text", False),
+        ("other:\n  key: value", False),
+        ("hooks:\nkey: value\n  nested: value", False),
+    ],
+)
+def test_only_hooks_may_be_nested(lines, ok):
+    assert (_header_problems(f"---\nname: x\ndescription: a\n{lines}\n---\n") == []) is ok
+
+
+def test_autopilot_declares_the_night_hook_for_every_tool():
+    header = (REPO_ROOT / "plugins/firstwright/skills/autopilot/SKILL.md").read_text(encoding="utf-8").split("---\n")[1]
+    assert header.endswith(
+        "hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n"
+        '          command: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/night_hook.py" || exit 2\n          timeout: 10\n'
+    )
 
 
 CLAUDE_ONLY = [f"firstwright/skills/{name}" for name in ("setup", "doctor", "skills", "fleet", "autopilot")]

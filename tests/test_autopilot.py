@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -89,7 +90,7 @@ def home(repo):
 
 
 def night(repo, run_id=DAY):
-    return repo / ".firstwright" / "worktrees" / f"night-{run_id}"
+    return repo / ".claude" / "worktrees" / f"night-{run_id}"
 
 
 def read(repo, run_id=DAY):
@@ -405,6 +406,199 @@ def test_check_and_discard_are_only_for_a_planned_run(repo, save, call):
         code, _, err = call(name)
         assert code == 1 and "is running" in err
     assert (home(repo) / DAY).exists()
+
+
+# --- start and stop ----------------------------------------------------------------
+
+NOW = time.mktime((2026, 12, 28, 22, 0, 0, 0, 0, -1))
+
+
+@pytest.fixture
+def ended(monkeypatch):
+    """Nothing real is kept awake or ended: the processes that `stop` ended, with a fake `caffeinate` as 4242."""
+    pids, running = [], {}
+    monkeypatch.setattr(autopilot, "MAC", True)
+    monkeypatch.setattr(autopilot, "launch", lambda command: running.update({4242: command}) or 4242)
+    monkeypatch.setattr(autopilot, "on_battery", lambda: False)
+    monkeypatch.setattr(autopilot, "command_of", lambda pid: running.get(pid, []))
+    monkeypatch.setattr(autopilot.os, "kill", lambda pid, _: pids.append(pid))
+    return SimpleNamespace(pids=pids, running=running)
+
+
+def sign(repo, **changes):
+    (home(repo) / DAY / "sign.json").write_text(json.dumps({"session": "s1", "mode": "auto", "time": NOW - 1, **changes}), encoding="utf-8")
+
+
+@pytest.fixture
+def ready(repo, save, call, monkeypatch, ended):
+    """A planned night where everything is right, in its worktree, at 22:00."""
+    monkeypatch.setattr(autopilot.time, "time", lambda: NOW)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    save(plan())
+    assert call("check")[0] == 0
+    monkeypatch.chdir(night(repo))
+    sign(repo)
+    return repo
+
+
+def change(repo, **changes):
+    (home(repo) / DAY / "run.json").write_text(json.dumps({**read(repo), **changes}), encoding="utf-8")
+
+
+def test_start_stores_the_run_and_keeps_the_mac_awake(ready, call, ended):
+    assert read(ready)["worktree"]["path"] == str(night(ready))
+    code, out, err = call("start")
+    assert (code, err) == (0, "") and "07:00" in out and "warning" not in out
+    run = read(ready)
+    assert (run["state"], run["session"], run["started"], run["ends"]) == ("running", "s1", NOW, NOW + 9 * 3600)
+    assert run["awake"] == {"pid": 4242, "seconds": 9 * 3600}
+    assert ended.running[4242] == ["caffeinate", "-i", "-t", str(9 * 3600)]
+    code, _, err = call("start")
+    assert code == 1 and "is running" in err
+
+
+def test_a_sign_counts_for_one_start_only(ready, call):
+    (night(ready) / "new.txt").write_text("x")
+    assert call("start")[0] == 1
+    (night(ready) / "new.txt").unlink()
+    code, _, err = call("start")
+    assert code == 1 and "night hook" in err
+
+
+def test_the_stop_time_may_be_later_today(ready, call):
+    change(ready, stop_at="22:30")
+    assert call("start")[0] == 0 and read(ready)["ends"] == NOW + 1800
+
+
+WRONG = {
+    "no checks": (lambda repo: change(repo, checked=None), "checks have not passed"),
+    "failed check": (lambda repo: change(repo, checked={"commit": read(repo)["base"], "results": [{"command": "x", "exit": 1, "seconds": 1.0}]}), "checks have not passed"),
+    "checked elsewhere": (lambda repo: change(repo, checked={**read(repo)["checked"], "commit": "0" * 40}), "checks have not passed"),
+    "old plan": (lambda repo: change(repo, saved=NOW - 24 * 3600 - 1), "24 hours"),
+    "another folder": (os.chdir, "night worktree"),
+    "another commit": (lambda repo: commit(night(repo), "more.txt"), "is not at the commit"),
+    "another branch": (lambda repo: git(night(repo), "switch", "-q", "-c", "other"), "is not on the branch"),
+    "changed file": (lambda repo: (night(repo) / "start.txt").write_text("changed"), "start.txt"),
+    "new file": (lambda repo: (night(repo) / "found.txt").write_text("x"), "found.txt"),
+    "stop time too near": (lambda repo: change(repo, stop_at="22:29"), "30 minutes"),
+    "no sign": (lambda repo: (home(repo) / DAY / "sign.json").unlink(), "night hook"),
+    "broken sign": (lambda repo: (home(repo) / DAY / "sign.json").write_text("{"), "night hook"),
+    "old sign": (lambda repo: sign(repo, time=NOW - 61), "night hook"),
+    "sign of another session": (lambda repo: sign(repo, session="s2"), "night hook"),
+    "no session": (lambda repo: os.environ.pop("CLAUDE_CODE_SESSION_ID"), "night hook"),
+    "default mode": (lambda repo: sign(repo, mode="default"), "'default'"),
+    "bypass mode": (lambda repo: sign(repo, mode="bypassPermissions"), "'bypassPermissions'"),
+}
+
+
+@pytest.mark.parametrize("name", WRONG)
+def test_start_is_refused_with_the_reason(ready, call, ended, name):
+    spoil, said = WRONG[name]
+    spoil(ready)
+    before = read(ready)
+    code, _, err = call("start")
+    assert code == 1 and said in err and len(err.splitlines()) == 1
+    assert ("shift+tab" in err) == name.endswith("mode")
+    assert read(ready) == before and not ended.running
+
+
+@pytest.mark.parametrize("place", ["file", "option"])
+def test_start_is_refused_when_the_guard_only_warns(ready, call, monkeypatch, sandbox, place):
+    if place == "file":
+        sandbox.user_config.mkdir(parents=True)
+        (sandbox.user_config / "firstwright.conf").write_text("[safety]\nguard = warn\n")
+    else:  # a saved plugin option reaches hooks only; `start` finds it in what a hook recorded
+        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(sandbox.data))
+        monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_GUARD", "warn")
+        autopilot.fwlib.heartbeat({"hook_event_name": "PreToolUse", "session_id": "s1"}, "guard")
+        monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_GUARD")
+    code, _, err = call("start")
+    assert code == 1 and "enforce" in err and len(err.splitlines()) == 1 and read(ready)["state"] == "planned"
+
+
+def test_start_names_every_reason_at_once(ready, call):
+    change(ready, checked=None, saved=0, stop_at="22:10")
+    sign(ready, mode="plan")
+    (night(ready) / "found.txt").write_text("x")
+    code, _, err = call("start")
+    assert code == 1 and len(err.splitlines()) == 5
+
+
+def test_start_needs_a_planned_run(repo, call, save):
+    assert "no run" in call("start")[2]
+    save(plan())
+    set_state(repo, "stopped")
+    assert "is stopped" in call("start")[2]
+
+
+def test_start_warns_and_still_starts(ready, call, monkeypatch, sandbox):
+    monkeypatch.setattr(autopilot, "on_battery", lambda: True)
+    sandbox.user_config.mkdir(parents=True)
+    (sandbox.user_config / "fleet.conf").write_text("[fleet]\nuse = mixed\n[mixed]\nreviewer = codex, gpt-5, high\n")
+    code, out, _ = call("start")
+    assert code == 0 and "battery" in out and "reviewer" in out and out.count("warning: ") == 2
+
+
+@pytest.mark.parametrize("mac", [True, False])
+def test_start_says_when_nothing_keeps_the_computer_awake(ready, call, monkeypatch, mac):
+    def missing(_):
+        raise FileNotFoundError("caffeinate")
+
+    monkeypatch.setattr(autopilot, "MAC", mac)
+    monkeypatch.setattr(autopilot, "launch", missing)
+    code, out, _ = call("start")
+    assert code == 0 and "warning: " in out and "awake" in out and read(ready)["awake"] is None
+
+
+def test_a_start_that_cannot_be_stored_ends_its_caffeinate(ready, call, monkeypatch, ended):
+    def full(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(autopilot.fwlib, "write_atomic", full)
+    assert "disk full" in call("start")[2]
+    assert ended.pids == [4242] and read(ready)["state"] == "planned"
+
+
+def test_stop_works_from_another_checkout_and_deletes_nothing(ready, call, monkeypatch, ended):
+    call("start")
+    linked = ready.parent / "linked"
+    git(ready, "worktree", "add", "-q", "-b", "feat", str(linked))
+    monkeypatch.chdir(linked)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s2")
+    files = sorted(p.name for p in (home(ready) / DAY).iterdir())
+    assert call("stop", "--reason", "enough for tonight")[0] == 0
+    run = read(ready)
+    assert (run["state"], run["stopped"], run["reason"]) == ("stopped", NOW, "enough for tonight")
+    assert ended.pids == [4242] and night(ready).exists()
+    assert sorted(p.name for p in (home(ready) / DAY).iterdir()) == files
+    code, _, err = call("stop")
+    assert code == 1 and "is stopped" in err
+
+
+@pytest.mark.parametrize("now", [[], ["python3", "server.py"], ["caffeinate", "-i", "-t", "60"], ["caffeinate"]])
+def test_stop_never_ends_the_process_of_someone_else(ready, call, ended, now):
+    call("start")
+    ended.running[4242] = now
+    assert call("stop")[0] == 0 and ended.pids == [] and read(ready)["state"] == "stopped"
+
+
+def test_stop_sets_a_broken_run_file_aside(ready, call):
+    file = home(ready) / DAY / "run.json"
+    file.write_text("{broken")
+    code, out, _ = call("stop")
+    assert code == 0 and "run.broken" in out and not file.exists()
+    assert [p.read_text() for p in file.parent.glob("run.broken*")] == ["{broken"]
+    assert "no run" in call("stop")[2]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="caffeinate is part of macOS")
+def test_the_real_caffeinate_starts_and_ends():
+    awake = {"pid": autopilot.launch(autopilot.caffeinate(60)), "seconds": 60}
+    try:
+        assert autopilot.command_of(awake["pid"])[1:] == ["-i", "-t", "60"]
+    finally:
+        assert autopilot.let_sleep(awake)
+    assert os.waitstatus_to_exitcode(os.waitpid(awake["pid"], 0)[1]) == -15
 
 
 def test_the_command_line(repo, tmp_path):
