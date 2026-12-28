@@ -254,7 +254,7 @@ def test_end_stores_the_run_and_lets_the_computer_sleep(repo, tree, ended, save)
     text = autopilot_next.end(project, read(repo), "three stops without any progress")
     run = read(repo)
     assert (run["state"], run["ended"], run["reason"]) == ("ended", NOW, "three stops without any progress") and ended.pids == [4242]
-    assert "three stops" in text and "M1-1 (Title of M1-1): not finished" in text and "M1-2 (Title of M1-2): not started" in text
+    assert "three stops" in text and "**M1-1: Title of M1-1.** Begun, but there is no work yet." in text and "Not started: M1-2 (Title of M1-2)" in text
     assert save(plan())[0] == 0 and read(repo, f"{DAY}-2")["state"] == "planned"
 
 
@@ -305,7 +305,7 @@ def test_a_whole_night(repo, clock, ended, begin, call, board):
     assert call("finish", "d")[0] == 0
 
     code, out, _ = call("next")
-    assert code == 0 and "all tickets are finished or set aside" in out and "Blue or red?" in out and "it waits for b" in out
+    assert code == 0 and "all tickets are finished or set aside" in out and "Blue or red?" in out and "Waiting for b: c." in out
     run = read(repo)
     assert run["state"] == "ended" and run["ended"] == clock.now
     assert [t["state"] for t in run["tickets"]] == ["finished", "parked", "parked", "finished"]

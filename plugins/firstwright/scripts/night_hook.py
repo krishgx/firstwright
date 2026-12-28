@@ -133,6 +133,8 @@ def note_user(payload):
     project, run, own = find_run(payload)
     if own:
         fwlib.write_atomic(user_mark(project, run), json.dumps({"time": time.time()}))
+        if run["state"] != "running":  # the report stands right above
+            fwlib.write_atomic(project.report_read(run), "")
 
 
 def running(tasks):

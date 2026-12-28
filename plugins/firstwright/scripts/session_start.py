@@ -195,6 +195,17 @@ def measure(installed):
     return [total, *(f"  warning: {note}" for note in notes)], not notes
 
 
+def night_report():
+    """The line about a night run whose report nobody has read yet, or None."""
+    import night_reviews  # small; the rest of autopilot is loaded only in a project with runs
+
+    if not night_reviews.runs_exist(fwlib.project_dir()):
+        return None
+    import autopilot_report
+
+    return autopilot_report.notice(fwlib.project_dir())
+
+
 def main():
     try:
         payload = fwlib.read_input() or {}
@@ -213,7 +224,7 @@ def main():
             warnings.append(f"firstwright: the orchestration policy was not loaded ({exc}). Run /firstwright:doctor.")
             pol = ""
 
-        for fn in (first_run.notice, first_run.old_places):
+        for fn in (first_run.notice, first_run.old_places, night_report):
             try:
                 if line := fn():
                     warnings.append(line)

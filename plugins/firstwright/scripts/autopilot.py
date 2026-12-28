@@ -12,10 +12,11 @@ Usage, from anywhere in the project:
     autopilot.py timer [--minutes N]    for the background: wait, then say what to do about a helper that still works
     autopilot.py note choice|untested|found TEXT    keep something for the morning report
     autopilot.py stop [--reason TEXT]   stop the running one, from any session; deletes nothing
+    autopilot.py report                 the morning report of the newest run that was started, also after a crash
 
 A run is `.firstwright/autopilot/<date>/` in the main checkout: `run.json`, which only this script writes,
-`reviews.jsonl`, which only the helper hooks write (night_reviews.py), `notes.jsonl` for the morning report, and
-one `<ref>.md` per ticket for the developer who builds it.
+`reviews.jsonl`, which only the helper hooks write (night_reviews.py), `notes.jsonl` for the morning report,
+`report.md`, and one `<ref>.md` per ticket for the developer who builds it.
 
 Exit codes: 0 done (`check`: every check passed); 1 refused, failed, or a check failed; 2 usage error.
 """
@@ -31,6 +32,7 @@ import time
 
 import autopilot_finish
 import autopilot_next
+import autopilot_report
 import conffile
 import fleet
 import fwlib
@@ -278,9 +280,20 @@ def stop(project, reason):
         if broken:
             return 0
         raise Refused(f"nothing to stop: the run {run['id']} is {run['state']}" if run else "nothing to stop: there is no run")
-    project.store({**run, "state": "stopped", "stopped": time.time(), "reason": reason})
+    now = time.time()
+    try:
+        seen = autopilot_report.broke_off(project, run, now)  # storing the run hides it
+    except Exception:  # noqa: BLE001 - nothing about the report keeps a run from being stopped
+        seen = None
+    run = {**run, "state": "stopped", "stopped": now, "reason": reason, **({"last_seen": seen} if seen else {})}
+    project.store(run)
     let_sleep(run.get("awake"))
     print(f"stopped: the run {run['id']}. Its work stays on {run.get('branch')}")
+    report, wrong = autopilot_report.close(project, run)
+    if wrong:
+        print(f"note: something about the report failed: {'; '.join(wrong)}. `/firstwright:autopilot report` tries again")
+    elif report:
+        print(f"report: {autopilot_report.file_of(project, run)}")
     return 0
 
 
@@ -296,6 +309,7 @@ def main(argv=None):
     sub.add_parser("discard", help="remove a planned run")
     sub.add_parser("start", help="start the planned run")
     sub.add_parser("stop", help="stop the running one").add_argument("--reason", default="", help="why, for the report")
+    sub.add_parser("report", help="the morning report of the newest night")
     sub.add_parser("next", help="what to do now")
     timer = sub.add_parser("timer", help="wait in the background for a helper that may hang")
     timer.add_argument("--minutes", type=int, default=20)
@@ -317,6 +331,8 @@ def main(argv=None):
             return start(project)
         if args.cmd == "stop":
             return stop(project, args.reason)
+        if args.cmd == "report":
+            return autopilot_report.report(project)
         if args.cmd == "finish":
             return autopilot_finish.finish(project, args.ref, args.message)
         if args.cmd == "park":

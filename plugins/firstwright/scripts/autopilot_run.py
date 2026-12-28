@@ -101,6 +101,10 @@ class Project:
         """Where the helper hooks record the reviews."""
         return self.runs / run["id"] / "reviews.jsonl"
 
+    def report_read(self, run):
+        """The mark that the user has seen how the run ended."""
+        return self.runs / run["id"] / "report-read"
+
     def every(self):
         """[(run.json, the run, or None when the file cannot be read)]"""
         found = []
@@ -110,13 +114,13 @@ class Project:
             found.append((file, run if good else None))
         return found
 
-    def latest(self):
-        """The newest run, or None."""
+    def latest(self, started=False):
+        """The newest run, or None. With `started`, one that is only planned does not count."""
         found = self.every()
         for file, run in found:
             if not run:
                 raise Refused(f"{file} cannot be read; repair it, or set it aside with `stop`")
-        return max((run for _, run in found), key=lambda run: (run["id"][:10], int(run["id"][11:] or 1)), default=None)
+        return max((run for _, run in found if not started or run["state"] != "planned"), key=lambda run: (run["id"][:10], int(run["id"][11:] or 1)), default=None)
 
     def in_state(self, state):
         """The newest run, which must be in this state."""

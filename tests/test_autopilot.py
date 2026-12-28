@@ -571,7 +571,7 @@ def test_stop_works_from_another_checkout_and_deletes_nothing(ready, call, monke
     run = read(ready)
     assert (run["state"], run["stopped"], run["reason"]) == ("stopped", NOW, "enough for tonight")
     assert ended.pids == [4242] and night(ready).exists()
-    assert sorted(p.name for p in (home(ready) / DAY).iterdir()) == files
+    assert sorted(p.name for p in (home(ready) / DAY).iterdir()) == sorted([*files, "report.md"])
     code, _, err = call("stop")
     assert code == 1 and "is stopped" in err
 

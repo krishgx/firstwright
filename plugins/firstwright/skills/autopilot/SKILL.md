@@ -2,7 +2,7 @@
 name: autopilot
 description: "For Claude Code only: plan a night of work with the user, start it after one yes, and build the approved tickets alone until the morning. It sorts the open tickets, asks every open decision at once, and proves that the project's checks pass where the night will happen. Runs only when the user calls /firstwright:autopilot."
 disable-model-invocation: true
-argument-hint: "[plan | stop]"
+argument-hint: "[plan | report | stop]"
 hooks:
   PreToolUse:
     - hooks:
@@ -25,8 +25,9 @@ hooks:
 
 - Without an argument: all steps below.
 - `plan`: steps 1 to 5, then end.
-- `stop`: run the command below, tell the user what it says, and end.
-- Anything else, such as a report: say in one line that it does not exist yet, and end.
+- `report`: only step 9.
+- `stop`: run the command below, then go on with step 9.
+- Anything else: name these four in one line, and end.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" stop --reason "the user asked for it"
@@ -151,7 +152,7 @@ The script knows the state of the night, so ask it for every next step, and do e
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" next
 ```
 
-Repeat until it says that the run is over; then give the user its message and end.
+Repeat until it says that the run is over; then give the user its report and end.
 A hook gives you the same step when you end your turn too early.
 
 - **Helpers**: only `firstwright:` ones, in the background, without `isolation`.
@@ -184,3 +185,29 @@ A question that comes up at night:
 Also note what the morning report needs: `note untested "..."` for what no check covered, and `note found "..."` for other useful work, which you do not build.
 
 The limits of the night stay on after the run, until the user writes again.
+
+## 9. The morning
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" report
+```
+
+Give the user the report in its own order and in plain words; leave out nothing that waits for their answer.
+A run that is still on in another session goes on: end here.
+When it broke off, offer to close it with `stop`.
+
+Then ask with `AskUserQuestion` what happens with the finished work, and do only what the user picks:
+
+- **Merge it**: leave the night worktree with `ExitWorktree` and keep it, if this session is in it.
+  In the user's checkout, on the branch the user works on, run `git merge` with the night branch; it keeps one commit for each ticket.
+  Uncommitted changes there or a conflict: stop, and show the user what is in the way.
+  Then run the project's checks there.
+- **Ask for changes**: build them as by day, on the night branch.
+- **Leave it**: the branch stays as it is.
+
+Ask the open questions of the tickets that were set aside, and write the answers on the tickets, so that the next night can build them.
+Their work stays on its branches.
+With the tracker `github` the board was silent at night: offer to update it now.
+
+After a merge, ask once whether the night worktree and its merged branch may be removed.
+Never remove a branch of a ticket that was set aside, or a worktree with uncommitted work, without a yes that names it.

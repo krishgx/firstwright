@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import autopilot_board
+import autopilot_report
 import fwlib
 import night_packages
 import night_reviews
@@ -146,18 +147,13 @@ def end(project, run, reason):
         run = {**run, "state": "ended", "ended": time.time(), "reason": reason}
         project.store(run)
         let_sleep(run.get("awake"))
-    lines = [f"Autopilot: the run {run['id']} is over ({run['state']}): {run.get('reason') or 'no reason given'}. Tell the user this, and end the turn:"]
-    for ticket in run["tickets"]:
-        name = f"- {ticket['ref']} ({one_line(ticket['title'])}): "
-        if ticket["state"] == "finished":
-            lines.append(f"{name}finished, commit {ticket['commit'][:10]}")
-        elif ticket["state"] == "parked":
-            lines.append(name + (f"set aside, because it waits for {ticket['waits_for']}" if "waits_for" in ticket else f"set aside with a question: {one_line(ticket['question'])}"))
-        elif ticket["state"] == "building":
-            lines.append(f"{name}not finished; its work is still in {project.tree(run['id'])}")
-        else:
-            lines.append(f"{name}not started")
-    return "\n".join([*lines, f"The finished work is on the branch {run['branch']}. Nothing was pushed or merged."])
+    report, wrong = autopilot_report.close(project, run)
+    over = f"Autopilot: the run {run['id']} is over. "
+    if wrong:
+        over += f"Something about its report failed: {'; '.join(wrong)}. `/firstwright:autopilot report` tries again. "
+    if not report:
+        return f"{over}Tell the user this, and end the turn."
+    return f"{over}Tell the user this report, in the same order and in plain words, and then end the turn:\n\n{report}"
 
 
 # --- the commands ------------------------------------------------------------------

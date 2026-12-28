@@ -150,6 +150,18 @@ def test_the_way_out_of_a_run_that_is_over_is_a_message(tree, run, ask):
     assert "autopilot stop" not in said and "writing a message" in said
 
 
+def test_a_message_after_the_run_shows_that_the_report_was_read(run, prompt):
+    folder = run()
+    prompt("how is it going?")
+    assert not (folder / "report-read").exists()
+    run(state="ended")
+    prompt(WAKE_UPS[0])
+    prompt("hello", session="s2")
+    assert not (folder / "report-read").exists()
+    prompt("good morning")
+    assert (folder / "report-read").exists()
+
+
 def test_a_message_during_the_run_lifts_nothing_until_the_run_is_stopped(tree, run, bash, prompt):
     prompt("/firstwright:autopilot stop")
     assert bash("git push")

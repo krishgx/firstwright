@@ -57,19 +57,31 @@ def record(payload, event):
         pass
 
 
-def read(file, since):
-    """The complete reviews that started at or after this time, the one that stopped last at the end."""
-    found = {}
-    for text in file.read_text(encoding="utf-8").splitlines() if file.exists() else ():
+def lines(file):
+    """The lines of a `.jsonl` file of the night, without those that cannot be read."""
+    found = []
+    for text in file.read_text(encoding="utf-8", errors="replace").splitlines() if file.exists() else ():
         try:
             line = json.loads(text)
         except ValueError:
             continue
-        earlier = found.pop(line["agent"], None)
-        if line["event"] == "start":
-            found[line["agent"]] = {"role": line["role"], "time": line["time"], "start": line["tree"]}
-        elif earlier:
-            found[line["agent"]] = {**earlier, "end": line["tree"], "verdict": line["verdict"]}
+        if isinstance(line, dict) and isinstance(line.get("time"), (int, float)):
+            found.append(line)
+    return found
+
+
+def read(file, since):
+    """The complete reviews that started at or after this time, the one that stopped last at the end."""
+    found = {}
+    for line in lines(file):
+        try:
+            earlier = found.pop(line["agent"], None)
+            if line["event"] == "start":
+                found[line["agent"]] = {"role": line["role"], "time": line["time"], "start": line["tree"]}
+            elif earlier:
+                found[line["agent"]] = {**earlier, "end": line["tree"], "verdict": line["verdict"]}
+        except (KeyError, TypeError):
+            continue
     return [review for review in found.values() if "end" in review and review["time"] >= since]
 
 
