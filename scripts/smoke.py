@@ -23,6 +23,9 @@ are passed per run with --settings, user settings are not loaded
 (--setting-sources project,local), and the firstwright user config folder points at
 a temp folder. Claude Code still writes its own session transcripts as usual.
 
+Run one at a time: all sessions share the saved options in the plugin's data folder, so
+two runs side by side can read each other's options and fail for no reason.
+
 Usage: python3 scripts/smoke.py [--keep] [--only NAME ...]
 """
 
@@ -77,8 +80,9 @@ def claude(project, prompt, *, options=None, resume=None, max_turns=4, bash=Fals
         cmd += ["--disallowedTools", *disallow]
     if resume:
         cmd += ["--resume", resume]
+    # Started inside Claude Code, CLAUDE_PROJECT_DIR would point every check at this repository's own settings.
     run_env = {k: v for k, v in os.environ.items()
-               if not k.startswith("CLAUDE_PLUGIN_") and k != "CLAUDECODE"}
+               if not k.startswith("CLAUDE_PLUGIN_") and k not in ("CLAUDECODE", "CLAUDE_PROJECT_DIR")}
     run_env["XDG_CONFIG_HOME"] = str(project.parent / "xdg-config")
     run_env.update(env or {})
     proc = subprocess.run(

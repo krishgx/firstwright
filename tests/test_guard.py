@@ -868,6 +868,63 @@ def test_an_arrow_in_saved_text_is_not_a_file_write(repo, command):
         assert run_shell(role, command, repo).allowed, (role, command)
 
 
+SAVE_PROBE = f"cat > /tmp/probe.ts <<'EOF'\n{SAVED_SCRIPT}EOF\n"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A name that ends in "sh" is not a shell (issue #19).
+        f"cd /Users/josh/app\n{SAVE_PROBE}",
+        f"cd /Users/josh && {SAVE_PROBE}",
+        f"cd ~/bash/app && {SAVE_PROBE}",
+        f"{SAVE_PROBE}npm run push-check; ls ~/.ssh ./scripts/build.sh",
+        # Sourcing another file does not run the saved one.
+        f"source ~/.nvm/nvm.sh\n{SAVE_PROBE}",
+        f"source ~/.nvm/nvm.sh && {SAVE_PROBE}",
+        f"{SAVE_PROBE}source ~/.nvm/nvm.sh && npx tsx /tmp/probe.ts",
+        f'[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"\n{SAVE_PROBE}',
+        f"cd /Users/josh/app && . .venv/bin/activate && {SAVE_PROBE}",
+    ],
+)
+def test_a_name_or_another_file_does_not_run_saved_text(repo, command):
+    for role in ALL_ROLES:
+        assert run_shell(role, command, repo).allowed, (role, command)
+
+
+SAVE_WRITER = "cat > /tmp/x <<'EOF'\necho x > README.md\nEOF\n"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"{SAVE_WRITER}bash /tmp/x",
+        f"{SAVE_WRITER}/bin/sh /tmp/x",
+        f"{SAVE_WRITER}/usr/bin/env bash /tmp/x",
+        f"{SAVE_WRITER}/opt/homebrew/bin/zsh -e /tmp/x",
+        f"{SAVE_WRITER}timeout 5 dash /tmp/x",
+        f'{SAVE_WRITER}"bash" /tmp/x',
+        f"{SAVE_WRITER}ls /tmp/x | xargs -n1 sh",
+        f"{SAVE_WRITER}$SHELL /tmp/x",
+        f"cd /Users/josh/app\n{SAVE_WRITER}bash /tmp/x",
+        f"{SAVE_WRITER}source /tmp/x",
+        f"{SAVE_WRITER}cd /tmp && source x",
+        f'{SAVE_WRITER}\\. "/tmp/x"',
+        f"{SAVE_WRITER}source ~/.nvm/nvm.sh && . /tmp/x",
+        f"{SAVE_WRITER}for f in /tmp/x; do . $f; done",
+        f"{SAVE_WRITER}. /tmp/*",
+        "cat <<'EOF' > /tmp/x\necho x > README.md\nEOF\n. /tmp/x",
+        "cat <<'EOF' | tee /tmp/x\necho x > README.md\nEOF\n. /tmp/x",
+        "cat <<'EOF' | source /dev/stdin\necho x > README.md\nEOF",
+        "cat <<'EOF' | ssh localhost\necho x > README.md\nEOF",
+        "cat > /tmp/run.sh <<'EOF'\necho x > README.md\nEOF\n/tmp/run.sh",
+    ],
+)
+def test_saved_text_that_a_shell_runs_is_still_refused(repo, command):
+    for role in ("surgeon-reviewer", "security-reviewer"):
+        assert not run_shell(role, command, repo).allowed, (role, command)
+
+
 @pytest.mark.parametrize(
     "command",
     [

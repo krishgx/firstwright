@@ -24,9 +24,10 @@ _SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\
 # $'...' text, or quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
 _COMMENT_OR_JOIN = re.compile(r"""\$'(?:\\.|[^'\\])*'|('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\\n|(?<![^\s;&|()<>`])#[^\n]*""", re.DOTALL)
 _HEREDOC = re.compile(r"((?<!<)<<-?[ \t]*(['\"]?)([\w.-]+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|$)", re.DOTALL)
-# Quoted heredoc text that `cat` or `python` takes: group 1 up to the text, then the text. And words that can run saved text as a script.
+# Quoted heredoc text that `cat` or `python` takes: group 1 up to the text, then the text.
 _SAVED_TEXT = re.compile(r"^((?:[^\n|()`]*[;&][ \t]*)?(?:\w+=[^\s|;&()`]*[ \t]+)*(?:uv run )?(?:[\w./-]*/)?(?:cat|python3?)\b[^\n|;&<()`]*<<-?[ \t]*(['\"])([\w.-]+)\2[^\n<()`]*\n)(.*?)(?=^[ \t]*\3[ \t]*$)", re.DOTALL | re.MULTILINE)
-_RUNS_TEXT = re.compile(r"\w*sh\b|\b(source|eval|chmod)\b|(^|[\s;&|])\.\s|\$\{?SHELL")
+# What can run that text: a shell by name (not a folder that ends in "sh"), eval, chmod. And `source x`: group 1 is a name the guard can read.
+_RUNS_TEXT, _SOURCED = re.compile(r"((?<![\w./~-])|bin/)(ba|z|da|k|mk|c|tc|a|ya|rba|fi|pw|s|r|mo)?sh(?![\w./-])|\b(eval|chmod)\b|\$\{?SHELL"), re.compile(r"""(?:^|[\s;&|(])(?:source|\\?\.)[ \t]+(?![ \t])(?:(?!["']?/dev/)["']?(?:[\w.~${}-]*/)*([\w.-]+)["']?(?=[\s;&|)]|$))?""")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # a command follows
 WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
@@ -38,14 +39,11 @@ PUBLISH_TOOLS = {"npm", "pnpm", "yarn", "bun", "cargo", "poetry", "uv", "twine",
 PUBLISH_VERBS = {"publish", "unpublish", "deprecate", "login", "logout", "adduser", "token", "owner", "access", "version", "dist-tag", "upload"}
 GH_DENY = {
     ("pr", "create"), ("pr", "merge"), ("pr", "close"), ("pr", "reopen"), ("pr", "edit"), ("pr", "review"), ("pr", "ready"),
-    ("release", "create"), ("release", "delete"), ("release", "edit"), ("release", "upload"),
-    ("repo", "create"), ("repo", "delete"), ("repo", "archive"), ("repo", "rename"), ("repo", "edit"),
-    ("issue", "delete"), ("issue", "close"), ("auth", "login"), ("auth", "logout"), ("auth", "token"),
-    ("workflow", "run"), ("secret", "set"), ("secret", "delete"), ("variable", "set"), ("variable", "delete"),
+    ("release", "create"), ("release", "delete"), ("release", "edit"), ("release", "upload"), ("repo", "create"), ("repo", "delete"), ("repo", "archive"), ("repo", "rename"), ("repo", "edit"),
+    ("issue", "delete"), ("issue", "close"), ("auth", "login"), ("auth", "logout"), ("auth", "token"), ("workflow", "run"), ("secret", "set"), ("secret", "delete"), ("variable", "set"), ("variable", "delete"),
 }
 WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "tee", "touch", "mkdir", "ln", "chmod", "chown", "truncate", "dd", "install", "patch"}
-LINTERS = {"eslint", "biome", "ruff", "prettier", "stylelint", "oxlint", "standard", "rubocop", "golangci-lint"}
-FORMATTERS = {"black", "isort", "rustfmt", "prettier"}
+LINTERS, FORMATTERS = {"eslint", "biome", "ruff", "prettier", "stylelint", "oxlint", "standard", "rubocop", "golangci-lint"}, {"black", "isort", "rustfmt", "prettier"}
 
 
 @dataclass(frozen=True)
@@ -171,7 +169,9 @@ def _sh_c(argv):
 def _split_shell(cmd, depth=0):
     if depth > 4:
         return
-    if not _RUNS_TEXT.search(_SAVED_TEXT.sub(r"\1", cmd)):
+    rest = _SAVED_TEXT.sub(r"\1", cmd)
+    names = [r"[\w.-]*\.\w*sh", *(re.escape(m[1]) if m[1] else "" for m in _SOURCED.finditer(rest))]  # saved as *.sh, or sourced
+    if not (_RUNS_TEXT.search(rest) or "" in names or re.search(rf"(>|\btee\b)[^\n;&|>]*(?<![\w.-])({'|'.join(names)})(?![\w./-])", rest)):
         cmd = _SAVED_TEXT.sub(lambda m: m[1] + m[4].replace(">", " "), cmd)  # an arrow in saved text writes no file
     yield from _read_shell(cmd, "#", depth)
     # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and
