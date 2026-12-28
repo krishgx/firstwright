@@ -104,12 +104,11 @@ def test_only_hooks_may_be_nested(lines, ok):
     assert (_header_problems(f"---\nname: x\ndescription: a\n{lines}\n---\n") == []) is ok
 
 
-def test_autopilot_declares_the_night_hook_for_every_tool():
+def test_autopilot_declares_the_night_hook():
+    """Before every tool it must refuse when it cannot run; at a stop that would keep the session going for ever."""
     header = (REPO_ROOT / "plugins/firstwright/skills/autopilot/SKILL.md").read_text(encoding="utf-8").split("---\n")[1]
-    assert header.endswith(
-        "hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n"
-        '          command: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/night_hook.py" || exit 2\n          timeout: 10\n'
-    )
+    event = "  {}:\n    - hooks:\n        - type: command\n          command: python3 \"${{CLAUDE_PLUGIN_ROOT}}/scripts/night_hook.py\"{}\n          timeout: {}\n"
+    assert header.endswith("hooks:\n" + event.format("PreToolUse", " || exit 2", 10) + event.format("Stop", "", 60) + event.format("UserPromptSubmit", "", 10))
 
 
 CLAUDE_ONLY = [f"firstwright/skills/{name}" for name in ("setup", "doctor", "skills", "fleet", "autopilot")]

@@ -418,10 +418,10 @@ NOW = time.mktime((2026, 12, 28, 22, 0, 0, 0, 0, -1))
 def ended(monkeypatch):
     """Nothing real is kept awake or ended: the processes that `stop` ended, with a fake `caffeinate` as 4242."""
     pids, running = [], {}
-    monkeypatch.setattr(autopilot, "MAC", True)
-    monkeypatch.setattr(autopilot, "launch", lambda command: running.update({4242: command}) or 4242)
+    monkeypatch.setattr(autopilot_run, "MAC", True)
+    monkeypatch.setattr(autopilot_run, "launch", lambda command: running.update({4242: command}) or 4242)
     monkeypatch.setattr(autopilot, "on_battery", lambda: False)
-    monkeypatch.setattr(autopilot, "command_of", lambda pid: running.get(pid, []))
+    monkeypatch.setattr(autopilot_run, "command_of",lambda pid: running.get(pid, []))
     monkeypatch.setattr(autopilot.os, "kill", lambda pid, _: pids.append(pid))
     return SimpleNamespace(pids=pids, running=running)
 
@@ -545,8 +545,8 @@ def test_start_says_when_nothing_keeps_the_computer_awake(ready, call, monkeypat
     def missing(_):
         raise FileNotFoundError("caffeinate")
 
-    monkeypatch.setattr(autopilot, "MAC", mac)
-    monkeypatch.setattr(autopilot, "launch", missing)
+    monkeypatch.setattr(autopilot_run, "MAC", mac)
+    monkeypatch.setattr(autopilot_run, "launch", missing)
     code, out, _ = call("start")
     assert code == 0 and "warning: " in out and "awake" in out and read(ready)["awake"] is None
 
@@ -594,9 +594,9 @@ def test_stop_sets_a_broken_run_file_aside(ready, call):
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="caffeinate is part of macOS")
 def test_the_real_caffeinate_starts_and_ends():
-    awake = {"pid": autopilot.launch(autopilot.caffeinate(60)), "seconds": 60}
+    awake = {"pid": autopilot_run.launch(autopilot_run.caffeinate(60)), "seconds": 60}
     try:
-        assert autopilot.command_of(awake["pid"])[1:] == ["-i", "-t", "60"]
+        assert autopilot_run.command_of(awake["pid"])[1:] == ["-i", "-t", "60"]
     finally:
         assert autopilot.let_sleep(awake)
     assert os.waitstatus_to_exitcode(os.waitpid(awake["pid"], 0)[1]) == -15

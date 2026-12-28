@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -49,9 +50,15 @@ def proof(monkeypatch):
     return found
 
 
+def current(repo, ref):
+    """Makes this ticket the current one, as `next` does."""
+    tickets = [{**t, "state": "waiting"} if t["state"] == "building" else t for t in read(repo)["tickets"]]
+    change(repo, tickets=[{**t, "state": "building", "started": time.time()} if t["ref"] == ref else t for t in tickets])
+
+
 @pytest.fixture
 def begin(repo, save, call, monkeypatch, proof):
-    """Starts a night with these tickets and goes into its worktree."""
+    """Starts a night with these tickets, goes into its worktree and begins the first ticket."""
 
     def run(*tickets, **changes):
         (repo / ".gitignore").write_text("*.log\n")
@@ -60,7 +67,8 @@ def begin(repo, save, call, monkeypatch, proof):
         git(repo, "commit", "-q", "-m", "more")
         assert save(plan(*tickets, **changes))[0] == 0
         call("check")
-        change(repo, state="running", session="s1")
+        change(repo, state="running", session="s1", ends=time.time() + 8 * 3600)
+        current(repo, read(repo)["order"][0])
         monkeypatch.chdir(night(repo))
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))  # as the helper hooks get it
         return night(repo)
@@ -201,6 +209,7 @@ def test_finish_commits_exactly_the_reviewed_state(repo, tree, call):
     assert git(tree, "status", "--porcelain") == "" and git(tree, "branch", "--show-current") == BRANCH
     assert (git(repo, "rev-parse", "HEAD"), git(repo, "status", "--porcelain")) == main
 
+    current(repo, "M1-2")
     work(tree, "second\n")
     review(agent="a2")
     assert call("finish", "M1-2", "--message", "Better words")[0] == 0
@@ -211,7 +220,11 @@ def test_an_ended_or_unknown_ticket_and_a_run_that_is_not_running_are_refused(re
     assert "not a ticket" in one(call("finish", "M9")[2])
     work(tree)
     review()
+    for command in (("finish", "M1-2"), ("park", "M1-2", "--question", "x")):
+        assert "That is M1-1" in one(call(*command)[2])
     call("finish", "M1-1")
+    assert "`next` begins one" in one(call("finish", "M1-2")[2])
+    current(repo, "M1-2")
     call("park", "M1-2", "--question", "Why?")
     for command in (("finish",), ("park", "--question", "x")):
         assert "already finished" in one(call(command[0], "M1-1", *command[1:])[2])
@@ -275,15 +288,17 @@ def test_a_package_needs_approval_and_a_security_review(begin, call, proof):
     assert call("finish", "M1-1")[0] == 0
 
 
-def test_a_needed_ticket_comes_first(begin, call):
+def test_a_needed_ticket_comes_first(repo, begin, call):
     tree = begin(ticket("a"), ticket("b", needs=["a"]))
+    current(repo, "b")
     work(tree)
     review()
     assert "b needs a" in one(call("finish", "b")[2])
 
 
-def test_every_reason_comes_at_once(begin, call, proof):
+def test_every_reason_comes_at_once(repo, begin, call, proof):
     tree = begin(ticket("a"), ticket("b", needs=["a"]))
+    current(repo, "b")
     work(tree)
     proof.update(weakened=["ci.yml was changed"], added=["evil"])
     err = call("finish", "b")[2]
@@ -299,10 +314,11 @@ def test_a_newer_review_of_the_same_state_counts(tree, call):
     assert call("finish", "M1-1")[0] == 0
 
 
-def test_a_review_of_the_ticket_before_is_none_of_this_one(tree, call):
+def test_a_review_of_the_ticket_before_is_none_of_this_one(repo, tree, call):
     work(tree)
     review()
     call("finish", "M1-1")
+    current(repo, "M1-2")
     work(tree, "second\n")
     assert "there is no review" in one(call("finish", "M1-2")[2])
 
@@ -313,7 +329,11 @@ def test_done_is_false_when_a_check_fails(repo, begin, call):
     review()
     code, out, err = call("finish", "M1-1")
     assert code == 1 and "checks fail" in one(err) and "line 49" in out and "passed: " in out
-    assert ticket_of(repo, "M1-1")["state"] == "waiting" and git(tree, "rev-parse", "HEAD") == read(repo)["base"]
+    kept = ticket_of(repo, "M1-1")
+    assert kept["state"] == "building" and git(tree, "rev-parse", "HEAD") == read(repo)["base"]
+    assert kept["failed"] == [{"tree": autopilot_run.tree_now(tree), "checks": [FAIL]}]
+    call("finish", "M1-1")
+    assert len(ticket_of(repo, "M1-1")["failed"]) == 2
 
 
 def test_a_check_that_changes_a_file_is_refused_with_its_name(repo, begin, call):
@@ -322,7 +342,7 @@ def test_a_check_that_changes_a_file_is_refused_with_its_name(repo, begin, call)
     work(tree)
     review()
     said = one(call("finish", "M1-1")[2])
-    assert "start.txt" in said and "new.txt" not in said and ticket_of(repo, "M1-1")["state"] == "waiting"
+    assert "start.txt" in said and "new.txt" not in said and ticket_of(repo, "M1-1")["state"] == "building"
 
 
 def test_a_stop_during_the_checks_counts(repo, tree, call, monkeypatch):
@@ -350,6 +370,7 @@ def test_a_finish_that_died_before_the_branch_moved_is_completed(repo, tree, cal
             call("finish", "M1-1")
     first = ticket_of(repo, "M1-1")["commit"]
     assert git(tree, "rev-parse", "HEAD") == read(repo)["base"] != first
+    current(repo, "M1-2")
     work(tree, "second\n")
     review(agent="a2")
     code, out, _ = call(next_command, "M1-2", *(["--question", "Why?"] if next_command == "park" else []))
@@ -398,7 +419,8 @@ def test_everything_that_waits_for_a_parked_ticket_is_parked_too(repo, begin, ca
     work(tree)
     review()
     assert call("finish", "a")[0] == 0
-    out = call("park", "b", "--question", "Why?")[1]
+    current(repo, "b")
+    out =call("park", "b", "--question", "Why?")[1]
     assert {t["ref"]: (t["state"], t.get("waits_for")) for t in read(repo)["tickets"]} == {
         "a": ("finished", None), "b": ("parked", None), "c": ("parked", "b"), "d": ("parked", "b"), "e": ("waiting", None),
     }
@@ -442,7 +464,7 @@ def test_park_removes_nothing_when_the_work_cannot_be_saved(repo, tree, call, mo
     monkeypatch.setattr(autopilot_finish, "git", full)
     work(tree)
     assert "disk full" in one(call("park", "M1-1", "--question", "Why?")[2])
-    assert (tree / "new.txt").exists() and ticket_of(repo, "M1-1")["state"] == "waiting"
+    assert (tree / "new.txt").exists() and ticket_of(repo, "M1-1")["state"] == "building"
 
 
 def test_park_removes_nothing_while_something_still_writes(repo, tree, call, monkeypatch):
@@ -456,7 +478,7 @@ def test_park_removes_nothing_while_something_still_writes(repo, tree, call, mon
     monkeypatch.setattr(autopilot_finish, "save_work", slow)
     work(tree)
     assert "still writes" in one(call("park", "M1-1", "--question", "Why?")[2])
-    assert (tree / "new.txt").read_text() == "written meanwhile\n" and ticket_of(repo, "M1-1")["state"] == "waiting"
+    assert (tree / "new.txt").read_text() == "written meanwhile\n" and ticket_of(repo, "M1-1")["state"] == "building"
 
 
 @pytest.mark.parametrize("cleaned", [True, False])
@@ -517,7 +539,8 @@ def test_the_command_line_with_the_real_comparison(repo, save, call, monkeypatch
     git(repo, "commit", "-q", "-m", "a test")
     save(plan(ticket("M1-1"), ticket("M1-2")))
     call("check")
-    change(repo, state="running", session="s1")
+    change(repo, state="running", session="s1", ends=time.time() + 8 * 3600)
+    current(repo, "M1-1")
     tree = night(repo)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
 
@@ -530,6 +553,7 @@ def test_the_command_line_with_the_real_comparison(repo, save, call, monkeypatch
     refused = cli("finish", "M1-1")
     assert refused.returncode == 1 and "tests/test_a.py" in refused.stderr and "left-pad" in refused.stderr and SECURITY in refused.stderr
     assert cli("park", "M1-1", "--question", "May the test change?").returncode == 0
+    current(repo, "M1-2")
     work(tree)
     review(agent="a2")
     done = cli("finish", "M1-2")

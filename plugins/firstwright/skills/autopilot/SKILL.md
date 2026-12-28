@@ -1,6 +1,6 @@
 ---
 name: autopilot
-description: "For Claude Code only: plan a night of work with the user and start it after one yes. It sorts the open tickets, asks every open decision at once, saves the plan and proves that the project's checks pass where the night will happen. Runs only when the user calls /firstwright:autopilot."
+description: "For Claude Code only: plan a night of work with the user, start it after one yes, and build the approved tickets alone until the morning. It sorts the open tickets, asks every open decision at once, and proves that the project's checks pass where the night will happen. Runs only when the user calls /firstwright:autopilot."
 disable-model-invocation: true
 argument-hint: "[plan | stop]"
 hooks:
@@ -9,9 +9,19 @@ hooks:
         - type: command
           command: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/night_hook.py" || exit 2
           timeout: 10
+  Stop:
+    - hooks:
+        - type: command
+          command: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/night_hook.py"
+          timeout: 60
+  UserPromptSubmit:
+    - hooks:
+        - type: command
+          command: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/night_hook.py"
+          timeout: 10
 ---
 
-# Autopilot: plan and start the night
+# Autopilot: plan the night, then build it alone
 
 - Without an argument: all steps below.
 - `plan`: steps 1 to 5, then end.
@@ -22,8 +32,7 @@ hooks:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" stop --reason "the user asked for it"
 ```
 
-Building at night is not there yet: a run can start and stop, but it builds nothing.
-Change no code and nothing on the tracker's board, and start no ticket.
+Until the start in step 7, change no code and nothing on the tracker's board, and start no ticket.
 
 ## 1. Read what could be built
 
@@ -132,11 +141,46 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" start
 
 If it refuses, give the user every reason and end.
 Never switch the permission mode yourself, and never write the run's files by hand.
-If it starts, pass on its warnings.
-Then tell the user in one line that building at night is not there yet, and end the run:
+If it starts, pass on its warnings, say in one line that the night has begun, and go on with step 8 in the same turn.
+
+## 8. Build, one ticket at a time
+
+The script knows the state of the night, so ask it for every next step, and do exactly what it says:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" stop --reason "building at night is not there yet"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" next
 ```
 
-Done when `stop` says that the run is stopped.
+Repeat until it says that the run is over; then give the user its message and end.
+A hook gives you the same step when you end your turn too early.
+
+- **Helpers**: only `firstwright:` ones, in the background, without `isolation`.
+  A developer gets the ticket's file as the brief, with its full path.
+- **Waiting**: before you end a turn to wait for a helper, start the timer with `run_in_background`, unless it still runs.
+  It wakes you when a helper hangs or the time is up.
+
+  ```bash
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" timer
+  ```
+
+- **Review**: check the helper's diff yourself first.
+  From the start of a review until `finish`, change nothing: the review counts only for exactly the reviewed files.
+- **Finish**: `autopilot.py finish REF --message "..."` in the project's commit style.
+  It runs all checks, so give it a timeout of 10 minutes, or run it in the background when they take longer.
+  When it refuses, do what it says; never work around it.
+- **Park**: `autopilot.py park REF --question "..."` with one question that the user can answer without reading code.
+  Park when the plan is wrong, when a bigger decision is missing, or when a refused action is needed.
+- **Undo** a change by editing the file; git commands that change something are refused.
+
+A question that comes up at night:
+
+| Kind | What to do |
+|---|---|
+| Answered in the ticket's file | Follow the answer |
+| Technical detail | Decide, as by day |
+| Small and easy to undo | Follow `taste.md` and the project's style, and run `autopilot.py note choice "..."` |
+| Bigger, or the plan is wrong | Park the ticket |
+
+Also note what the morning report needs: `note untested "..."` for what no check covered, and `note found "..."` for other useful work, which you do not build.
+
+The limits of the night stay on after the run, until the user writes again.

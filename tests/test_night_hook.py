@@ -86,8 +86,8 @@ def test_without_a_run_everything_is_allowed_and_nothing_is_written(repo, ask, b
     assert not (repo / ".firstwright").exists()
 
 
-@pytest.mark.parametrize("changes", [{"session": "s2"}, {"state": "planned"}, {"state": "stopped"}])
-def test_a_run_that_is_not_on_in_this_session_limits_nothing(tree, run, ask, bash, changes):
+@pytest.mark.parametrize("changes", [{"session": "s2"}, {"session": "s2", "state": "ended"}, {"state": "planned", "session": None}])
+def test_a_run_that_this_session_did_not_start_limits_nothing(tree, run, ask, bash, changes):
     run(**changes)
     assert not ask("AskUserQuestion") and not bash("git push", mode="bypassPermissions")
 
@@ -112,18 +112,98 @@ def test_the_project_comes_from_the_cwd_without_the_variable(tree, ask, monkeypa
     assert ask("AskUserQuestion", cwd=tree.parent)
 
 
+# --- the user is there -------------------------------------------------------------
+
+
+@pytest.fixture
+def prompt(repo, capsys):
+    """Sends a message to the session; the hook never says anything about it."""
+
+    def call(text, session="s1"):
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": session, "cwd": str(repo), "prompt": text}
+        assert night_hook.main(io.StringIO(json.dumps(payload))) == 0
+        assert capsys.readouterr() == ("", "")
+
+    return call
+
+
+WAKE_UPS = ["<task-notification>\n<task-id>b1</task-id>", "<agent-message from=\"a1\">done", "[SYSTEM NOTIFICATION - NOT USER INPUT]\nx"]
+
+
+@pytest.mark.parametrize("state", ["stopped", "ended"])
+def test_the_limits_stay_after_the_run_until_the_user_writes(tree, run, ask, bash, prompt, state):
+    folder = run(state=state)
+    for said in (bash("git push"), ask("AskUserQuestion"), ask("mcp__gmail__send"), ask("Edit", file_path="/x/a.py")):
+        assert f"the run {ID} is over" in said and "writing a message" in said
+    assert not bash("git status") and not ask("Read")
+    for text in WAKE_UPS:
+        prompt(text)
+        assert not (folder / "user.json").exists() and bash("git push"), text
+    prompt("thanks, now push it")
+    assert not bash("git push") and not ask("AskUserQuestion") and not ask("Read", mode="bypassPermissions")
+
+
+def test_the_way_out_of_a_run_that_is_over_is_a_message(tree, run, ask):
+    assert "autopilot stop" in ask("Read", mode="bypassPermissions")
+    run(state="ended")
+    said = ask("Read", mode="bypassPermissions")
+    assert "autopilot stop" not in said and "writing a message" in said
+
+
+def test_a_message_during_the_run_lifts_nothing_until_the_run_is_stopped(tree, run, bash, prompt):
+    prompt("/firstwright:autopilot stop")
+    assert bash("git push")
+    run(state="stopped")
+    assert not bash("git push")
+
+
+@pytest.mark.parametrize("changes", [{"session": "s2"}, {"state": "planned", "session": None}])
+def test_a_message_leaves_no_mark_in_a_run_that_this_session_did_not_start(run, prompt, changes):
+    folder = run(**changes)
+    prompt("hello")
+    assert [file.name for file in folder.iterdir()] == ["run.json"]
+
+
+def test_a_message_without_a_run_writes_nothing(repo, prompt):
+    prompt("hello")
+    assert not (repo / ".firstwright").exists()
+
+
+def test_only_the_newest_run_counts(tree, run, bash):
+    run(state="ended")
+    newer = tree.parents[2] / ".firstwright" / "autopilot" / f"{ID}-2"
+    newer.mkdir()
+    (newer / "run.json").write_text(json.dumps({"id": newer.name, "state": "planned"}))
+    assert not bash("git push")
+
+
+def test_a_missing_night_worktree_locks_nobody_out_after_the_run(repo, run, ask, prompt):
+    run(state="ended")
+    edit = {"file_path": str(repo / "a.py")}
+    said = ask("Edit", **edit)
+    assert "missing" in said and "writing a message" in said and "autopilot stop" not in said
+    prompt("fix it here")
+    assert not ask("Edit", **edit)
+
+
+def test_an_error_while_the_user_writes_is_silent_and_keeps_the_limits(tree, run, ask, prompt):
+    (run(state="ended") / "run.json").write_text("{")
+    prompt("hello")
+    assert "the night check failed" in ask("Read")
+
+
 # --- tools -------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("tool", [
-    "Read", "Glob", "Grep", "LSP", "ToolSearch", "Skill", "BashOutput", "KillShell", "Monitor", "ScheduleWakeup", "TaskCreate", "TaskOutput",
+    "Read", "Glob", "Grep", "LSP", "ToolSearch", "Skill", "BashOutput", "KillShell", "Monitor", "TaskCreate", "TaskOutput",
     "TodoWrite", "WebFetch", "WebSearch", "PushNotification", "mcp__playwright__browser_click", "mcp__plugin_playwright_playwright__browser_click",
 ])
 def test_allowed_tools(tree, ask, tool):
     assert ask(tool) == ""
 
 
-@pytest.mark.parametrize("tool", ["ExitWorktree", "CronCreate", "Workflow", "Artifact", "mcp__gmail__send", "mcp__mail__playwright", "Taskforce", "", None])
+@pytest.mark.parametrize("tool", ["ExitWorktree", "CronCreate", "ScheduleWakeup", "Workflow", "Artifact", "mcp__gmail__send", "mcp__mail__playwright", "Taskforce", "", None])
 def test_every_other_tool_is_refused(tree, ask, tool):
     assert "not available at night" in ask(tool)
 
@@ -189,10 +269,25 @@ def test_normal_work_is_allowed(tree, bash, command):
     assert bash(command) == ""
 
 
+@pytest.mark.parametrize("command", [
+    "next", "timer", "finish M1-1", 'finish M1-1 --message "Deploy page: don\'t npm publish (#3)"', "note choice 'We deploy with git push; ok?'",
+    'note found "npm install lodash would help"', 'park M1-1 --question "Which server do we deploy to: aws s3 or ssh host?"', "park M1-1 --question 'May I run `git push` && vercel deploy?'",
+])
+def test_the_commands_of_the_night_are_allowed_whatever_their_text_says(tree, bash, command):
+    assert bash(f"{SCRIPT} {command}") == ""
+
+
 @pytest.mark.parametrize("command", ["git push", "git commit -m x", "gh pr merge 1", "vercel deploy", "npm publish", "rm -rf ~", "true && git push", "bash -c 'git push'"])
 def test_the_limits_of_a_developer_count(tree, bash, command):
     said = bash(command)
     assert "set the ticket aside" in said
+
+
+def test_the_reason_fits_the_main_session(tree, bash):
+    said = bash("git push")
+    assert "`git push` is blocked. At night" in said and "subagent" not in said
+    for command in ("git tag v1", "git remote add x y", "npm publish", "vercel deploy"):
+        assert "is blocked. At night" in bash(command), command
 
 
 def test_a_write_outside_is_refused_from_the_shell_and_from_monitor(tree, repo, ask, bash):
@@ -485,4 +580,7 @@ def test_a_whole_night_with_the_real_scripts(repo, run_script, tmp_path, monkeyp
         assert hook("Write", night, file_path=f"{night}/a.txt") == ""
     finally:
         assert script("stop")[0] == 0
+    assert '"deny"' in hook("AskUserQuestion", night)
+    said = run_script("night_hook.py", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(night), "prompt": "good morning"})
+    assert (said.code, said.stdout, said.stderr) == (0, "", "")
     assert hook("AskUserQuestion", night) == ""

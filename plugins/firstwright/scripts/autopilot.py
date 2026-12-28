@@ -8,11 +8,14 @@ Usage, from anywhere in the project:
     autopilot.py start                  start the planned run; only in its worktree, and only when night_hook.py answers
     autopilot.py finish REF [--message TEXT]    commit a ticket, only with proof; in the night worktree
     autopilot.py park REF --question TEXT       set a ticket aside with its work on a branch; in the night worktree
+    autopilot.py next                   begin the next ticket or end the run when it is time, and print the next step
+    autopilot.py timer [--minutes N]    for the background: wait, then say what to do about a helper that still works
+    autopilot.py note choice|untested|found TEXT    keep something for the morning report
     autopilot.py stop [--reason TEXT]   stop the running one, from any session; deletes nothing
 
 A run is `.firstwright/autopilot/<date>/` in the main checkout: `run.json`, which only this script writes,
-`reviews.jsonl`, which only the helper hooks write (night_reviews.py), and one `<ref>.md` per ticket for
-the developer who builds it.
+`reviews.jsonl`, which only the helper hooks write (night_reviews.py), `notes.jsonl` for the morning report, and
+one `<ref>.md` per ticket for the developer who builds it.
 
 Exit codes: 0 done (`check`: every check passed); 1 refused, failed, or a check failed; 2 usage error.
 """
@@ -23,22 +26,31 @@ import argparse
 import json
 import os
 import shutil
-import signal
-import subprocess
 import sys
 import time
 
 import autopilot_finish
+import autopilot_next
 import conffile
 import fleet
 import fwlib
 import settings
 import worktree_setup
 from autopilot_plan import GROUPS, Refused, one_line, read_plan, ticket_text
-from autopilot_run import Project, git, own_tree, result_line, run_checks, tip
+from autopilot_run import (
+    SHORTEST,
+    Project,
+    git,
+    keep_awake,
+    let_sleep,
+    on_battery,
+    own_tree,
+    result_line,
+    run_checks,
+    tip,
+)
 
-PLAN_AGE, SIGN_AGE, SHORTEST = 24 * 3600, 60, 30 * 60  # seconds
-MAC = sys.platform == "darwin"
+PLAN_AGE, SIGN_AGE = 24 * 3600, 60  # seconds
 
 
 def save(project, file):
@@ -232,52 +244,6 @@ def why_not(project, run, now, ends):
         yield wrong
 
 
-def caffeinate(seconds):
-    return ["caffeinate", "-i", "-t", str(seconds)]
-
-
-def launch(command):
-    """The pid of a new process that outlives this one."""
-    return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True).pid
-
-
-def output_of(*command):
-    try:
-        return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=5, check=False).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-
-def on_battery():
-    return "Battery Power" in output_of("pmset", "-g", "batt")
-
-
-def command_of(pid):
-    return output_of("ps", "-p", str(pid), "-o", "args=").split()
-
-
-def keep_awake(seconds):
-    """What `let_sleep` needs, or None when this system cannot be kept awake."""
-    if not MAC:
-        return None
-    try:
-        return {"pid": launch(caffeinate(seconds)), "seconds": seconds}
-    except OSError:
-        return None
-
-
-def let_sleep(awake):
-    """End this run's own caffeinate. Its pid can belong to another process by now, so the whole command must match."""
-    now = command_of(awake["pid"]) if awake else []
-    if not now or [os.path.basename(now[0]), *now[1:]] != caffeinate(awake["seconds"]):
-        return False
-    try:
-        os.kill(awake["pid"], signal.SIGTERM)
-    except ProcessLookupError:
-        return False
-    return True
-
-
 def start(project):
     run, now = project.in_state("planned"), time.time()
     ends = next_time(run["stop_at"], now)
@@ -330,6 +296,12 @@ def main(argv=None):
     sub.add_parser("discard", help="remove a planned run")
     sub.add_parser("start", help="start the planned run")
     sub.add_parser("stop", help="stop the running one").add_argument("--reason", default="", help="why, for the report")
+    sub.add_parser("next", help="what to do now")
+    timer = sub.add_parser("timer", help="wait in the background for a helper that may hang")
+    timer.add_argument("--minutes", type=int, default=20)
+    note = sub.add_parser("note", help="keep something for the morning report")
+    note.add_argument("kind", choices=("choice", "untested", "found"))
+    note.add_argument("text")
     finish = sub.add_parser("finish", help="commit a ticket when everything proves that it is done")
     finish.add_argument("ref", help="the ticket")
     finish.add_argument("--message", default="", help="the commit message; otherwise the ticket's title")
@@ -349,6 +321,12 @@ def main(argv=None):
             return autopilot_finish.finish(project, args.ref, args.message)
         if args.cmd == "park":
             return autopilot_finish.park(project, args.ref, args.question)
+        if args.cmd == "next":
+            return autopilot_next.next_step(project)
+        if args.cmd == "timer":
+            return autopilot_next.timer(project, args.minutes)
+        if args.cmd == "note":
+            return autopilot_next.note(project, args.kind, args.text)
         if args.cmd == "save":
             return save(project, args.file)
         if args.cmd == "show":

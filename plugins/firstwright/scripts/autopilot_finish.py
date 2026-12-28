@@ -10,11 +10,12 @@ import os
 import re
 import time
 
+import autopilot_board
 import night_packages
 import night_proof
 import night_reviews
 from autopilot_plan import Refused, one_line
-from autopilot_run import git, own_tree, run_checks, tip, tree_now
+from autopilot_run import current, git, own_tree, run_checks, tip, tree_now
 
 ENDED = ("finished", "parked")
 
@@ -29,13 +30,9 @@ def move(tree, branch, old, new):
     git(tree, "update-ref", f"refs/heads/{branch}", new, old)
 
 
-def begin(project, ref):
-    """(the run, the ticket, the night worktree, the last finished commit, [what is wrong with the place])"""
-    run = project.in_state("running")
+def place(project, run):
+    """(the night worktree, the last finished commit, [what is wrong with the place]). Completes a `finish` that was cut off."""
     tree, last, wrong = project.tree(run["id"]), run.get("last") or run["base"], []
-    ticket = next((t for t in run["tickets"] if t["ref"] == ref), None)
-    if not ticket:
-        raise Refused(f"{ref!r} is not a ticket of the run {run['id']}. Its tickets: {', '.join(run['order'])}")
     if project.root != os.path.realpath(tree):
         wrong.append(f"this command does not run in the night worktree; enter {tree} first")
     if not own_tree(tree, run["branch"]):
@@ -43,8 +40,21 @@ def begin(project, ref):
     elif last != run["base"] and tip(tree, "HEAD") == tip(tree, f"{last}^"):
         move(tree, run["branch"], tip(tree, "HEAD"), last)
         print(f"completed: an earlier `finish` was cut off, and {run['branch']} is now at its commit {last[:10]}")
+    return tree, last, wrong
+
+
+def begin(project, ref):
+    """(the run, the ticket, the night worktree, the last finished commit, [what is wrong with the place])"""
+    run = project.in_state("running")
+    ticket = next((t for t in run["tickets"] if t["ref"] == ref), None)
+    if not ticket:
+        raise Refused(f"{ref!r} is not a ticket of the run {run['id']}. Its tickets: {', '.join(run['order'])}")
+    tree, last, wrong = place(project, run)
     if ticket["state"] in ENDED:
         raise Refused(f"{ref} is already {ticket['state']}")
+    if ticket["state"] != "building":
+        now = current(run)
+        raise Refused(f"{ref} is not the current ticket. " + (f"That is {now['ref']}" if now else "There is none; `next` begins one"))
     return run, ticket, tree, last, wrong
 
 
@@ -63,7 +73,7 @@ def why_not(project, run, ticket, tree, last, now):
     added = night_packages.added_packages(tree, last, now)
     if extra := night_packages.unapproved(added, run["packages"]):
         yield f"these new packages were not approved in the evening: {', '.join(extra)}. Do without them, or park the ticket"
-    reviews = night_reviews.read(project.reviews(run), max(t.get("time", 0) for t in run["tickets"]))
+    reviews = night_reviews.read(project.reviews(run), ticket["started"])
     for role, needed in (("surgeon-reviewer", True), ("security-reviewer", bool(added))):
         if wrong := night_reviews.objection(role, reviews, now, needed):
             yield wrong
@@ -77,6 +87,10 @@ def finish(project, ref, message):
     results = run_checks(tree, run["checks"])
     if failed := [one_line(result["command"]) for result in results if result["exit"]]:
         wrong.append(f"{ref} is not done, because these checks fail: {', '.join(failed)}. Fix the cause, then have it reviewed again")
+        latest = project.latest()
+        if latest["state"] == "running":  # a round that failed, for `decide`
+            row = {"tree": now, "checks": failed}
+            project.store({**latest, "tickets": [{**t, "failed": [*t.get("failed", ()), row]} if t["ref"] == ref else t for t in latest["tickets"]]})
     if (after := tree_now(tree)) != now:
         names = git(tree, "diff-tree", "-r", "--name-only", now, after).splitlines()
         wrong.append(f"these files changed while the checks ran, so nobody reviewed them as they are now: {', '.join(names)}. Undo that, or keep it and start a new review")
@@ -91,6 +105,7 @@ def finish(project, ref, message):
     project.store({**run, "last": commit, "tickets": [{**t, **ended} if t["ref"] == ref else t for t in run["tickets"]]})
     move(tree, run["branch"], last, commit)
     print(f"finished: {ref}, commit {commit[:10]} on {run['branch']}")
+    autopilot_board.tell(project, ref, "in_review", f"Autopilot: finished as commit {commit[:10]} on {run['branch']}. All checks passed, and the review is good.")
     return 0
 
 
@@ -148,4 +163,5 @@ def park(project, ref, question):
         print(f"parked too: {other}, because it waits for {ref}")
     if left := git(tree, "status", "--porcelain", "--untracked-files=normal"):
         print(f"note: only the parked work told git to ignore these files, so they show up now: {one_line(left)}. Remove what the next ticket does not need")
+    autopilot_board.tell(project, ref, "todo", f"Autopilot: set aside with a question: {question}")
     return 0

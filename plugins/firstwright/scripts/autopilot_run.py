@@ -1,4 +1,5 @@
-"""What all parts of autopilot share: where the runs are, git, the exact state of a worktree, and running the checks."""
+"""What all parts of autopilot share: where the runs are, git, the exact state of a worktree, running the checks,
+and keeping the computer awake."""
 
 from __future__ import annotations
 
@@ -6,16 +7,21 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 
 import fwlib
 from autopilot_plan import Refused, one_line
 
 TAIL = 30  # lines of a failing check
+SHORTEST = 30 * 60  # seconds before the stop time in which nothing new starts
+MAC = sys.platform == "darwin"
 RUN_ID = re.compile(r"\d{4}-\d\d-\d\d(-\d+)?")
 
 
@@ -39,6 +45,11 @@ def own_tree(tree, branch):
     """Whether the folder is a worktree on this branch."""
     top = git(tree, "rev-parse", "--show-toplevel", check=False) if tree.is_dir() else ""
     return bool(top) and os.path.samefile(top, tree) and git(tree, "symbolic-ref", "--short", "HEAD", check=False) == branch
+
+
+def current(run):
+    """The ticket that is being built, or None."""
+    return next((ticket for ticket in run["tickets"] if ticket["state"] == "building"), None)
 
 
 def tree_now(folder):
@@ -69,6 +80,18 @@ class Project:
 
     def tree(self, run_id):
         return self.trees / f"night-{run_id}"
+
+    @contextmanager
+    def main_settings(self):
+        """The settings and the board of the main checkout: a night worktree has only what is in git."""
+        before = dict(os.environ)
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.main)
+        try:
+            yield
+        finally:
+            for name in set(os.environ) - set(before):
+                del os.environ[name]
+            os.environ.update(before)
 
     def sign(self, run):
         """Where the night hook shows that it saw the start command."""
@@ -136,3 +159,52 @@ def run_checks(tree, commands):
             print("  " + line.decode("utf-8", "replace").rstrip())
         print(result_line(results[-1]), flush=True)
     return results
+
+
+# --- awake -------------------------------------------------------------------------
+
+
+def caffeinate(seconds):
+    return ["caffeinate", "-i", "-t", str(seconds)]
+
+
+def launch(command):
+    """The pid of a new process that outlives this one."""
+    return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True).pid
+
+
+def output_of(*command):
+    try:
+        return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=5, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def on_battery():
+    return "Battery Power" in output_of("pmset", "-g", "batt")
+
+
+def command_of(pid):
+    return output_of("ps", "-p", str(pid), "-o", "args=").split()
+
+
+def keep_awake(seconds):
+    """What `let_sleep` needs, or None when this system cannot be kept awake."""
+    if not MAC:
+        return None
+    try:
+        return {"pid": launch(caffeinate(seconds)), "seconds": seconds}
+    except OSError:
+        return None
+
+
+def let_sleep(awake):
+    """End this run's own caffeinate. Its pid can belong to another process by now, so the whole command must match."""
+    now = command_of(awake["pid"]) if awake else []
+    if not now or [os.path.basename(now[0]), *now[1:]] != caffeinate(awake["seconds"]):
+        return False
+    try:
+        os.kill(awake["pid"], signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    return True

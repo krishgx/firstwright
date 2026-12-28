@@ -1,6 +1,11 @@
-"""PreToolUse hook of the autopilot skill: what the main session may do while its night run is on.
+"""The hook of the autopilot skill, for three events of the main session.
 
-Without a run of this session it allows everything, and only leaves the sign that `autopilot.py start` looks for.
+- `PreToolUse`: what the session may do while its night run is on. When the run is over, the same limits stay
+  until the user writes. Without a run of this session it allows everything, and only leaves the sign that
+  `autopilot.py start` looks for.
+- `UserPromptSubmit`: leaves the mark `user.json` when the user wrote. It counts until the end of that turn.
+- `Stop`: removes the mark, and keeps the session going while its run is on (night_stop.py).
+
 Helpers do not come by here; guard.py limits them. Like the guard, this is a seatbelt against honest mistakes, not a sandbox.
 The rules for single shell commands are in night_commands.py.
 """
@@ -20,8 +25,10 @@ import guard_core
 from night_commands import ASIDE, Night, check_line, is_inside, is_local, spell_out
 
 WAY_OUT = "the user ends the run with `/firstwright:autopilot stop`"
+LIFT = "the user lifts the limits by writing a message in this session"
+NOT_THE_USER = ("<", "[SYSTEM NOTIFICATION")  # how the message of an automatic wake-up starts
 FREE = {
-    "Read", "Glob", "Grep", "LSP", "ToolSearch", "Skill", "BashOutput", "KillShell", "ScheduleWakeup", "TodoWrite", "WebFetch", "WebSearch", "PushNotification",
+    "Read", "Glob", "Grep", "LSP", "ToolSearch", "Skill", "BashOutput", "KillShell", "TodoWrite", "WebFetch", "WebSearch", "PushNotification",
 }
 GUARDED = {"Bash": "shell", "Monitor": "shell", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "Write": "write"}
 HELPER_ID = re.compile(r"a[0-9a-f]{16}")
@@ -46,13 +53,15 @@ def guarded(payload, tree, kind, *, command="", path=None):
         tool_kind=kind, role="fullstack-developer", is_subagent=True, command=command, paths=(path,) if path else (),
         cwd=payload.get("cwd") or "", session_id=payload["session_id"], workspace=str(tree),
     ))
-    return "" if decision.allowed else f"{decision.reason.rstrip('.')}. At night this session has a developer's limits: {ASIDE}"
+    reason = re.sub(r" for subagents(; the (orchestrator|main session)[^.]*)?", "", decision.reason).rstrip(".")  # here it is the main session
+    return "" if decision.allowed else f"{reason}. At night this session has a developer's limits: {ASIDE}"
 
 
 def refusal(payload, tool, given, run, tree):
     """Why this tool may not run at night, or ""."""
+    way_out = WAY_OUT if run["state"] == "running" else LIFT
     if payload.get("permission_mode") == "bypassPermissions":
-        return f"the mode bypassPermissions skips all checks, so nothing runs in it at night; {WAY_OUT}, or switches to auto mode"
+        return f"the mode bypassPermissions skips all checks, so nothing runs in it at night; {way_out}, or switches to auto mode"
     if tool == "AskUserQuestion":
         return "nobody can answer at night. Decide small things from the plan, `taste.md` and the project's style and note the choice; for bigger ones set the ticket aside with the question"
     if tool in ("Agent", "Task"):
@@ -68,7 +77,7 @@ def refusal(payload, tool, given, run, tree):
         return "" if path and os.path.realpath(path) == os.path.realpath(tree) else f"all work happens in the night worktree. Enter only {tree}"
     if tool in GUARDED:
         if not (tree / ".git").exists():  # else the guard would take the main checkout for the workspace
-            raise ValueError(f"the night worktree {tree} is missing")
+            return f"the night worktree {tree} is missing, so files and commands cannot be checked; {way_out}"
         kind, command = GUARDED[tool], spell_out(given.get("command") or "")
         if kind != "shell":
             return guarded(payload, tree, kind, path=given.get("notebook_path" if tool == "NotebookEdit" else "file_path"))
@@ -84,27 +93,94 @@ def refusal(payload, tool, given, run, tree):
     return f"{tool or 'this tool'} is not available at night. Use files, the shell, firstwright helpers and web reading, or set the ticket aside"
 
 
+def find_run(payload):
+    """The project and its newest run, or None for both; and whether the run was started by this session."""
+    folder = os.environ.get("CLAUDE_PROJECT_DIR") or payload["cwd"]
+    if not fwlib.git_root(Path(folder) / "_"):
+        return None, None, False
+    project = autopilot.Project(folder)
+    run = project.latest()
+    return project, run, bool(run) and run["state"] != "planned" and run["session"] == payload["session_id"]
+
+
+def user_mark(project, run):
+    """The file that is there while the session answers the user."""
+    return project.runs / run["id"] / "user.json"
+
+
 def judge(payload):
+    """Why this tool may not run, or ""."""
     tool, given = payload.get("tool_name") or "", payload.get("tool_input") or {}
     command = given.get("command") or "" if tool == "Bash" else ""
     if is_stop(command):
         return ""  # also when nothing else works
-    folder = os.environ.get("CLAUDE_PROJECT_DIR") or payload["cwd"]
-    if not fwlib.git_root(Path(folder) / "_"):
-        return ""
-    project = autopilot.Project(folder)
-    run = project.latest()
-    if run and run["state"] == "running" and run["session"] == payload["session_id"]:
-        return refusal(payload, tool, given, run, project.tree(run["id"]))
+    project, run, own = find_run(payload)
+    if own:
+        over = run["state"] != "running"
+        if over and user_mark(project, run).exists():
+            return ""
+        reason = refusal(payload, tool, given, run, project.tree(run["id"]))
+        return f"the run {run['id']} is over, but its limits stay: {LIFT}. {reason}" if over and reason else reason
     if run and run["state"] == "planned" and any(script_call(argv) == "start" for argv, _ in guard_core._split_shell(command)):
         fwlib.write_atomic(project.sign(run), json.dumps({"session": payload["session_id"], "mode": payload.get("permission_mode"), "time": time.time()}))
     return ""
 
 
+def note_user(payload):
+    """Leave the mark when the user wrote, and not when a helper, a command or a timer woke the session."""
+    if payload["prompt"].lstrip().startswith(NOT_THE_USER):
+        return
+    project, run, own = find_run(payload)
+    if own:
+        fwlib.write_atomic(user_mark(project, run), json.dumps({"time": time.time()}))
+
+
+def running(tasks):
+    """What runs in the background: "helper" (also `autopilot.py finish` and `next`), "timer" and "other"."""
+    found = set()
+    for task in tasks:
+        if task.get("status") != "running":
+            continue
+        calls = {script_call(argv) for argv, _ in guard_core._split_shell(task.get("command") or "")} if task.get("type") == "shell" else set()
+        if task.get("type") == "subagent" or calls & {"finish", "next"}:
+            found.add("helper")
+        else:
+            found.add("timer" if "timer" in calls else "other")
+    return found
+
+
+def keep_going(payload):
+    """What the session does next instead of ending its turn, or ""."""
+    project, run, own = find_run(payload)
+    if not own:
+        return ""
+    user_mark(project, run).unlink(missing_ok=True)
+    if run["state"] != "running":
+        return ""
+    import night_stop  # only here, so a mistake in it cannot stop the check of the tools
+
+    return night_stop.next_step(project, run, running(payload.get("background_tasks") or ()))
+
+
 def main(stream=None):
+    event = ""
     try:
-        reason = judge(json.loads(stream.read() if stream else sys.stdin.buffer.read().decode("utf-8", "replace")))
+        payload = json.loads(stream.read() if stream else sys.stdin.buffer.read().decode("utf-8", "replace"))
+        event = payload.get("hook_event_name")
+        if event == "UserPromptSubmit":
+            note_user(payload)
+            return 0
+        if event == "Stop":
+            if text := keep_going(payload):
+                fwlib.emit({"decision": "block", "reason": text})
+            return 0
+        reason = judge(payload)
     except Exception as exc:  # noqa: BLE001 - a night without this check is worse than a stopped one
+        if event == "UserPromptSubmit":
+            return 0  # without the mark the limits stay, and a refusal says why
+        if event == "Stop":  # going on would only loop
+            fwlib.emit({"systemMessage": f"autopilot: the session ends its turn here, because the check for the next step failed: {autopilot.one_line(exc)}"})
+            return 0
         reason = f"the night check failed, so nothing runs: {autopilot.one_line(exc)}; {WAY_OUT}"
     if reason:
         fwlib.emit_decision("deny", f"autopilot: {reason}.")

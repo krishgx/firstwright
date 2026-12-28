@@ -294,6 +294,27 @@ def test_the_tracker_sync_goes_on_without_reminders(tmp_path, monkeypatch, capsy
     assert synced == [{"session_id": "s"}] and capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize(("tracker", "state", "session", "written"), [
+    ("github", "running", "s1", False),
+    ("github", "running", "s2", True),  # another session of the user goes on as by day
+    ("github", "ended", "s1", True),
+    ("none", "running", "s1", True),
+])
+def test_helpers_of_a_night_write_nothing_that_others_see(sandbox, monkeypatch, tracker, state, session, written):
+    subprocess.run(["git", "init", "-q", str(sandbox.project)], check=True)
+    folder = sandbox.project_config / "autopilot" / "2026-12-28"
+    folder.mkdir(parents=True)
+    (folder / "run.json").write_text(json.dumps({"id": folder.name, "state": state, "session": "s1"}))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(sandbox.project))
+    sync, calls = subagent_stop.tracker_sync, []
+    monkeypatch.setattr(sync, "tracker_script", lambda add_ons=True: SCRIPTS_DIR / f"tracker_{tracker}.py")
+    monkeypatch.setattr(sync, "_show", lambda script, ref: {"ref": ref, "status": "todo"})
+    monkeypatch.setattr(sync, "_run_tracker", lambda script, *args: calls.append(args[0]))
+    payload = {"session_id": session, "agent_id": "a1", "agent_type": "firstwright:fullstack-developer", "prompt": "ticket M1-1"}
+    assert sync.on_subagent_start(payload) is written and sync.on_subagent_stop(payload) is written
+    assert calls == (["move", "note"] if written else [])
+
+
 def test_context_limit_settings_win(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
