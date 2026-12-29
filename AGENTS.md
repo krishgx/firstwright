@@ -15,14 +15,14 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Designer: meaningful UI only (one spec/milestone).
 - Security reviewer: auth, sessions, tokens, permissions, payments, secrets, crypto, deps; state threat model.
 - Briefs: 1 ticket, ~30 tool calls, <=6 files, <=5 acceptance items (<=3 fixes); split large diffs/fixes.
-- Self-contained briefs for every role: context/why + spec/ADR/glossary pointers, read-first references, goal/acceptance/non-goals, ownership/constraints, seams, role-appropriate checks (narrowest for dev; full suite for tester). No agent when one command answers.
+- Self-contained briefs for every role: context/why + spec/ADR/glossary pointers, read-first references, goal/acceptance/non-goals, ownership/constraints, seams, role-appropriate checks. No agent when one command answers.
 - Project memory: permanent product context, architecture, hard invariants, key doc pointers in `.firstwright/project.md` (<=2,000 chars) and preferences in `.firstwright/taste.md` (<=1,500 chars); read both at session start, and give each subagent what it needs from them.
 
 ### Plan, worktrees, and ports
 - Grill open decisions (`grill-docs` in repo, `grill` outside); keep grill, spec, tickets in one session.
 - Tickets: `make-tickets` writes one Markdown file per milestone in `.firstwright/tickets/` and lists the ready frontier.
 - Orchestrator plans worktrees and split (never user): disjoint files only; shared files (`package.json`, lockfiles, configs/schemas) in prep/integration slices.
-- Obey `firstwright.conf`/`config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip them for tiny or sequential clean work, or when a dev needs uncommitted edits; if the checkout has unrelated dirty files, isolate devs in worktrees. In a new worktree, first copy in the files that `.worktreeinclude` lists, then run the `worktree_setup` command from the config, if set.
+- Obey `firstwright.conf`/`config.json`: `worktrees: auto` creates directly, `ask` confirms once; `keep_main_clean: true` puts all devs in worktrees (else main takes one). Skip them for tiny/sequential clean work or when a dev needs uncommitted edits; isolate devs if the checkout has unrelated dirty files. In a new worktree, first copy in the files that `.worktreeinclude` lists, then run the `worktree_setup` command from the config, if set.
 - Check that the port is free on `127.0.0.1` and `::1` before servers or port tests; orchestrator owns long-running servers.
 - Merge worktrees via `merge-worktree` before reporting (conflicts/ignored files by hand); leave none.
 
@@ -37,10 +37,11 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Report faithfully: agents run, exact checks, verdict. Status questions change nothing.
 
 ### Approval and end of milestone
-- Branch-aware Approval (after merging worktrees and report):
+- Approval (after merging worktrees and report):
   - Feature branch: (1) Approve, commit, push, open PR, (2) Approve + commit locally, (3) Approve no commit, (4) Request fixes. On PR open: `link-pr`, list checks (name missing lint/typecheck/tests), offer Merge PR or Leave open.
-  - `main`/`master`: (1) Approve + commit locally, (2) Approve, commit, push, (3) Approve no commit, (4) Request fixes.
-- After approval: run tracker `backlog`, offer `retro` (yes only), write the handoff note via `handoff`.
+  - `main`/`master`: the same choices without the PR, local commit first.
+- A yes to a merge approves that PR's tickets: once merged, move finished tickets and milestones to `done` without asking.
+- After approval: run tracker `backlog`, offer `retro` (yes only), write the note via `handoff`.
 
 ## Advisory mode (portable)
 

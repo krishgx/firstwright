@@ -121,6 +121,16 @@ def test_handoff_writes_suggested_skills_condition_first():
     assert re.search(r"When [^:\n]+: `firstwright:[\w-]+`", body)
 
 
+def test_make_tickets_takes_a_merge_as_the_approval():
+    """A project rule like "done only after the user approves" made the agent ask again after every merge."""
+    text = (SKILLS_DIR / "make-tickets" / "SKILL.md").read_text(encoding="utf-8")
+    step = text[text.index("### 6. Work the frontier"):]
+    assert "A yes to merging a pull request, or the user merging it, is that approval" in step
+    assert "also where the project's own instructions ask for one" in step
+    assert "A ticket with work left, such as a deployment, stays open" in step
+    assert "Without a merge" in step and "ask before you move tickets to `done`" in step
+
+
 @pytest.mark.parametrize("skill", LIGHT_SKILLS)
 def test_skill_scopes_every_firstwright_reference(skill):
     names = firstwright_names()
