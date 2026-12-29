@@ -103,7 +103,7 @@ def only_rules_and_paths(monkeypatch, one_command):
 
 # --- the mistakes that the check must catch, with the real cases --------------
 
-SECOND_READING = "for text in dict.fromkeys((cmd, rest)):"
+SECOND_READING = "for text in dict.fromkeys((cmd, rest, live)):"
 MISTAKES = {
     "line joining": (
         [

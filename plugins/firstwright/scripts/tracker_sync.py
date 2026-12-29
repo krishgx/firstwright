@@ -130,13 +130,46 @@ def _reopen_parent_if_bug(script, ref, ticket, texts):
     return False
 
 
+def _shared(script):
+    """Whether other people see what is written to this tracker."""
+    return script.name == "tracker_github.py"
+
+
+def _at_night(payload):
+    """Whether this helper belongs to a running autopilot night."""
+    import night_reviews  # not at the top: the portable skills carry this file without autopilot
+
+    folder = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
+    if not folder or not night_reviews.runs_exist(folder):
+        return False
+    import autopilot_run
+
+    run = autopilot_run.Project(folder).latest()
+    return bool(run) and run["state"] == "running" and run["session"] == payload.get("session_id")
+
+
+def on_night_ticket(ref, status, note=""):
+    """Move a ticket of an autopilot night and add a note. Returns what went wrong, or ""; a shared tracker is left alone."""
+    script = tracker_script()
+    if not script:
+        name = fwlib.option("tracker")
+        return "" if name == "none" else f"the tracker {name} is not installed"
+    if _shared(script):
+        return ""
+    for args in (("move", ref, status), ("note", ref, note)) if note else (("move", ref, status),):
+        res = _run_tracker(script, *args)
+        if not res or res.returncode:
+            return " ".join((res.stderr if res else "").split()) or f"{script.name} did not answer"
+    return ""
+
+
 def on_subagent_start(payload, add_ons=True):
     """Move ticket to in_progress on SubagentStart and reopen bug parent tickets if needed."""
     try:
         if not isinstance(payload, dict):
             return False
         script = tracker_script(add_ons)
-        if not script:
+        if not script or (_shared(script) and _at_night(payload)):
             return False
         texts = [
             payload.get("prompt"),
@@ -213,7 +246,7 @@ def on_subagent_stop(payload, add_ons=True):
         if not isinstance(payload, dict):
             return False
         script = tracker_script(add_ons)
-        if not script:
+        if not script or (_shared(script) and _at_night(payload)):
             return False
         state = _load_state()
         aid = payload.get("agent_id")

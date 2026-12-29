@@ -44,6 +44,7 @@ One agent planning, coding, testing, and approving its own work burns context fa
 - **Persistent project memory.** `project.md`, `taste.md`, `policy.md`, and branch-scoped `handoff.md` auto-load into the orchestrator and every role.
 - **Mixed-provider fleets.** Orchestrate roles across **Claude**, **Codex**, and **Antigravity** from Claude Code with per-role model and effort presets.
 - **Safe parallel worktrees.** Disjoint tickets build side by side with `.worktreeinclude` + `setup_command` and land atomically via `merge-worktree`.
+- **Work that goes on at night.** [`/firstwright:autopilot`](#autopilot-work-while-you-sleep) settles every decision with you in the evening, builds the approved tickets on a separate branch, and reports in the morning.
 - **Zero infrastructure.** No server, no account, no network calls of its own; stdlib Python 3.9+ only.
 
 ---
@@ -60,7 +61,7 @@ In this real session (waiting time cut), one request becomes four tickets and 11
 3. **Fix, recheck, and ask:** developers fix the findings and build the designed page, a final review and test follow, and the orchestrator reports and waits for your decision. Nothing is committed before that.
 
 > [!IMPORTANT]
-> The guard is a seatbelt against honest mistakes, not a sandbox. It limits firstwright's five roles only (never your main session or other agents). For untrusted repos, use `/sandbox` or `--sandbox`. See [docs/guard.md](docs/guard.md).
+> The guard is a seatbelt against honest mistakes, not a sandbox. It limits firstwright's five roles only, never other agents, and your main session only during an [autopilot](#autopilot-work-while-you-sleep) night. For untrusted repos, use `/sandbox` or `--sandbox`. See [docs/guard.md](docs/guard.md).
 
 ---
 
@@ -157,6 +158,49 @@ Process scales with the job:
 
 ---
 
+## Autopilot: work while you sleep
+
+`/firstwright:autopilot` (Claude Code only) builds your tickets overnight.
+You make every decision in the evening, it builds alone, and you approve the result in the morning.
+
+1. **Evening, with you:** it sorts your open tickets, asks every open question in one go, and proves that your checks pass.
+   One yes starts the night.
+2. **Night, alone:** it builds one ticket after the other in a separate worktree, each with a fresh developer and an independent reviewer.
+   A script, not Claude, decides when a ticket is finished: it runs your checks itself and wants a good review of exactly that code.
+3. **Morning, with you:** one page opens in your browser: what needs you, what went wrong, what is finished, and pictures of what changed.
+   You merge it, ask for changes, or leave it.
+
+| Command | What it does |
+|---|---|
+| `/firstwright:autopilot` | Plans the night with you, and starts it after one yes |
+| `/firstwright:autopilot plan` | Only plans; nothing starts |
+| `/firstwright:autopilot continue` | Goes on with a night whose session was closed |
+| `/firstwright:autopilot report` | Shows the report of the last night, also after a crash |
+| `/firstwright:autopilot stop` | Ends the night now and writes the report |
+
+**When something comes up**
+
+| At night | What happens |
+|---|---|
+| A small question | It decides by your `taste.md` and writes the choice down for you |
+| A bigger question, or two hours on one ticket | The ticket is set aside with one question, its work is kept on a branch, and the next one starts |
+| A usage limit or no internet | It waits, and goes on by itself |
+| You closed the session | Open it again and type `/firstwright:autopilot continue` |
+
+**What it leaves alone**
+
+- It works on its own branch, `night/<date>`, with local commits only.
+  It does not push, merge, publish or deploy, does not use databases on other computers, and leaves your own checkout as it is.
+- It changes none of your settings, and other sessions work as always.
+  Its limits count only for the session that builds the night and its helpers, and end when you write there after the night is over.
+- The limits are a seatbelt against honest mistakes, not a sandbox.
+
+**What it needs:** tickets that are ready, checks that pass, auto mode, and a computer that is plugged in with the lid open.
+Start with two or three tickets.
+The [autopilot guide](docs/autopilot.md) has the details.
+
+---
+
 ## The team
 
 In Codex and Antigravity, roles use an `fw-` prefix (for example `fw-surgeon-reviewer`).
@@ -175,12 +219,13 @@ In Claude Code, [`fleet.conf`](#2-fleet-presets-and-mixed-providers-fleetconf) c
 
 ## Hooks and the guard
 
-### Four automatic hooks
+### Five automatic hooks
 
 | Hook | Script | What it does |
 |---|---|---|
 | `SessionStart` | `session_start.py` | Loads policy, fleet preset, workflow defaults, `project.md`, `taste.md`, `policy.md`, branch `handoff.md`, active tickets/worktrees, and post-compact recovery pointers within a **9,500-char budget** (overflow turns into read-first pointers; `policy.md` gets priority). |
 | `PreToolUse` | `guard.py`, `agent_model.py` | Enforces the fail-closed role guard on shell/edit tools and applies `fleet.conf` model and effort overrides (including `session` tracking `/model`) to `Agent` calls. |
+| `PermissionRequest` | `night_ask.py` | Only while an autopilot night runs in this session: refuses what would wait for you, so that the night goes on. Otherwise it does nothing. |
 | `SubagentStart` | `subagent_start.py` | Injects the role's skill slots, `project.md`, `taste.md`, and `roles/<role>.md`, and runs live tracker sync (`in_progress`). |
 | `SubagentStop` | `subagent_stop.py` | Syncs tracker verdicts/status and checks real token usage to suggest `/compact` (`60%` mid-milestone) or `/clear` (`75%` or clean boundary). |
 
@@ -236,6 +281,7 @@ Edit readable files directly, run CLI helpers (`settings.py`, `fleet.py`, `skill
     ├── policy.md               # Project policy rules (<= 4,000 chars combined)
     ├── roles/<role>.md         # Project guidance for one role
     ├── tickets/                # Markdown milestone tickets (when tracker = none)
+    ├── autopilot/              # Plans and reports of night runs (git-ignored)
     └── handoffs/branches/      # Branch handoffs (git-ignored, survives worktrees)
 ```
 
@@ -267,6 +313,10 @@ setup_command = npm ci         # run in every new worktree
 [workflow]
 max_fix_rounds = 2             # 1 to 5
 offer_retro = yes              # yes | no
+
+[autopilot]
+stop_at = 07:00                # when a night run stops
+open_report = yes              # opens the morning page in your browser
 
 [reminders]
 context = on                   # /compact and /clear hints after subagents
@@ -380,6 +430,7 @@ Called automatically at the right stage, or directly via `/firstwright:<name>` i
 | `test-first` | All tools | Red, green, refactor loop at the agreed test seams |
 | `merge-worktree` | All tools | Dry-run overlap preflight, 3-way merge into active checkout, verification + rollback, cleanup |
 | `retro` | All tools | Post-milestone retro (rule-of-two, 3-item cap): backs up files, updates `taste.md`, drafts upstream issues |
+| `autopilot` | Claude Code | Plans a night of tickets with you, builds them unattended, and reports in the morning |
 | `handoff` | All tools | Saves branch handoff note in main checkout (survives worktree deletion) and archives the previous one |
 
 ### Setup and management
@@ -423,6 +474,7 @@ The [panel in action](#customize) is shown under Customize.
 | Guide | Contents |
 |---|---|
 | [Configuration](docs/configuration.md) | Every `firstwright.conf` and `fleet.conf` option, precedence, memory caps, `FIRSTWRIGHT_CONTEXT_LIMIT` |
+| [Autopilot](docs/autopilot.md) | What a night run needs, does, and never does; usage limits and closed sessions |
 | [The guard](docs/guard.md) | Role permissions, blocked commands, `warn` mode, Codex hook approval, seatbelt limits |
 | [Tool support](docs/support.md) | Full, Partial, and Advisory matrices for Claude Code, Codex, Antigravity, and other tools |
 | [Development](docs/development.md) | Repo layout, local plugin testing, sync scripts, release checklist |
@@ -438,7 +490,7 @@ Usually, once roles join. One real 3-ticket run (build, review, test) took ~10 m
 No. See the [zero-trust repo boundaries](#file-layout-and-precedence): `guard` and cross-provider fleet lines are read from `~/.config/firstwright/` only, `fleet.ask = yes` cannot be disabled by a repo, and symlinked notes outside the repo are rejected.
 
 **What works in Codex and Antigravity vs Claude Code?**
-Codex (after approving hooks) and Antigravity get **Full** support: all five `fw-*` roles, the same fail-closed guard, all twelve workflow skills, live Markdown tracker sync, and auto-loaded `project.md`, `taste.md`, and `roles/<role>.md`. `firstwright.conf`, `fleet.conf`, skill slots, and add-ons are Claude Code only.
+Codex (after approving hooks) and Antigravity get **Full** support: all five `fw-*` roles, the same fail-closed guard, all twelve workflow skills, live Markdown tracker sync, and auto-loaded `project.md`, `taste.md`, and `roles/<role>.md`. `firstwright.conf`, `fleet.conf`, skill slots, autopilot, and add-ons are Claude Code only.
 
 **Will the guard interfere with my own custom agents?**
 No. It inspects firstwright's five roles only.

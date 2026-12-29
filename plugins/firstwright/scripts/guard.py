@@ -8,6 +8,7 @@ import sys
 
 import fwlib
 import guard_core
+import night_helper
 
 _CLAIMS_ROLE = re.compile(r'"agent_type"\s*:\s*"' + re.escape(fwlib.PLUGIN_PREFIX))
 _TOOL_KINDS = {"Bash": "shell", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "Write": "write"}
@@ -27,18 +28,18 @@ def main(stream=None):
         fwlib.heartbeat(payload, "guard")
         ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         kind = _TOOL_KINDS.get(payload.get("tool_name") or "", "other")
-        cmd = ti.get("command", "") if kind == "shell" else ""
         paths = tuple(v for k in ("file_path", "notebook_path", "path") if isinstance(v := ti.get(k), str) and v)[:1]
         decision = guard_core.decide(guard_core.NormalizedEvent(
             tool_kind=kind, role=agent[len(fwlib.PLUGIN_PREFIX) :], is_subagent=True,
-            command=cmd if isinstance(cmd, str) else "", paths=paths if kind in ("edit", "write") else (),
+            command=cmd if kind == "shell" and isinstance(cmd := ti.get("command"), str) else "", paths=paths if kind in ("edit", "write") else (),
             cwd=payload.get("cwd") or "", host="claude", session_id=payload.get("session_id") or "",
         ))
-        if not decision.allowed:
-            if fwlib.option("guard") == "warn":
-                fwlib.emit_context("PreToolUse", f"firstwright guard (warn mode is on): {decision.reason}")
-            else:
-                fwlib.emit_decision("deny", f"firstwright guard: BLOCKED: {decision.reason}")
+        if not decision.allowed and fwlib.option("guard") != "warn":
+            fwlib.emit_decision("deny", f"firstwright guard: BLOCKED: {decision.reason}")
+        elif why := night_helper.refusal(payload):
+            fwlib.emit_decision("deny", f"autopilot: {why}.")
+        elif not decision.allowed:
+            fwlib.emit_context("PreToolUse", f"firstwright guard (warn mode is on): {decision.reason}")
     except Exception as exc:  # noqa: BLE001 - fail closed for firstwright roles
         fwlib.emit_decision("deny", f"firstwright guard error (failed closed): {exc}")
     return 0

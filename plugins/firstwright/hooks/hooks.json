@@ -34,6 +34,13 @@
           {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/agent_model.py\"", "timeout": 10}
         ]
       }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/night_ask.py\"", "timeout": 10}
+        ]
+      }
     ]
   }
 }

@@ -981,3 +981,23 @@ def test_a_path_with_a_shell_variable_is_refused_with_a_hint(repo, command, hint
 def test_a_dollar_in_an_edited_file_name_is_no_variable(repo):
     decision = run_edit("test-automator", "src/routes/$id.tsx", repo)
     assert not decision.allowed and VARIABLE_HINT not in decision.reason
+
+
+@pytest.mark.parametrize(
+    ("command", "allowed"),
+    [
+        ('echo "cannot `git push` now"', False),
+        ('rg "`git push`" docs', False),
+        ('echo "a `echo \\"x\\"; git commit -m y` b"', False),
+        ('cat > /tmp/a.md <<EOF\nsay "run `git push` later"\nEOF', False),  # a shell runs it
+        ("echo 'cannot `git push` now'", True),
+        ('echo "cannot \\`git push\\` now"', True),
+        ('echo "today is `date`"', True),
+        ('ls # say "`git push`"', True),
+        ("cat > /tmp/a.md <<'EOF'\nsay \"run `git push` later\"\nEOF", True),
+        ("python3 - <<'EOF'\nprint(\"`git push`\")\nEOF", True),
+    ],
+)
+def test_backticks_in_double_quotes_run_a_command(repo, command, allowed):
+    for role in ("fullstack-developer", "surgeon-reviewer", "test-automator", "ui-designer", "security-reviewer"):
+        assert run_shell(role, command, repo).allowed is allowed, (role, command)
