@@ -1,7 +1,6 @@
 """Neutral-event seatbelt guard for firstwright roles (pure, zero side effects).
 
-Threat model: stops honest out-of-role mistakes (wrong edits, git mutations, deploys,
-outside-repo deletes). Not a security sandbox against adversarial repos; use /sandbox.
+Threat model: stops honest out-of-role mistakes (wrong edits, git mutations, deploys, outside-repo deletes). Not a security sandbox against adversarial repos; use /sandbox.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ import fwlib
 
 TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress|playwright|__snapshots__|__mocks__|fixtures|testdata|test-utils|[A-Za-z0-9_]+Tests|[A-Za-z0-9_]+UITests)(/|$)")
 TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_test\.(py|go|rb|exs?)$)|(Tests?\.(swift|kt|java|cs)$)|(^conftest\.py$)|(^(playwright|vitest|jest|cypress|karma)\.config\.[cm]?[jt]s$)|(^(jest|vitest)\.setup\.[cm]?[jt]s$)|(^pytest\.ini$)|(\.log$)")
-_ENV_ASSIGN, _CMD_SUB = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)")
+_ENV_ASSIGN, _CMD_SUB, _BACKTICKS = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)"), re.compile(r"(?<!\\)`([^`]*)`")
 # Codex's `setup.py remove` as one line: by path, as a module, or imported in `python3 -c` code. Not worktree_setup.py.
 _SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\n([^\n]*\.)?setup\n(.*\n)?remove(\n|$)|(^|\n)-c\n.*\b(import|from)\b[^\n;]*\bsetup\b.*remove", re.DOTALL)
 # $'...' text, or quoted text and escaped characters (kept, as group 1), or a joined line end, or a comment.
@@ -88,8 +87,7 @@ def _own_ws(path, ws):
         rest = os.path.normpath(path)[len(trees):].replace("\\", "/").strip("/") if _under(path, trees) else ""
         if rest:
             folders = [os.path.join(trees, *rest.split("/")[:n]) for n in range(1, rest.count("/") + 2)]
-            # Its name can hold a slash, so look for the folder with .git.
-            return _own_ws(path, next((f for f in folders if os.path.lexists(os.path.join(f, ".git"))), folders[0]))
+            return _own_ws(path, next((f for f in folders if os.path.lexists(os.path.join(f, ".git"))), folders[0]))  # its name can hold a slash
     return ws
 
 
@@ -174,19 +172,19 @@ def _split_shell(cmd, depth=0):
     if not (_RUNS_TEXT.search(rest) or "" in names or re.search(rf"(>|\btee\b)[^\n;&|>]*(?<![\w.-])({'|'.join(names)})(?![\w./-])", rest)):
         cmd = _SAVED_TEXT.sub(lambda m: m[1] + m[4].replace(">", " "), cmd)  # an arrow in saved text writes no file
     yield from _read_shell(cmd, "#", depth)
-    # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and
-    # heredoc text for real ones. So read the command as a shell does too, with and without its heredoc text,
-    # which can itself be a script. Every reading counts, so a new one can only add denials.
-    if any(mark in cmd for mark in ("#", "\\\n", "<<", "$'")):
+    # shlex drops the line break after a comment, does not join continued lines, and takes quotes in $'...' and heredoc text for real ones. So read
+    # the command as a shell does too, with and without its heredoc text, which can itself be a script. Every reading counts, so a new one only adds denials.
+    if any(mark in cmd for mark in ("#", "\\\n", "<<", "$'", "`")):
         rest = _HEREDOC.sub(r"\1", _HEREDOC.sub(r"\1", cmd))  # twice, for two heredocs that start on one line
-        for text in dict.fromkeys((cmd, rest)):
+        live = _HEREDOC.sub(lambda m: m[1] if m[2] else m[0], cmd)  # a shell runs "`x`" like "$(x)", but not in the text of a quoted heredoc
+        live = _COMMENT_OR_JOIN.sub(lambda m: _BACKTICKS.sub(r"$(\1)", m[0]) if m[0][0] == '"' else m[0], live)
+        for text in dict.fromkeys((cmd, rest, live)):
             yield from _read_shell(_COMMENT_OR_JOIN.sub(_as_read, text), "", depth)
 
 
 def _as_read(match):
     """What a shell reads for a _COMMENT_OR_JOIN match; $'...' becomes a plain quoted word."""
-    text = match.group()
-    return match.group(1) or ("'" + re.sub(r"\\.", "_", text[2:-1], flags=re.DOTALL) + "'" if text[0] == "$" else "")
+    return match[1] or ("'" + re.sub(r"\\.", "_", match[0][2:-1], flags=re.DOTALL) + "'" if match[0][0] == "$" else "")
 
 
 def _read_shell(cmd, commenters, depth):

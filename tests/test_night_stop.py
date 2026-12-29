@@ -160,6 +160,14 @@ def test_files_that_finish_would_refuse_are_a_round_only_when_no_helper_works_on
 # --- the next step -----------------------------------------------------------------
 
 
+def test_the_summary_is_asked_for_once_before_the_run_ends(run, flow, stop):
+    run(tickets=[{"ref": "M1-1", "title": "Bills", "state": "finished", "summary": "Nobody sees old bills"}])
+    flow["step"] = autopilot_next.Step("over", "x", "all tickets are done")
+    said = stop()
+    assert "note summary" in said and "Nobody sees old bills" in said and not flow["ended"]
+    assert stop() == "over: all tickets are done"
+
+
 def test_a_run_that_is_over_ends_with_one_last_message(flow, stop):
     flow["step"] = autopilot_next.Step("over", "x", "all tickets are done")
     assert stop() == "over: all tickets are done"

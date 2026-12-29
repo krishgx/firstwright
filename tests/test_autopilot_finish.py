@@ -634,6 +634,6 @@ def test_the_command_line_with_the_real_comparison(repo, save, call, monkeypatch
     current(repo, "M1-2")
     work(tree)
     review(agent="a2")
-    done = cli("finish", "M1-2")
+    done = cli("finish", "M1-2", "--summary", "It is better")
     assert done.returncode == 0, done.stderr
     assert git(tree, "status", "--porcelain") == "" and git(tree, "log", "-1", "--format=%s") == "M1-2: Title of M1-2"

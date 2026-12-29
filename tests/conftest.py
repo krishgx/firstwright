@@ -9,13 +9,15 @@ from pathlib import Path
 
 import pytest
 
+os.environ["FIRSTWRIGHT_OPEN_REPORT"] = "no"  # no test opens a browser
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "firstwright"
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 
 # Variables passed through from the real environment; everything else is dropped
 # so the user's own Claude Code settings never leak into a test.
-_PASSTHROUGH = ("PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL")
+_PASSTHROUGH = ("FIRSTWRIGHT_OPEN_REPORT", "PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL")
 
 
 def fake_command(path, script):

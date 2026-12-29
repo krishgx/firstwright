@@ -82,6 +82,7 @@ def table():
         Setting("workflow", "max_fix_rounds", "choice", tuple("12345"), "2", (), "How many times findings are fixed and checked again before the rest is reported to you: 1 to 5."),
         Setting("workflow", "offer_retro", "switch", yes_no, "yes", (), "Offer a retro after a milestone that you approved: yes or no."),
         Setting("autopilot", "stop_at", "time", (), "07:00", (), "When a night run stops, unless you choose another time that evening: 00:00 to 23:59."),
+        Setting("autopilot", "open_report", "switch", yes_no, "yes", (), "Open the morning page in your browser when a night is over: yes or no."),
         Setting("reminders", "context", "switch", on_off, "on", (), "Suggest /compact or /clear when the main session fills up: on or off."),
         Setting("reminders", "suggest_compact_at", "number", (), "60", (), "The first reminder comes when this percentage of the context is used: 1 to 99."),
         Setting("reminders", "suggest_clear_at", "number", (), "75", (), "From this percentage on it suggests /clear: 1 to 99, above suggest_compact_at."),

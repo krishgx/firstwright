@@ -23,12 +23,26 @@ def verdict(report):
     return next((line[len("VERDICT:"):].strip(marks) for line in reversed(lines) if line.startswith("VERDICT:")), "")
 
 
-def runs_exist(folder):
+def main_of(folder):
+    """The main checkout of a folder's project, or None. Reads files instead of asking git, which can be slow."""
     root = fwlib.git_root(Path(folder) / "_")
-    if root and not os.path.isdir(os.path.join(root, ".git")):  # only a linked worktree must ask git for the main checkout
-        place = fwlib.handoff_place(root)
-        root = place and place[0]
-    return bool(root) and Path(root, ".firstwright", "autopilot").is_dir()
+    link = Path(root, ".git") if root else None
+    if not link or link.is_dir():
+        return root and Path(root)
+    try:
+        own = Path(root, link.read_text(encoding="utf-8").partition("gitdir:")[2].strip())
+        shared = Path(os.path.realpath(own / (own / "commondir").read_text(encoding="utf-8").strip()))
+    except (OSError, UnicodeError):
+        shared = Path()
+    if shared.name == ".git":
+        return shared.parent
+    place = fwlib.handoff_place(root)
+    return place and place[0]
+
+
+def runs_exist(folder):
+    main = main_of(folder)
+    return bool(main) and Path(main, ".firstwright", "autopilot").is_dir()
 
 
 def record(payload, event):

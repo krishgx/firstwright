@@ -12,7 +12,7 @@ Needs version 2.1.334 or newer.
 |---|---|---|
 | CLI, tmux, JetBrains, VS Code, Desktop (local), Agent SDK | **Full** | Agent SDK hosts that pass `settingSources: []` skip plugins. |
 | Web (`claude.ai/code`) and cloud | **Full**, after a manual upload | Add the marketplace at `claude.ai/customize/plugins`. User `SessionStart` hooks do not run. |
-| Headless (`claude -p`) and CI | **Full** | Do not use `--bare`: it skips all hooks, and with them the guard. |
+| Headless (`claude -p`) and CI | **Full** | Do not use `--bare`: it skips all hooks, and with them the guard. Not for an [autopilot](autopilot.md) night: it asks you questions first. |
 | Desktop over SSH | **Partial** | Plugin hooks are sometimes missing. Use the CLI inside SSH instead. |
 | Desktop with WSL | **None** | Plugins do not load. Use the CLI inside WSL2 instead. |
 
@@ -33,6 +33,12 @@ Checked live with `codex-cli 0.179.0` and `agy 1.6.4` on macOS.
 It works in this direction only: a main session in Codex or Antigravity runs its roles in its own tool.
 firstwright must be installed in the other tool, with its guard on.
 The tester and the designer may miss their browser tools there.
+
+## Autopilot
+
+[Autopilot](autopilot.md) works in Claude Code only.
+Its long test runs were on macOS.
+On Linux it cannot keep the computer awake.
 
 ## Operating systems and trackers
 

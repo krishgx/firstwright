@@ -3,11 +3,11 @@
 
 import io
 import json
+import os
 import sys
 
 import pytest
 
-import night_session
 from conftest import SCRIPTS_DIR
 from test_autopilot import (  # noqa: F401
     NOW,
@@ -34,7 +34,9 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import autopilot_next
 import autopilot_report
 import autopilot_run
+import night_beat
 import night_hook
+import night_session
 import session_start
 
 REAL = night_session.need_limits
@@ -49,7 +51,7 @@ def real(tree, clock, monkeypatch):
     """A running night in the session s1, with the real check and one clock for all."""
     monkeypatch.setattr(night_session, "need_limits", REAL)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    for module in (night_session, night_hook, autopilot_report):
+    for module in (night_session, night_beat, night_hook, autopilot_report):
         monkeypatch.setattr(module, "time", autopilot_next.time)
     return tree
 
@@ -94,7 +96,7 @@ def test_the_hook_opens_the_commands_until_the_session_is_opened_again(repo, hoo
     clock.now += 14 * MINUTE  # a long command in front of it
     assert call("next")[0] == 0
     line = opened()
-    assert "`/firstwright:autopilot continue`" in line and "`/firstwright:autopilot stop`" in line
+    assert "`/firstwright:autopilot continue`" in line and "`/firstwright:autopilot stop`" in line and "another window" in line
     assert "limits of the night are off" in call("next")[2]
 
 
@@ -134,6 +136,44 @@ def test_continue_brings_the_night_back(repo, real, hook, call, clock, ended):
     assert paused(repo) == 3 * HOUR
     code, out, _ = call("next")
     assert code == 0 and "Autopilot, ticket M1-1" in out
+
+
+def test_time_closed_while_a_helper_was_at_work_does_not_count(repo, hook, call, clock):
+    helper = {"type": "subagent", "status": "running"}
+    timer = {"type": "shell", "status": "running", "command": f"{SCRIPT} timer"}
+    hook("PreToolUse")
+    clock.now += 5 * MINUTE
+    assert hook("Stop", background_tasks=[helper, timer]) == ""  # the session waits, which is its usual state
+    clock.now += 3 * HOUR
+    opened()
+    hook("PreToolUse", command=f"{SCRIPT} show --json")
+    hook("PreToolUse", command=f"{SCRIPT} continue")
+    assert call("continue")[0] == 0
+    assert paused(repo) == 3 * HOUR
+    assert "Autopilot, ticket M1-1" in call("next")[1]
+
+
+def test_a_session_that_was_replaced_changes_nothing_any_more(repo, hook, call, clock, monkeypatch):
+    def takes_over(session):
+        clock.now += 46 * MINUTE
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+        assert hook("PreToolUse", session=session, command=f"{SCRIPT} continue") == ""
+        assert call("continue")[0] == 0
+
+    hook("PreToolUse")
+    seen(repo, NOW)
+    takes_over("s2")
+    for more in ({"command": "git push"}, {"command": "ls"}, {"command": f"{SCRIPT} continue && ls"}, {"tool_name": "Edit"}, {"tool_name": "Agent"}):
+        assert "another session took over" in hook("PreToolUse", session="s1", **more), more
+    assert hook("PreToolUse", session="s1", tool_name="Read") == ""
+    assert hook("Stop", session="s1") == ""
+    assert hook("PreToolUse", session="s3", command="ls") == ""  # it never built this night
+    seen(repo, clock.now)
+    takes_over("s1")
+    assert "another session took over" in hook("PreToolUse", session="s2", command="ls")
+    assert "another session took over" not in hook("PreToolUse", session="s1", command="ls")
+    change(repo, state="ended")
+    assert hook("PreToolUse", session="s2", command="ls") == ""
 
 
 def test_continue_without_the_hook_is_refused(repo, real, call):
@@ -187,6 +227,81 @@ def test_waiting_for_a_helper_and_short_gaps_count(repo, hook, clock):
     assert paused(repo) == 0
 
 
+def test_sleep_while_a_helper_works_does_not_count(repo, hook, call, clock):
+    """Only the timer sees it, and two timers can see the same sleep."""
+    hook("UserPromptSubmit")
+    timers = [{"type": "subagent", "status": "running"}, {"type": "shell", "status": "running", "command": f"{SCRIPT} timer"}]
+    assert hook("Stop", background_tasks=timers) == ""
+    began = clock.now
+
+    def sleeps():
+        clock.now += 3 * HOUR
+        clock.then = None
+
+    clock.then = sleeps
+    assert "20 minutes" not in call("timer")[1]
+    assert paused(repo) == 3 * HOUR + autopilot_next.POLL
+    night_session.pause(autopilot_run.Project(repo), read(repo), began + HOUR, began + 2 * HOUR)
+    assert paused(repo) == 3 * HOUR + autopilot_next.POLL
+    assert autopilot_next.decide(autopilot_run.Project(repo), read(repo), clock.now).kind == "work"
+    hook("UserPromptSubmit")
+    assert paused(repo) == 3 * HOUR + autopilot_next.POLL
+
+
+def test_a_helper_that_writes_nothing_is_noticed_soon(repo, hook, call, clock, tmp_path):
+    """After an outage a helper can hang in its own retry. Without its files, two timers in a row say it."""
+    helpers = tmp_path / "chat" / "subagents"
+    helpers.mkdir(parents=True)
+    hook("PreToolUse", tool_name="Agent", tool_input={"subagent_type": "firstwright:fullstack-developer"}, transcript_path=str(tmp_path / "chat.jsonl"))
+    assert "wrote anything" not in call("timer")[1], "nothing is known about helpers"
+    wrote = helpers / "agent-a1.jsonl"
+    wrote.write_text("{}", encoding="utf-8")
+    began = clock.now
+    os.utime(wrote, (began, began))
+    hook("PreToolUse")
+    out = call("timer")[1]
+    assert "wrote anything for 12 minutes" in out and "TaskStop" in out and began + 12 * MINUTE < clock.now < began + 13 * MINUTE
+
+    def works():
+        os.utime(wrote, (clock.now, clock.now))
+
+    hook("PreToolUse")
+    clock.then = works
+    began = clock.now
+    assert "wrote anything" not in call("timer")[1] and clock.now == began + 20 * MINUTE
+
+
+def test_a_helper_does_not_hang_because_the_computer_slept(repo, hook, call, clock, tmp_path):
+    (tmp_path / "chat" / "subagents").mkdir(parents=True)
+    hook("PreToolUse", tool_name="Agent", tool_input={"subagent_type": "firstwright:fullstack-developer"}, transcript_path=str(tmp_path / "chat.jsonl"))
+    wrote = tmp_path / "chat" / "subagents" / "agent-a1.jsonl"
+    wrote.write_text("{}", encoding="utf-8")
+    os.utime(wrote, (clock.now, clock.now))
+    began = clock.now
+    clock.then = lambda: setattr(clock, "now", clock.now + (HOUR if clock.now < began + MINUTE else 0))
+    assert "wrote anything for 12 minutes" in call("timer")[1] and clock.now > began + HOUR + 12 * MINUTE
+
+
+def test_a_closed_session_after_a_sleep_counts_once(repo, hook, call, clock):
+    hook("UserPromptSubmit")
+    clock.now += MINUTE
+    timers = [{"type": "subagent", "status": "running"}, {"type": "shell", "status": "running", "command": f"{SCRIPT} timer"}]
+    hook("Stop", background_tasks=timers)
+    night_session.pause(autopilot_run.Project(repo), read(repo), clock.now, clock.now + 6 * HOUR)
+    clock.now += 6 * HOUR
+    opened()
+    hook("PreToolUse", command="ls")
+    assert paused(repo) == 6 * HOUR
+
+
+def test_sleep_in_an_open_turn_counts_once(repo, hook, call, clock):
+    hook("UserPromptSubmit")
+    clock.then = lambda: setattr(clock, "now", clock.now + (3 * HOUR if clock.now < NOW + HOUR else 0))
+    call("timer")
+    hook("UserPromptSubmit")
+    assert 3 * HOUR <= paused(repo) < 3 * HOUR + 30 * MINUTE
+
+
 def test_the_last_sign_of_life_is_the_session_and_not_its_reopening(repo, hook, clock):
     hook("PreToolUse")
     project = autopilot_run.Project(repo)
@@ -197,12 +312,92 @@ def test_the_last_sign_of_life_is_the_session_and_not_its_reopening(repo, hook, 
     assert json.loads(before.read_text())["time"] == at
 
 
+# --- the heartbeat -----------------------------------------------------------------
+
+HELPER = {"type": "subagent", "status": "running"}
+TIMER = {"type": "shell", "status": "running", "command": f"{SCRIPT} timer"}
+CRONS = [{"id": "c1", "schedule": "*/10 * * * *", "recurring": True, "prompt": night_beat.JOB["prompt"]}]
+
+
+def beat(hook, session="s1"):
+    """Whether the heartbeat reaches the model."""
+    out = hook("UserPromptSubmit", session=session, prompt=night_beat.JOB["prompt"])
+    assert not out or json.loads(out)["decision"] == "block"
+    return not out
+
+
+def test_the_heartbeat_wakes_a_session_whose_turn_failed(repo, hook, clock):
+    hook("PreToolUse")
+    clock.now += 14 * MINUTE
+    assert not beat(hook)
+    clock.now += 2 * MINUTE
+    assert beat(hook)  # and this turn fails too: the limit lasts
+    clock.now += 10 * MINUTE
+    assert not beat(hook)
+    clock.now += 10 * MINUTE
+    assert beat(hook)
+    assert paused(repo) == 36 * MINUTE
+
+
+def test_the_heartbeat_lets_a_session_wait_for_its_helper(hook, clock):
+    hook("PreToolUse")
+    assert hook("Stop", background_tasks=[HELPER, TIMER], session_crons=CRONS) == ""
+    clock.now += 29 * MINUTE  # the timer comes after 20
+    assert not beat(hook)
+    clock.now += 2 * MINUTE
+    assert beat(hook)
+
+
+def test_the_heartbeat_is_not_the_user(repo, hook, clock):
+    hook("PreToolUse")
+    clock.now += HOUR
+    assert beat(hook)
+    assert not (home(repo) / DAY / "user.json").exists()
+
+
+def test_the_heartbeat_reaches_no_session_without_a_running_night(repo, hook, clock):
+    hook("PreToolUse")
+    clock.now += HOUR
+    assert not beat(hook, session="s2")
+    change(repo, state="ended")
+    assert not beat(hook)
+    assert not (home(repo) / DAY / "user.json").exists()
+
+
+def test_a_missing_heartbeat_is_asked_for_once(repo, hook, call):
+    hook("PreToolUse")
+    said = hook("Stop", background_tasks=[HELPER, TIMER], session_crons=[{"prompt": "check the deploy"}])
+    assert "CronCreate" in said and night_beat.MARK in said
+    hook("PreToolUse")
+    assert hook("Stop", background_tasks=[HELPER, TIMER], session_crons=[]) == ""  # schedules can be switched off
+    opened()
+    hook("PreToolUse", command=f"{SCRIPT} continue")
+    assert "CronCreate" in call("continue")[1]
+    assert "CronCreate" in hook("Stop", background_tasks=[HELPER, TIMER], session_crons=[])
+
+
+def test_a_heartbeat_that_is_no_longer_needed_is_removed(repo, hook, call):
+    """Claude Code brings schedules back when a session is opened again, and then no hook stops them."""
+    assert "`CronDelete`" in night_beat.JOB["prompt"]
+    hook("PreToolUse")
+    opened()
+    assert "limits of the night are off" in call("next")[2]
+    assert "`CronDelete`" in call("stop")[1]
+    assert "is stopped" in call("next")[2]
+
+
+def test_only_the_heartbeat_is_scheduled_at_night(hook):
+    assert hook("PreToolUse", tool_name="CronCreate", tool_input=night_beat.JOB) == ""
+    assert "only the heartbeat" in hook("PreToolUse", tool_name="CronCreate", tool_input={"cron": "* * * * *", "prompt": "push it"})
+
+
 # --- before the night --------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("value", "warned"), [(False, True), (True, False), (None, False)])
-def test_start_warns_when_claude_code_would_not_go_on_after_a_limit(ready, call, tmp_path, monkeypatch, value, warned):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    (tmp_path / "settings.json").write_text(json.dumps({} if value is None else {"autoContinueAtUsageLimit": value}))
+@pytest.mark.parametrize("off", [True, False])
+def test_start_asks_for_the_heartbeat_and_warns_when_schedules_are_off(ready, call, monkeypatch, off):
+    monkeypatch.delenv("CLAUDE_CODE_DISABLE_CRON", raising=False)
+    if off:
+        monkeypatch.setenv("CLAUDE_CODE_DISABLE_CRON", "1")
     code, out, _ = call("start")
-    assert code == 0 and ("Continue automatically at usage limit" in out) == warned
+    assert code == 0 and json.dumps(night_beat.JOB) in out and ("warning: CLAUDE_CODE_DISABLE_CRON" in out) == off

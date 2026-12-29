@@ -7,13 +7,14 @@ Usage, from anywhere in the project:
     autopilot.py discard                remove a planned run, unless its worktree holds work
     autopilot.py start                  start the planned run; only in its worktree, and only when night_hook.py answers
     autopilot.py continue               go on with a running run after its session was closed; in the night worktree
-    autopilot.py finish REF [--message TEXT]    commit a ticket, only with proof; in the night worktree
+    autopilot.py finish REF [--message TEXT] [--summary TEXT] [--as fix|new|care]    commit a ticket, only with proof; in the night worktree
     autopilot.py park REF --question TEXT       set a ticket aside with its work on a branch; in the night worktree
     autopilot.py next                   begin the next ticket or end the run when it is time, and print the next step
     autopilot.py timer [--minutes N]    for the background: wait, then say what to do about a helper that still works
-    autopilot.py note choice|untested|found TEXT    keep something for the morning report
+    autopilot.py note choice|untested|found|weak|todo|try|summary TEXT [--more TEXT] [--run COMMAND] [--top]    keep something for the morning
+    autopilot.py picture FILE --caption TEXT    keep a screenshot for the morning page
     autopilot.py stop [--reason TEXT]   stop the running one, from any session; deletes nothing
-    autopilot.py report                 the morning report of the newest run that was started, also after a crash
+    autopilot.py report                 the morning page of the newest run that was started, also after a crash
 
 A run is `.firstwright/autopilot/<date>/` in the main checkout: `run.json`, which only this script writes,
 `reviews.jsonl`, which only the helper hooks write (night_reviews.py), `notes.jsonl` for the morning report,
@@ -37,9 +38,10 @@ import autopilot_report
 import conffile
 import fleet
 import fwlib
+import night_beat
+import night_data
 import night_session
 import settings
-import slotlib
 import worktree_setup
 from autopilot_plan import GROUPS, Refused, one_line, read_plan, ticket_text
 from autopilot_run import (
@@ -56,7 +58,11 @@ from autopilot_run import (
 )
 
 SIGN_AGE = 60  # seconds
-AT_NIGHT = {"finish", "park", "next", "timer", "note"}  # only in a session with the night's limits
+AT_NIGHT = {"finish", "park", "next", "timer", "note", "picture"}  # only in a session with the night's limits
+ASK_FIRST = (
+    "Ask the user: point it to a local one in the night worktree, or, when it holds only test data or nothing at night uses it, "
+    "list it with these words under `allowed_data` in the plan, and save the plan again"
+)
 GUARD_OFF = "the setting `guard` is not `enforce`, so helpers would only be warned. The user sets it to `enforce`, never the session"
 
 
@@ -75,7 +81,7 @@ def save(project, file):
     run = {
         "id": run_id, "state": "planned", "saved": time.time(), "base": base, "branch": f"night/{run_id}",
         "stop_at": plan.get("stop_at") or settings.effective("autopilot")[0].value,
-        "checks": plan["checks"], "packages": plan["packages"], "order": [t["ref"] for t in plan["tickets"]],
+        "checks": plan["checks"], "packages": plan["packages"], "allowed_data": plan.get("allowed_data", []), "order": [t["ref"] for t in plan["tickets"]],
         "tickets": [{**ticket, "state": "waiting"} for ticket in plan["tickets"]], "later": plan["later"],
         "worktree": earlier.get("worktree") if earlier else None, "checked": None,
     }
@@ -139,11 +145,21 @@ def prepare(project, run):
     return tree
 
 
+def empty_folders(tree):
+    """The folders that are a repository of their own. A worktree has them empty, so nothing in them can be built at night."""
+    listed = (row.partition("\t") for row in git(tree, "ls-files", "--stage", "-z").split("\0"))
+    return [path for mode, _, path in listed if mode.startswith("160000 ") and not (tree / path / ".git").exists()]
+
+
 def check(project):
     run = project.in_state("planned")
     run["checked"] = None
     project.store(run)
     tree = prepare(project, run)
+    if empty := empty_folders(tree):
+        print(f"note: {', '.join(empty)} is a git repository of its own and empty in the night worktree, so no ticket can change anything there tonight")
+    if wrong := night_data.wrong(run, tree, ASK_FIRST):
+        raise Refused(*wrong)
     results = run_checks(tree, run["checks"])
     run["checked"] = {"commit": tip(tree, "HEAD"), "results": results}
     project.store(run)
@@ -169,6 +185,8 @@ def show(project, as_json):
     print(f"Branch: {run['branch']}, from commit {run['base'][:10]}")
     print(f"Stop time: {run['stop_at']}")
     print(f"New packages allowed: {one_line(', '.join(run['packages'])) or 'none'}")
+    if run.get("allowed_data"):
+        print(f"Data on other computers that the user allows tonight: {one_line(', '.join(run['allowed_data']))}")
     print("\nTickets, in this order:")
     for number, ticket in enumerate(run["tickets"], 1):
         state = "" if run["state"] == "planned" else f" ({ticket_state(ticket)})"
@@ -242,6 +260,7 @@ def why_not(project, run, now, ends):
         yield f"{tree} is not at the commit {base[:10]} that this plan starts from"
     elif changed := git(tree, "status", "--porcelain", "--untracked-files=normal"):
         yield f"{tree} has changes: {changed}"
+    yield from night_data.wrong(run, tree, ASK_FIRST)
     if ends - now < SHORTEST:
         yield f"the stop time {run['stop_at']} is less than 30 minutes away"
     settings.load_options(session=os.environ.get("CLAUDE_CODE_SESSION_ID"))  # only hooks get the plugin options
@@ -271,8 +290,9 @@ def start(project):
         print("warning: this computer cannot be kept awake from here, so the user turns off its sleep for the night")
     elif on_battery():
         print("warning: this Mac runs on battery. Plug it in, and leave the lid open")
-    if fwlib._read_json(slotlib.claude_config_dir() / "settings.json").get("autoContinueAtUsageLimit") is False:
-        print("warning: Claude Code does not go on by itself after a usage limit. The user turns on \"Continue automatically at usage limit\" in `/config`")
+    if os.environ.get("CLAUDE_CODE_DISABLE_CRON"):
+        print("warning: CLAUDE_CODE_DISABLE_CRON switches off schedules, so nothing wakes this session after a usage limit. The user removes it and starts a new session")
+    print(f"now {night_beat.ASK}")
     os.environ["CLAUDE_PROJECT_DIR"] = str(project.main)  # a fleet.conf that is not in git is only there
     crew = fleet.load()
     if elsewhere := [name for role, name in fleet.names().items() if fleet.outside(crew, role)]:
@@ -290,6 +310,7 @@ def go_on(project):
             f"another session was at work on this run {round((now - last) / 60)} minutes ago, and two must not build at once. "
             f"The user opens that one again (`claude --resume {run['session']}`), or waits until it has been silent for 45 minutes"
         )
+    reasons += night_data.wrong(run, project.tree(run["id"]), "Point it to a local one in the night worktree")
     settings.load_options(session=session)  # only hooks get the plugin options
     if fwlib.option("guard") != "enforce":
         reasons.append(GUARD_OFF)
@@ -298,11 +319,13 @@ def go_on(project):
     if reasons:
         raise Refused(*reasons)
     let_sleep(run.get("awake"))
-    run = {**run, "session": session, "awake": keep_awake(int(run["ends"] - now)) if run["ends"] > now else None}
+    replaced = [old for old in dict.fromkeys([*run.get("replaced", ()), run["session"]]) if old != session]
+    run = {**run, "session": session, "replaced": replaced, "awake": keep_awake(int(run["ends"] - now)) if run["ends"] > now else None}
     project.store(run)
     night_session.came_back(project, run, last)
     (project.runs / run["id"] / "stops.json").unlink(missing_ok=True)
     print(f"continued: the run {run['id']}, until {run['stop_at']}. Helpers and the timer of the closed session are gone, so start new ones when `next` asks for them")
+    print(f"now {night_beat.ASK}, unless `CronList` shows that it is still there")
     return 0
 
 
@@ -326,6 +349,7 @@ def stop(project, reason):
     project.store(run)
     let_sleep(run.get("awake"))
     print(f"stopped: the run {run['id']}. Its work stays on {run.get('branch')}")
+    print("In the session that built it: end the timer and every helper that still runs with `TaskStop`, and the heartbeat with `CronDelete`")
     report, wrong = autopilot_report.close(project, run)
     if wrong:
         print(f"note: something about the report failed: {'; '.join(wrong)}. `/firstwright:autopilot report` tries again")
@@ -352,11 +376,19 @@ def main(argv=None):
     timer = sub.add_parser("timer", help="wait in the background for a helper that may hang")
     timer.add_argument("--minutes", type=int, default=20)
     note = sub.add_parser("note", help="keep something for the morning report")
-    note.add_argument("kind", choices=("choice", "untested", "found"))
-    note.add_argument("text")
+    note.add_argument("kind", choices=("choice", "untested", "found", "weak", "todo", "try", "summary"))
+    note.add_argument("text", help="one short sentence without technical words")
+    note.add_argument("--more", default="", help="one more sentence: why, or what happens otherwise")
+    note.add_argument("--run", default="", help="the command that the user runs, for todo")
+    note.add_argument("--top", action="store_true", help="important enough to see at one glance")
+    picture = sub.add_parser("picture", help="keep a screenshot of the current ticket for the morning page")
+    picture.add_argument("file")
+    picture.add_argument("--caption", required=True, help="what it shows, in a few words")
     finish = sub.add_parser("finish", help="commit a ticket when everything proves that it is done")
     finish.add_argument("ref", help="the ticket")
     finish.add_argument("--message", default="", help="the commit message; otherwise the ticket's title")
+    finish.add_argument("--summary", default="", help="for the user: what is better now, in one short sentence")
+    finish.add_argument("--as", dest="kind", default="", choices=("fix", "new", "care"), help="a fixed bug, something new, or clean-up")
     park = sub.add_parser("park", help="set a ticket aside and keep its work on a branch")
     park.add_argument("ref", help="the ticket")
     park.add_argument("--question", required=True, help="what the user has to answer")
@@ -376,7 +408,7 @@ def main(argv=None):
         if args.cmd == "report":
             return autopilot_report.report(project)
         if args.cmd == "finish":
-            return autopilot_finish.finish(project, args.ref, args.message)
+            return autopilot_finish.finish(project, args.ref, args.message, args.summary, args.kind)
         if args.cmd == "park":
             return autopilot_finish.park(project, args.ref, args.question)
         if args.cmd == "next":
@@ -384,7 +416,9 @@ def main(argv=None):
         if args.cmd == "timer":
             return autopilot_next.timer(project, args.minutes)
         if args.cmd == "note":
-            return autopilot_next.note(project, args.kind, args.text)
+            return autopilot_next.note(project, args.kind, args.text, args.more, args.run, args.top)
+        if args.cmd == "picture":
+            return autopilot_next.picture(project, args.file, args.caption)
         if args.cmd == "save":
             return save(project, args.file)
         if args.cmd == "show":

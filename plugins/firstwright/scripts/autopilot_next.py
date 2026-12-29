@@ -24,6 +24,7 @@ from autopilot_run import SHORTEST, current, let_sleep, run_checks, tree_now
 
 LONGEST = 2 * 3600  # seconds for one ticket
 POLL = 20  # seconds between two looks of the timer
+ASLEEP = 60  # seconds more than that: the computer slept
 SURGEON, SECURITY = "surgeon-reviewer", "security-reviewer"
 BROKEN = "the project's own checks fail on the last finished commit"
 
@@ -141,12 +142,14 @@ def work(project, run, ticket, state, reasons, reviews, fix_round):
     added = night_packages.added_packages(tree, last, state)
     looked = any(review["role"] == SECURITY for review in reviews)
     if said.get(SURGEON) and (said.get(SECURITY) or not (added or looked)):
-        return f"the review of exactly these files is good. If something about it is not covered by any check, keep that for the morning with {command('note untested')}. Change no file, and run {command(f'finish {ref}')} with `--message` in the project's commit style. It runs all checks, so give it a timeout of 10 minutes or run it in the background."
+        return f"the review of exactly these files is good. If something about it is not covered by any check, keep that for the morning with {command('note untested')}. Change no file, and run {command(f'finish {ref}')} with `--message` in the project's commit style, `--summary` with one short sentence for the user about what is better now, without technical words, and `--as fix`, `new` or `care`. It runs all checks, so give it a timeout of 10 minutes or run it in the background."
     security = "the change touches logins, permissions, payments, secrets, webhooks or packages"
     if added or looked:
         security = f"the change adds {one_line(', '.join(added))}" if added else "it already reviewed this ticket, and only a `PASS` for exactly these files counts"
     return (
         f"there is work that no reviewer has approved as it is now. {busy}read the last helper's report and the diff (`git diff {last[:10]}` and `git status`), and compare them with {brief(project, run, ticket)}. "
+        f"If it changes what a user sees, open it in a browser and look at screenshots of each changed view, 360 and 1280 pixels wide, saved outside the project: "
+        f"what looks off, such as uneven alignment, cut text or an outdated message, is not complete. Keep the best one for the morning page: {command('picture FILE --caption')} with a few words. Without a browser, keep that with {command('note untested')}. "
         f"Complete: start `firstwright:{SURGEON}` with that file and the diff's range{', and also' if added or looked else '; also'} `firstwright:{SECURITY}`{', because' if added or looked else ' when'} {security}. "
         f"Tell a reviewer that `finish` runs all checks itself, and that only a plain last line `VERDICT: SHIP` (`VERDICT: PASS` for security) counts, without a condition. "
         f"From then until `finish`, change nothing: a review counts only for exactly these files. Not complete: start a `firstwright:fullstack-developer` for the rest. {waiting()}."
@@ -170,6 +173,22 @@ def signature(project, run):
     return " ".join([tree_now(project.tree(run["id"])), *tickets, *reviews])
 
 
+def last_words(project, run, reason):
+    """Asks once for the summary of the night, before the run ends, or "" when there is one or nothing to sum up."""
+    done = [t for t in run["tickets"] if t["state"] == "finished"]
+    notes = night_reviews.lines(project.runs / run["id"] / "notes.jsonl")
+    if not done or run.get("summed") or any(note.get("kind") == "summary" for note in notes):
+        return ""
+    project.store({**run, "summed": True})
+    facts = [one_line(t.get("summary") or t["title"]) for t in done] + [f"not good yet: {one_line(note['text'])}" for note in notes if note.get("kind") == "weak" and note.get("text")]
+    return (
+        f"Autopilot: the run can end, because {reason}. One step is left: the summary that the user reads first in the morning. Run {command('note summary HEADLINE --more STORY')}, both in plain words, as for somebody who does not read code. "
+        "The headline is one short sentence with the best of the night, such as \"Your tasks are private now, and they have due dates.\" "
+        "The story is two to four short sentences: what was wrong or missing before and what is better now, the most important first, and at the end what is not good yet. The page shows each sentence as a point of its own, so each one has to make sense alone. Repeat no headline, and claim nothing that is not in these facts: "
+        f"{'; '.join(facts)}. Then run {command('next')}."
+    )
+
+
 def end(project, run, reason):
     """Store the run as `ended`, and let the computer sleep again. Returns what the session tells the user now."""
     run = project.latest()  # the user may have stopped it meanwhile
@@ -178,12 +197,18 @@ def end(project, run, reason):
         project.store(run)
         let_sleep(run.get("awake"))
     report, wrong = autopilot_report.close(project, run)
-    over = f"Autopilot: the run {run['id']} is over. First end the timer and every helper that still runs with `TaskStop`, so nothing wakes you for nothing. "
+    over = f"Autopilot: the run {run['id']} is over. First end the timer and every helper that still runs with `TaskStop`, and the heartbeat with `CronDelete`, so nothing wakes you for nothing. "
     if wrong:
         over += f"Something about its report failed: {'; '.join(wrong)}. `/firstwright:autopilot report` tries again. "
     if not report:
         return f"{over}Tell the user this, and end the turn."
-    return f"{over}Tell the user this report, in the same order and in plain words, and then end the turn:\n\n{report}"
+    import autopilot_page
+
+    autopilot_page.show(project, autopilot_page.file_of(project, run))
+    return (
+        f"{over}The page of the morning is made, and opens in the user's browser. Say only this in the chat, and then end the turn; every detail is in `{autopilot_report.file_of(project, run)}`, for when they ask:"
+        f"\n\n{autopilot_page.brief(project, run, time.time())}\n\nThis session is still in auto mode; `shift+tab` switches it."
+    )
 
 
 # --- the commands ------------------------------------------------------------------
@@ -212,7 +237,7 @@ def next_step(project):
         autopilot_board.tell(project, ref, "in_progress")
         step = decide(project, run, now)
     keep_refused(project, run, step)
-    print(end(project, run, step.reason) if step.kind == "over" else step.text)
+    print((last_words(project, run, step.reason) or end(project, run, step.reason)) if step.kind == "over" else step.text)
     return 0
 
 
@@ -238,9 +263,13 @@ def timer(project, minutes):
     run, start = project.in_state("running"), time.time()
     ticket, before = current(run) or {}, files_now(project, run)
     ref, limit = ticket.get("ref"), min(run["ends"], time_is_up(project, run, ticket) if ticket else run["ends"])
-    until = min(start + minutes * 60, limit)
+    until, alive = min(start + minutes * 60, limit), start
     while (now := time.time()) < until:
         time.sleep(min(POLL, until - now))
+        if ref and time.time() - now > POLL + ASLEEP:
+            night_session.pause(project, run, now, time.time(), ref)
+            limit = min(run["ends"], time_is_up(project, run, ticket))
+            until, alive = min(until + time.time() - now, limit), time.time()
         latest = project.latest()
         passed = f"{round((time.time() - start) / 60)} minutes passed"
         if not latest or latest["id"] != run["id"] or latest["state"] != "running":
@@ -248,6 +277,13 @@ def timer(project, minutes):
             return 0
         if (current(latest) or {}).get("ref") != ref:
             print(f"Autopilot timer: {passed}, and {ref or 'no ticket'} is no longer the current ticket, so this timer ends. Go on with your current step; when you wait for a helper, see that a timer runs: {command('timer')}.")
+            return 0
+        if (wrote := night_session.helper_wrote(project, run)) and time.time() - max(wrote, alive) > night_session.SILENT:
+            print(
+                f"Autopilot timer: {passed}, and no helper wrote anything for {round((time.time() - max(wrote, alive)) / 60)} minutes. One that is still at work hangs, such as after the internet was gone: "
+                f"end it with `TaskStop`, and start a fresh one with the same brief; what it built is still there. Then start this timer again with `run_in_background` ({command('timer')}), and end the turn. "
+                f"No helper at work: run {command('next')}."
+            )
             return 0
     after = files_now(project, run)
     changed = not before or before != after
@@ -268,15 +304,33 @@ def timer(project, minutes):
     return 0
 
 
-def note(project, kind, text):
+def picture(project, file, caption):
+    """`autopilot.py picture`: keep a screenshot of the current ticket for the morning page."""
+    import autopilot_page
+
+    run = project.in_state("running")
+    ticket = current(run)
+    if not ticket:
+        raise Refused("no ticket is being built, and a picture belongs to one")
+    line = {"time": time.time(), **autopilot_page.keep_picture(project, run, ticket["ref"], file, caption)}
+    write_note(project, run, line)
+    print(f"kept for the morning: {line['text']}")
+    return 0
+
+
+def write_note(project, run, line):
+    with open(project.runs / run["id"] / "notes.jsonl", "a", encoding="utf-8") as file:
+        file.write(json.dumps(line) + "\n")
+
+
+def note(project, kind, text, more="", run_this="", top=False):
     """`autopilot.py note`: keep something for the morning report."""
     run = project.in_state("running")
     ref = (current(run) or {}).get("ref")
     text = text.strip().removeprefix(f"{ref}:").strip()  # the report puts the ticket in front
     if not text:
         raise Refused("the note is empty")
-    line = {"time": time.time(), "kind": kind, "text": text, "ticket": ref}
-    with open(project.runs / run["id"] / "notes.jsonl", "a", encoding="utf-8") as file:
-        file.write(json.dumps(line) + "\n")
+    extra = {"more": one_line(more), "run": run_this.strip(), "top": top}
+    write_note(project, run, {"time": time.time(), "kind": kind, "text": one_line(text), "ticket": ref, **{key: value for key, value in extra.items() if value}})
     print(f"noted for the morning: {one_line(text)}")
     return 0

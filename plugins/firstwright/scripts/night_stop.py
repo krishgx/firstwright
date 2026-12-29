@@ -39,7 +39,7 @@ def next_step(project, run, running):
         return ""
     step = autopilot_next.decide(project, run, time.time())
     if step.kind == "over":
-        return autopilot_next.end(project, run, step.reason)
+        return autopilot_next.last_words(project, run, step.reason) or autopilot_next.end(project, run, step.reason)
     number = count(project, run)
     if number >= MOST:
         return autopilot_next.end(project, run, "three stops without any progress")

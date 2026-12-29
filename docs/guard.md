@@ -35,10 +35,12 @@ In Claude Code, the two reviewers also have no edit tool at all, so the guard mo
 - **It is not a sandbox.**
   firstwright trusts the repository you run it in.
   The guard reads commands before they run, but it cannot see what a script does once it has started.
-  It also does not know every deploy tool: `npm run deploy`, `aws` and `gcloud` are not blocked.
+  By day it also does not know every deploy tool: `npm run deploy`, `aws` and `gcloud` are not blocked.
   For untrusted repositories or hostile prompts, use your tool's own sandbox and permission controls, such as `/sandbox` in Claude Code or `--sandbox` in Codex and Antigravity.
 - **It does not limit the main session.**
   The policy tells the main session to ask before it commits, pushes, merges or deploys, but no hook enforces that.
+  During an [autopilot](autopilot.md) night it does get limits, much like a developer's.
+  The night also has stricter rules for the main session and its helpers alike: no deploy scripts, no sending of data, no databases on other computers, no packages that you did not approve.
 - **It does not touch other agents.**
   Agents that are not firstwright's run as before.
 

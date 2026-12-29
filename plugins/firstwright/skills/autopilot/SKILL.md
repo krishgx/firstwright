@@ -9,6 +9,7 @@ hooks:
         - type: command
           command: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/night_hook.py" || exit 2
           timeout: 10
+          onFailure: block
   Stop:
     - hooks:
         - type: command
@@ -51,6 +52,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/settings.py" show --data-dir "${CLAUDE_PL
 Both lists leave out open tickets that still wait for another one.
 Look at the other tickets of the same milestones too (`show REF`, or the ticket files with `none`): one that waits only for candidates of tonight is a candidate itself.
 
+Read each candidate in full, with its notes: what the user decided there is decided, and is not asked again.
 Then read the open handoff notes in the main checkout's `.firstwright/handoffs/branches/`, and the code that each candidate touches.
 Done when you have a list of candidates, and for each one the files it touches and the command that would prove it.
 
@@ -86,22 +88,26 @@ Write the plan as JSON to the session scratchpad or the system temp folder:
   "stop_at": "07:00",
   "checks": ["the project's test command", "its lint command"],
   "packages": [],
+  "allowed_data": [],
   "tickets": [{
     "ref": "M1-2", "title": "...", "goal": "...", "proof": ["what shows that it works"], "leave_alone": [],
     "answers": [{"question": "...", "answer": "..."}], "may_change": [], "needs": ["M1-1"]
   }],
-  "later": [{"ref": "M1-3", "title": "...", "group": "decision", "reason": "..."}]
+  "later": [{"ref": "M1-3", "title": "...", "group": "decision", "reason": "...", "question": "..."}]
 }
 ```
 
 - List the tickets by priority; the script puts needed ones first.
 - `checks` are the project's own commands, from its instructions, manifest or CI.
   Night commits do not run the project's commit hooks, so list here what those check.
+- `allowed_data` names settings that lead to data on another computer and that the user allows tonight, in the words of `check`, such as `DATABASE_URL in .env`.
+  Leave it empty until `check` has named one and the user has answered.
 - `may_change` names the existing tests, CI files and check settings that the ticket has to change, relative to the project.
   Adding new tests to an existing file needs no entry; changing or removing a test that is there does.
 - `needs` names tickets of this plan only.
   A ticket that waits for unfinished work outside the plan goes to `later`.
 - `group` is `decision` or `not_tonight`.
+  A `decision` also needs `question`: what the user has to decide, as one question that they can answer without reading code, such as "How should people hear about a due task?"
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" save FILE
@@ -110,7 +116,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" check
 
 If `save` refuses, nothing was saved: correct every mistake it lists and run it again.
 Pass on its note about uncommitted changes.
+When `check` notes a folder that is empty in the night worktree, move the tickets that need it to `later`, save again, and tell the user why.
 `check` can take as long as the project's checks do, so give it a long timeout or run it in the background.
+If it refuses because a setting leads to data on another computer, ask the user for each one: use a local one tonight, or is it only test data, or not used by the checks and tickets?
+Never read or repeat the value, and never decide this yourself.
 If a check fails, show its output and stop: the night cannot start on a broken project.
 When it names `discard`, run `autopilot.py discard`, then `save` and `check` again; if `discard` refuses, tell the user what it found and stop.
 Done when `check` exits with 0.
@@ -146,7 +155,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" start
 
 If it refuses, give the user every reason and end.
 Never switch the permission mode yourself, and never write the run's files by hand.
-If it starts, pass on its warnings, say in one line that the night has begun, and go on with step 8 in the same turn.
+If it starts, call `CronCreate` with exactly the values it prints.
+This heartbeat wakes the session after a usage limit; a hook stops it for free while the night is at work.
+If `CronCreate` does not work, tell the user that a usage limit can end the night, and go on.
+Then pass on the script's warnings, say in one line that the night has begun, and go on with step 8 in the same turn.
 
 ## 8. Build, one ticket at a time
 
@@ -156,7 +168,7 @@ The script knows the state of the night, so ask it for every next step, and do e
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" next
 ```
 
-Repeat until it says that the run is over; then give the user its report and end.
+Repeat until it says that the run is over; then say what it tells you and end.
 A hook gives you the same step when you end your turn too early.
 
 - **Helpers**: only `firstwright:` ones, in the background, without `isolation`.
@@ -168,9 +180,10 @@ A hook gives you the same step when you end your turn too early.
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" timer
   ```
 
-- **Review**: check the helper's diff yourself first.
+- **Review**: check the helper's diff yourself first, and look at screenshots of every view it changed, narrow and wide.
   From the start of a review until `finish`, change nothing: the review counts only for exactly the reviewed files.
-- **Finish**: `autopilot.py finish REF --message "..."` in the project's commit style.
+- **Finish**: `autopilot.py finish REF --message "..." --summary "..." --as fix|new|care`, with the message in the project's commit style.
+  The summary is the ticket's line on the morning page: what is better for the people who use it, such as "Strangers no longer see who is in a project".
   It runs all checks, so give it a timeout of 10 minutes, or run it in the background when they take longer.
   When it refuses, do what it says; never work around it.
 - **Park**: `autopilot.py park REF --question "..."` with one question that the user can answer without reading code.
@@ -186,9 +199,22 @@ A question that comes up at night:
 | Small and easy to undo | Follow `taste.md` and the project's style, and run `autopilot.py note choice "..."` |
 | Bigger, or the plan is wrong | Park the ticket |
 
-Also note what the morning report needs: `note untested "..."` for what no check covered, and `note found "..."` for other useful work, which you do not build.
+The user reads the morning page half awake, so write each note as one short plain sentence, and put the reason into `--more`:
 
-A usage limit only makes a pause: Claude Code goes on by itself when it resets, and the script does not count that time for the ticket.
+| Command | For |
+|---|---|
+| `note choice` | what you decided for them |
+| `note todo ... --run "COMMAND"` | what they have to do by hand, such as a step on the live system |
+| `note try` | what they should look at or try themselves |
+| `note weak` | a finished ticket that is not good in every case that it names |
+| `note untested` | what no check covered |
+| `note found` | other useful work, which you do not build |
+| `picture FILE --caption "..."` | the best screenshot of a changed view |
+| `note summary "HEADLINE" --more "STORY"` | the whole night in a few plain sentences; `next` asks for it at the end |
+
+Add `--top` to a choice or a finding that they would want to know today, at most three of each in a night.
+
+A usage limit only makes a pause: the heartbeat wakes the session when it resets, and the script does not count that time for the ticket.
 The limits of the night stay on after the run, until the user writes in this session.
 
 ### Continue a night
@@ -204,7 +230,7 @@ Calling this command brings the limits back.
    ```
 
 If it refuses, give the user every reason and end.
-If it continues, go on with step 8 in the same turn; no helper of before is still at work.
+If it continues, see that the heartbeat it prints is scheduled, and go on with step 8 in the same turn; no helper of before is still at work.
 
 ## 9. The morning
 
@@ -212,18 +238,24 @@ If it continues, go on with step 8 in the same turn; no helper of before is stil
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" report
 ```
 
-Give the user the report in its own order and in plain words; leave out nothing that waits for their answer.
+It opens the morning page in the user's browser, and prints the short version for the chat.
+Give the user that short version as it is, with the path of the page.
+Read the long version yourself, at the path it names, and use it for their questions.
 A run that is still on in another session goes on: end here.
 When it broke off, offer to close it with `stop`.
 
 Then ask with `AskUserQuestion` what happens with the finished work, and do only what the user picks:
 
-- **Merge it**: leave the night worktree with `ExitWorktree` and keep it, if this session is in it.
+- **Merge it**: leave the night worktree first.
   In the user's checkout, on the branch the user works on, run `git merge` with the night branch; it keeps one commit for each ticket.
   Uncommitted changes there or a conflict: stop, and show the user what is in the way.
+  Changed ticket files of the tracker are the night's own notes and no obstacle; name them, so that the user can commit them.
   Then run the project's checks there.
-- **Ask for changes**: build them as by day, on the night branch.
+- **Ask for changes**: build them as by day, on the night branch in its worktree.
 - **Leave it**: the branch stays as it is.
+
+Whatever the user picks, end in the user's checkout: when nothing is left to do in the night worktree, leave it with `ExitWorktree` and keep it, if this session is in it.
+Then say in one line that this is done, and that the session is still in auto mode, which `shift+tab` switches.
 
 Ask the open questions of the tickets that were set aside, and write the answers on the tickets, so that the next night can build them.
 Their work stays on its branches.

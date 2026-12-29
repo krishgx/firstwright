@@ -37,6 +37,7 @@ SAMPLE_PAYLOADS = {
         "agent_id": "a1",
         "agent_type": "firstwright:fullstack-developer",
     },
+    "PermissionRequest": {"session_id": "s1", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}},
     "SubagentStop": {
         "session_id": "s1",
         "hook_event_name": "SubagentStop",
@@ -118,6 +119,7 @@ def test_hooks_json_registers_every_planned_script():
         ("SubagentStop", None, "subagent_stop.py"),
         ("PreToolUse", edit_matcher, "guard.py"),
         ("PreToolUse", "Agent", "agent_model.py"),
+        ("PermissionRequest", None, "night_ask.py"),
     }
 
 

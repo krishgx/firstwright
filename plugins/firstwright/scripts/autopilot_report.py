@@ -176,15 +176,19 @@ def text(project, run, now):
     broke = broke_off(project, run, now)
     on = run["state"] == "running" and not broke
     tickets, reviews = run["tickets"], night_reviews.read(project.reviews(run), 0)
-    noted = {"choice": [], "untested": [], "found": []}
+    noted = {"choice": [], "untested": [], "found": [], "weak": [], "todo": [], "try": [], "summary": []}
     for note in night_reviews.lines(project.runs / run["id"] / "notes.jsonl"):
-        if note.get("kind") in ("choice", "untested", "found") and isinstance(note.get("text"), str):
-            noted[note["kind"]].append(f"- {note['ticket']}: {one_line(note['text'])}" if note.get("ticket") else f"- {one_line(note['text'])}")
+        if note.get("kind") in noted and isinstance(note.get("text"), str):
+            said = " ".join(filter(None, (one_line(note["text"]), note.get("more"), f"`{note['run']}`" if note.get("run") else "")))
+            noted[note["kind"]].append(f"- {note['ticket']}: {said}" if note.get("ticket") else f"- {said}")
+    summary = [line[line.index("- ") + 2:] for line in noted["summary"][-1:]]
     done = [finished(project, ticket, reviews) for ticket in tickets if ticket["state"] == "finished"]
     parts = {
         "Finished": done,
         "Decided for you": noted["choice"],
         "Waits for your answer": answers(project, run),
+        "For you to do": noted["todo"] + noted["try"],
+        "Weak results": noted["weak"],
         "Not finished": unfinished(project, run, on),
         "Not tested": noted["untested"] or (["Nothing was noted."] if done else []),
         "Other work noticed": noted["found"],
@@ -196,6 +200,7 @@ def text(project, run, now):
     return "\n\n".join([
         f"# Night of {day.tm_mday} {time.strftime('%B %Y', day)}{number}",
         f"{first}{numbers(run, on)}.",
+        *summary,
         *(f"## {title}\n\n" + "\n".join(lines) for title, lines in parts.items() if lines),
         result(project, run, broke),
     ]) + "\n"
@@ -241,7 +246,12 @@ def close(project, run):
             if ticket["state"] == "building":  # else no later plan would find it
                 autopilot_board.tell(project, ticket["ref"], "todo", f"Autopilot: not finished when the night ended. {work_of(project, run, ticket)}")
 
-    for step in (unread, lambda: complete(project, run), write, free):
+    def picture_page():  # last, because the ones before it matter more
+        import autopilot_page
+
+        fwlib.write_atomic(autopilot_page.file_of(project, run), autopilot_page.page(autopilot_page.look(project, project.again(run), time.time())))
+
+    for step in (unread, lambda: complete(project, run), write, free, picture_page):
         try:
             step()
         except Exception as exc:  # noqa: BLE001
@@ -250,7 +260,7 @@ def close(project, run):
 
 
 def report(project):
-    """`autopilot.py report`: print the report of the newest run that was started, and keep it in its folder."""
+    """`autopilot.py report`: write the page and the long version of the newest run that was started, open the page, and print the short one."""
     run, now = project.latest(started=True), time.time()
     if not run:
         raise Refused("no night was started yet, so there is no report")
@@ -259,9 +269,13 @@ def report(project):
             complete(project, run)
         except (Refused, OSError) as exc:
             print(f"note: the night branch could not be completed: {one_line(exc)}")
-    said = text(project, run, now)
-    print(said)
-    fwlib.write_atomic(file_of(project, run), said)
+    import autopilot_page
+
+    fwlib.write_atomic(file_of(project, run), text(project, run, now))
+    fwlib.write_atomic(autopilot_page.file_of(project, run), autopilot_page.page(autopilot_page.look(project, run, now)))
+    print(f"{autopilot_page.brief(project, run, now)}\nEvery detail: {file_of(project, run)}")
+    if run["state"] != "running" or broke_off(project, run, now):
+        autopilot_page.show(project, autopilot_page.file_of(project, run))
     if run["state"] != "running" or broke_off(project, run, now):  # else nobody would hear how the night ended
         fwlib.write_atomic(project.report_read(run), "")
     return 0
@@ -271,12 +285,15 @@ def opened_again(folder, session):
     """The line when the session of a running night was closed and opened again, or None. Its limits are gone then."""
     project = Project(folder)
     run = project.latest(started=True)
-    if not run or run["state"] != "running" or run["session"] != session:
+    if not run or run["session"] != session:
         return None
-    night_session.closed(project, run)
+    night_session.closed(project, run)  # also after its end, else the limits for helpers would stay
+    if run["state"] != "running":
+        return None
     return (
         f"firstwright: the autopilot run {run['id']} of this session is still on, but closing the session switched off its limits and its helpers. "
-        f"Type {night_session.GO_ON} to go on with it, or {STOP} to end it. Until then, do no work on it."
+        f"Type {night_session.GO_ON} to go on with it, or {STOP} to end it. Until then, do no work on it. "
+        "If the session is still open in another window, close this one instead: two of them would build at once."
     )
 
 

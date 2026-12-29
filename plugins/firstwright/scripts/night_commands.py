@@ -12,13 +12,32 @@ from typing import Callable, NamedTuple
 from urllib.parse import urlsplit
 
 import guard_core
+import night_data
 
 ASIDE = "go on without it, or set the ticket aside"
 
 REMOTE = {
     "ssh", "scp", "sftp", "osascript", "mail", "sendmail", "aws", "gcloud", "az", "stripe",
-    "nc", "ncat", "telnet", "ftp", "lftp", "rclone", "glab", "hub", "http", "https", "xh", "open", "gsutil",
+    "turso", "pscale", "neonctl", "nc", "ncat", "telnet", "ftp", "lftp", "rclone", "glab", "hub", "http", "https", "xh", "open", "gsutil",
 }
+DATABASES = {
+    "psql", "pgcli", "pg_dump", "pg_dumpall", "pg_restore", "createdb", "dropdb", "createuser", "dropuser", "mysql", "mycli", "mysqladmin", "mysqldump", "mysqlimport",
+    "mariadb", "mariadb-dump", "mongosh", "mongo", "mongodump", "mongorestore", "mongoimport", "redis-cli", "valkey-cli", "sqlcmd", "cqlsh", "clickhouse-client",
+}
+# Options of database programs whose value is no address: SQL, names, passwords and files.
+NOT_A_PLACE = {"-c", "-e", "-Q", "-q", "--command", "--eval", "--execute", "--query", "-U", "--username", "--user", "-p", "--port", "-P", "-a", "--pass", "--password", "-f", "--file"}
+MIGRATES = re.compile(r"\bdb\b|migrat|\bseed|prisma|drizzle|alembic")
+SETS = {"export", "declare", "cross-env", "docker", "docker-compose", "podman"}
+LOCAL_VERBS = {"emulators:", "build", "start", "stop", "types", "gen", "synth", "test", "init"}
+# Programs that send work out: always, or with a word such as `deploy` or `publish`.
+ALWAYS_SENDS = {"ansible-playbook", "semantic-release", "release-it", "gh-pages", "np", "goreleaser", "surge", "zappa", "dpl"}
+CAN_SEND = {"cap", "lerna", "changeset", "twine", "eas", "mvn", "mvnw", "gradle", "gradlew", "sst", "amplify", "fastlane", "eb", "copilot", "chalice", "nx", "turbo", "rake"}
+RUNS_FILES = {"sh", "bash", "zsh", "node", "python", "ruby", "tsx", "ts-node", "deno", "source", "."}
+COMPUTER = {  # they change how the computer runs, or end programs by name
+    "shutdown", "reboot", "halt", "poweroff", "launchctl", "crontab", "systemctl", "defaults", "diskutil", "networksetup", "scutil", "pmset", "softwareupdate",
+    "killall", "pkill", "dscl", "csrutil", "spctl", "tccutil", "security", "passwd", "visudo",
+}
+LOOKS = {"-l", "list", "print", "status", "read", "-g", "info"}
 OTHER_HOST = re.compile(r"[^/\\:]{2,}:|rsync://")
 GH_READ = {"list", "view", "status", "diff", "checks", "watch"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -46,7 +65,9 @@ MORE_VALUED = {  # for others these mean something else: `-r` has no value for p
 MORE_INSTALLS ={"bundle": {"add", "update"}, "conda": {"install", "update", "upgrade"}, "mamba": {"install", "update", "upgrade"}}  # guard_core does not know them
 SCRIPTS = {"npm", "pnpm", "yarn", "bun"}
 RUNS = {"run", "run-script", "test", "start", "exec", "x", "dlx"}  # what follows these is not the package manager's own
-SENDS = re.compile(r"(deploy|publish|release)([:_-].*)?")
+SENDS = re.compile(r"(.*[:_])?(deploy|publish|release|ship)([:_-].*)?")
+SENDING_FILE = re.compile(r"(.*[_-])?(deploy|publish|release|ship)([_-](all|app|api|web|site|prod|production|live|staging|beta))?")
+ONLY_CHECKS = re.compile(r"(test|lint|check|e2e|build)[:_-]")  # `npm run test:release` sends nothing
 
 # What fetches a package and runs it. The first group also runs a program that is already installed.
 LOCAL_FIRST = {"npx", "bunx", "pnpx", "npm exec", "npm x", "bun x"}
@@ -56,9 +77,6 @@ CREATE = {"npm create", "npm init", "pnpm create", "yarn create", "bun create"}
 SOURCE = {"-p", "--package", "--from", "--spec"}  # they name the package when the program is called something else
 FETCH_VALUED = VALUED | SOURCE | {"--with", "-w", "-c", "--call"}
 
-QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.DOTALL)
-BACKTICKS = re.compile(r"(?<!\\)`([^`]*)`")
-
 
 class Night(NamedTuple):
     packages: list
@@ -66,11 +84,6 @@ class Night(NamedTuple):
     tree: str
     write: Callable  # why a file may not be written, or ""
     checks: tuple = ()  # the check commands of the run
-
-
-def spell_out(command):
-    """The command with `...` in double quotes as $(...): a shell runs both, but guard_core reads only the second there."""
-    return QUOTED.sub(lambda match: BACKTICKS.sub(r"$(\1)", match[0]) if match[0][0] == '"' else match[0], command)
 
 
 def options(args, short, long):
@@ -176,7 +189,100 @@ def check_git(args, night):
     return check_folder([value for name, value in found if name == "-C"], night)
 
 
+def check_database(base, args):
+    """A `$NAME` may pass: the start of the night checked where each setting leads, and `check_settings` sees new ones."""
+    places = []
+    for before, word in zip(["", *args], args):
+        if before in NOT_A_PLACE or (before == "-u" and not base.endswith("-cli")):
+            continue
+        if night_data.DATA.match(word):
+            places += night_data.hosts(word)
+        elif before in ("-h", "--host", "--hostname") or (base == "sqlcmd" and before == "-S"):
+            places.append(word)
+        elif word.startswith("--host="):
+            places.append(word.partition("=")[2])
+        elif re.match(r"-h[\w.]", word) and base != "sqlcmd":
+            places.append(word[2:])
+        elif re.match(r"\s*\w+\s*=", word):  # psql "host=db dbname=x"
+            places += re.findall(r"\bhost(?:addr)?\s*=\s*([^\s']+)", word)
+            if re.search(r"\bservice\s*=", word):
+                places.append("a named service")
+    if other := next((place for place in places if "$" not in place and (" " in place or not night_data.is_here(place))), ""):
+        return f"`{base}` would use the database at {other}, and at night only one on this computer may be used. Use a local one, or {ASIDE}"
+    return ""
+
+
+def check_settings(argv, args):
+    """Settings in front of a command, or for `export` and `docker run -e`, that lead to data elsewhere. Elsewhere, as for `grep`, they are only text."""
+    for word in argv if args and program(args[0]) in SETS else argv[: len(argv) - len(args)]:
+        name, equals, value = word.partition("=")
+        if not equals or not re.fullmatch(r"[A-Za-z_]\w*", name):
+            continue
+        if name == "PGSERVICE" or (name == "DOCKER_HOST" and not value.startswith("unix:") and not is_local(value)):
+            return f"{name} leads to another computer, and all work at night happens on this one. Do it without, or {ASIDE}"
+        if place := night_data.leads_to(name, value):
+            return f"{name} would lead to {place}, and at night only data on this computer may be used. Use a local one, or {ASIDE}"
+        if name.endswith("_ENV") and value == "production" and "generate" not in args and any(MIGRATES.search(arg) for arg in args):
+            return f"{name}=production can reach live data. Use the test or development one, or {ASIDE}"
+    return ""
+
+
+def check_env_files(argv, night):
+    """The night worktree has its own `.env`, which was checked. The one of the user's checkout can lead to live data."""
+    for word in argv:
+        path = word.rpartition("=")[2]
+        if "/" in path and night_data.FILE.fullmatch(os.path.basename(path)) and not night_data.EXAMPLE.search(os.path.basename(path)):
+            place = go([path], night)
+            if not is_inside(place, night.tree) and os.path.exists(place):
+                return f"{place} is outside the night worktree and can lead to live data. Use what is in the worktree, or {ASIDE} with what is missing"
+    return ""
+
+
+def check_computer(base, args, outer):
+    if "sudo" in map(os.path.basename, outer) and base not in SYSTEM:
+        return f"`sudo` changes the computer itself, which is never allowed at night. Do it without, or {ASIDE}"
+    if base == "kill" and args[-1:] in (["-1"], ["0"]):
+        return "this ends every program, not only yours. Use the process id of the one that you started"
+    if base in ("pkill", "killall"):
+        return f"`{base}` can end programs of the user. End your own one with `kill` and its process id"
+    looks = not args or not LOOKS.isdisjoint([args[0], *[arg for arg in args if not arg.startswith("-")][:1]])
+    if base in COMPUTER and (not looks or base in ("shutdown", "reboot", "halt", "poweroff")):
+        return f"`{base}` changes how this computer runs, which is never allowed at night. Do it without, or {ASIDE}"
+    return ""
+
+
+def check_sending(argv):
+    """A program that deploys or publishes, also when a package manager, a shell or `python -m` starts it."""
+    base, args = program(argv[0]).removesuffix(".cmd"), argv[1:]
+    if base in SCRIPTS:
+        for words in verbs_of(base, args):
+            inner = words[1:] if words[0] in ("exec", "x", "dlx") else words
+            inner = inner[1:] if inner[:1] == ["--"] else inner
+            if inner and program(inner[0]) not in SCRIPTS and (why := check_sending(inner)):
+                return why
+        return ""
+    if base == "python" and args[:1] == ["-m"]:
+        return check_sending(args[1:]) if args[1:] else ""
+    words = [arg for arg in args if not arg.startswith("-")]
+    if base in guard_core.DEPLOY_CLIS and not (words[:1] or args[:1] or ["help"])[0].startswith(tuple(guard_core.DEPLOY_READ | LOCAL_VERBS)):
+        return sends_out(f"{base} {' '.join(words[:1])}".strip())
+    if base in ALWAYS_SENDS and not {"--dry-run", "--help", "--version", "--check"} & {*args}:
+        return sends_out(base)
+    if base in CAN_SEND and any(SENDS.fullmatch(word) or word in ("submit", "upload") for word in words):
+        return sends_out(base)
+    file = argv[0] if "/" in argv[0] else words[0] if base in RUNS_FILES and words else ""
+    return sends_out(os.path.basename(file)) if SENDING_FILE.fullmatch(os.path.splitext(os.path.basename(file))[0]) else ""
+
+
 def check_docker(base, args):
+    found, rest = leading(args, {"-H", "--host", "-c", "--context", "--config", "-l", "--log-level"})
+    if rest[:1] == ["compose"]:
+        found += leading(rest[1:], {"-H", "--host", "-c", "--context", "-f", "--file", "-p", "--project-name", "--profile", "--env-file"})[0]
+    if other := next((value for name, value in found if name in ("-H", "--host", "-c", "--context") and value not in ("default", "desktop-linux", "") and not value.startswith("unix:")), ""):
+        return f"`{base}` would work on {other}, and all work at night happens on this computer. Use the local one, or {ASIDE}"
+    for at, arg in enumerate(args):
+        if arg in DATABASES and {"exec", "run"} & {*args[:at]} and (why := check_database(arg, args[at + 1:])):
+            return why
     for words in readings(args):
         verbs = {words[0], *(inner[0] for inner in readings(words[1:]) if words[0] in ("compose", "image", "manifest"))}
         if "push" in verbs or ("--push" in words and words[0] in ("build", "buildx", "compose", "image")):
@@ -198,7 +304,7 @@ def check_script(base, args):
         names = [arg for arg in args if not arg.startswith("-")]
     else:
         names = [name for words in verbs_of(base, args) for name in (words[0], *(inner[0] for inner in readings(words[1:]) if words[0] in ("run", "run-script")))]
-    return next((sends_out(f"{base} {name}") for name in names if SENDS.fullmatch(name)), "")
+    return next((sends_out(f"{base} {name}") for name in names if SENDS.fullmatch(name) and not ONLY_CHECKS.match(name)), "")
 
 
 def plain_name(package):
@@ -307,12 +413,18 @@ def program(word):
 def check_command(argv, night, own=False):
     """`own` is for a part of the run's checks, which may use packages that are not on the list."""
     inner = guard_core._unwrap(argv)
+    if why := check_settings(argv, inner) or check_env_files(argv, night):
+        return why
     for at in range(len(argv) - len(inner) + 1):  # `_unwrap` also takes off npx and `uv run`
         if argv[at:] and not own and (why := check_fetch(program(argv[at]), argv[at + 1:], night)):
             return why
     if not inner or inner[1:2] == ["="]:  # `x = 1` is code in a heredoc
         return ""
     base, args = program(inner[0]), inner[1:]
+    if why := check_computer(base, args, argv[: len(argv) - len(inner)]) or (check_database(base, args) if base in DATABASES else "") or check_sending(inner):
+        return why
+    if base == "find" and "-delete" in args:
+        return check_folder([arg for arg in args[:1] if not arg.startswith("-")], night)
     if (base in REMOTE and args) or (base == "rsync" and any(OTHER_HOST.match(arg) for arg in args if not arg.startswith("-"))):
         return f"`{base}` reaches other computers, accounts or apps, which is not allowed at night. Work on this computer only, or {ASIDE}"
     if base in ("cd", "pushd"):
@@ -332,7 +444,10 @@ def check_command(argv, night, own=False):
 
 def check_line(command, night):
     """`check_command` for each part of a shell command in turn; a `cd` counts for the ones after it."""
-    checks = [argv for check in night.checks for argv, _ in guard_core._split_shell(spell_out(check))]
+    # The text of a heredoc is no command, unless a shell runs it.
+    rest = guard_core._HEREDOC.sub(r"\1", command)
+    command = command if guard_core._RUNS_TEXT.search(rest) else rest
+    checks = [argv for check in night.checks for argv, _ in guard_core._split_shell(check)]
     once = list(guard_core._read_shell(command, "#", 0))
     # `_split_shell` can give the same parts again, read in another way, and a second `cd ..` would lead too far.
     for argv, _ in [*once, *(part for part in guard_core._split_shell(command) if part not in once)]:

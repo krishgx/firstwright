@@ -257,7 +257,7 @@ def test_allowed_tools(tree, ask, tool):
     assert ask(tool) == ""
 
 
-@pytest.mark.parametrize("tool", ["ExitWorktree", "CronCreate", "ScheduleWakeup", "Workflow", "Artifact", "mcp__gmail__send", "mcp__mail__playwright", "Taskforce", "", None])
+@pytest.mark.parametrize("tool", ["ExitWorktree", "ScheduleWakeup", "Workflow", "Artifact", "mcp__gmail__send", "mcp__mail__playwright", "Taskforce", "", None])
 def test_every_other_tool_is_refused(tree, ask, tool):
     assert "not available at night" in ask(tool)
 

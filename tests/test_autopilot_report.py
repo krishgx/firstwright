@@ -63,6 +63,12 @@ def text(repo, now=NOW):
     return autopilot_report.text(autopilot_run.Project(repo), read(repo), now)
 
 
+def told(repo, call, *words):
+    """(the exit code, what the command said and the long version, the errors)"""
+    code, out, err = call(*(words or ("report",)))
+    return code, f"{out}\n{(folder(repo) / 'report.md').read_text(encoding='utf-8')}", err
+
+
 def part(report, name):
     """The lines under a heading, or None without it."""
     parts = dict(p.split("\n\n", 1) for p in report.split("\n## ")[1:])
@@ -118,11 +124,15 @@ def test_a_full_night(repo, tree, call, clock):
     call("note", "found", "The start page is slow")
     assert call("finish", "d")[0] == 0
     clock.now += 7 * HOUR + 40 * 60
+    assert "note summary" in call("next")[1]
+    call("note", "summary", "Everything is better.")
     code, out, _ = call("next")
     a, d = (ticket_of(repo, ref)["commit"][:10] for ref in "ad")
     expected = f"""# Night of 28 December 2026
 
 2 finished, 1 waits for your answer, 1 waits for another ticket.
+
+Everything is better.
 
 ## Finished
 
@@ -155,10 +165,11 @@ Started 28 December, 22:00. Ended 29 December, 05:40. Reason: all tickets are fi
 The finished work is on the branch `{BRANCH}`. The night pushed and merged nothing.
 """
     assert (folder(repo) / "report.md").read_text(encoding="utf-8") == expected
-    assert code == 0 and out.endswith(f"\n\n{expected}\n") and "Tell the user this report" in out and "`TaskStop`" in out and "end the turn" in out
+    short = f"**2 of 4 tickets are finished. 2 things need you.**\n\nEverything is better.\n\n1. **Decide:** Merge the night's work?\n2. **Decide:** Blue or red?\n\n- 1 ticket could not be finished. b: see the questions above.\n\nThe page: {folder(repo) / 'report.html'}"
+    assert code == 0 and short in out and "Say only this" in out and "`TaskStop`" in out and "end the turn" in out and str(folder(repo) / "report.md") in out
     assert not (folder(repo) / READ).exists()
     before = read(repo)
-    assert call("report") == (0, expected + "\n", "")
+    assert call("report") == (0, f"{short}\nEvery detail: {folder(repo) / 'report.md'}\n", "")
     assert read(repo) == before and (folder(repo) / READ).exists()
 
 
@@ -225,12 +236,12 @@ def test_killed_while_building(repo, tree):
 def test_a_run_that_is_on(repo, tree, call, clock):
     seen(repo, NOW)
     clock.now += 45 * 60
-    code, out, _ = call("report")
+    code, out, _ = told(repo, call)
     assert code == 0 and "The night is still on. 1 in work, 3 not started." in out and "until 29 December, 06:00" in out and "broke" not in out
     assert "Being built now." in out
     assert not (folder(repo) / READ).exists()  # else nobody would hear how it ended
     clock.now += 1
-    out = call("report")[1]
+    out = told(repo, call)[1]
     assert "broken off" in out and "last seen at work on 28 December, 22:00" in out  # the report itself is no sign of work
     assert (folder(repo) / READ).exists() and read(repo)["state"] == "running"
 
@@ -275,7 +286,7 @@ def test_killed_between_storing_and_moving_the_branch(repo, tree, call, die, mon
         if how == "missing":
             shutil.rmtree(tree)
         change(repo, state="stopped", stopped=NOW)
-        assert f"finished work is on the branch `{BRANCH}`" in call("report")[1]
+        assert f"finished work is on the branch `{BRANCH}`" in told(repo, call)[1]
     assert git(repo, "rev-parse", BRANCH) == last
     if how != "missing":
         assert git(tree, "status", "--porcelain") == ""
@@ -286,12 +297,12 @@ def test_a_branch_that_the_user_moved_stays(repo, tree, call, monkeypatch):
     call("stop")
     git(tree, "reset", "-q", "--hard", "HEAD~1")
     before = git(repo, "rev-parse", BRANCH)
-    assert f"not on the branch `{BRANCH}`" in call("report")[1]
+    assert f"not on the branch `{BRANCH}`" in told(repo, call)[1]
     assert git(repo, "rev-parse", BRANCH) == before and git(tree, "status", "--porcelain") == ""
     monkeypatch.chdir(repo)
     git(repo, "worktree", "remove", "--force", str(tree))
     git(repo, "branch", "-D", BRANCH)
-    assert "is gone" in call("report")[1]
+    assert "is gone" in told(repo, call)[1]
 
 
 def test_a_commit_that_the_user_took_back_stays_back(repo, tree, call):
@@ -317,9 +328,10 @@ def test_a_completed_move_is_done_once(repo, tree, call, die):
 
 def test_ended_after_three_stops_with_open_work(repo, tree):
     work(tree)
-    said = autopilot_next.end(autopilot_run.Project(repo), read(repo), "three stops without any progress")
+    out = autopilot_next.end(autopilot_run.Project(repo), read(repo), "three stops without any progress")
+    said = (folder(repo) / "report.md").read_text(encoding="utf-8")
+    assert "Why: three stops without any progress." in out
     assert "1 not finished, 3 not started." in said and "Its work is uncommitted" in said and "Reason: three stops without any progress." in said
-    assert said.endswith((folder(repo) / "report.md").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("ends", ["stop", "end"])
@@ -371,7 +383,7 @@ def test_report_is_of_the_newest_started_run_from_any_checkout(repo, tree, call,
     assert save(plan())[0] == 0 and read(repo, f"{DAY}-2")["state"] == "planned"
     for place in (repo, linked):
         monkeypatch.chdir(place)
-        code, out, _ = call("report")
+        code, out, _ = told(repo, call)
         assert code == 0 and "Night of 28 December 2026" in out
     assert not (home(repo) / f"{DAY}-2" / "report.md").exists()
 

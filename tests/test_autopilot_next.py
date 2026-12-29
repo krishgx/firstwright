@@ -263,7 +263,8 @@ def test_end_stores_the_run_and_lets_the_computer_sleep(repo, tree, ended, save)
     text = autopilot_next.end(project, read(repo), "three stops without any progress")
     run = read(repo)
     assert (run["state"], run["ended"], run["reason"]) == ("ended", NOW, "three stops without any progress") and ended.pids == [4242]
-    assert "three stops" in text and "**M1-1: Title of M1-1.** Begun, but there is no work yet." in text and "Not started: M1-2 (Title of M1-2)" in text
+    long = (home(repo) / DAY / "report.md").read_text(encoding="utf-8")
+    assert "three stops" in text and "three stops" in long and "**M1-1: Title of M1-1.** Begun, but there is no work yet." in long and "Not started: M1-2 (Title of M1-2)" in long
     assert save(plan())[0] == 0 and read(repo, f"{DAY}-2")["state"] == "planned"
 
 
@@ -313,8 +314,11 @@ def test_a_whole_night(repo, clock, ended, begin, call, board):
     review(agent="a2")
     assert call("finish", "d")[0] == 0
 
-    code, out, _ = call("next")
-    assert code == 0 and "all tickets are finished or set aside" in out and "Blue or red?" in out and "Waiting for b: c." in out
+    asked = call("next")[1]
+    assert f"{SCRIPT} note summary" in asked and all(ticket_of(repo, ref)["summary"].rstrip(".") in asked for ref in "ad") and read(repo)["state"] == "running"
+    code, out, _ = call("next")  # it is asked only once: a night ends without a summary too
+    long = (home(repo) / DAY / "report.md").read_text(encoding="utf-8")
+    assert code == 0 and "Blue or red?" in out and "all tickets are finished or set aside" in long and "Waiting for b: c." in long
     run = read(repo)
     assert run["state"] == "ended" and run["ended"] == clock.now
     assert [t["state"] for t in run["tickets"]] == ["finished", "parked", "parked", "finished"]
@@ -430,7 +434,8 @@ def test_files_that_were_left_behind_are_no_work_on_the_next_ticket(repo, tree, 
     call("park", "M1-1", "--question", "Why?")
     assert "nothing is built yet" in call("next")[1]
     work(tree)
-    assert "no reviewer has approved" in call("next")[1]
+    step = call("next")[1]
+    assert "no reviewer has approved" in step and "look at screenshots" in step
 
 
 def test_next_completes_a_finish_that_was_cut_off(repo, tree, call, monkeypatch):
@@ -517,7 +522,7 @@ def test_notes_are_kept_for_the_morning(repo, tree, call):
     lines = [json.loads(line) for line in (home(repo) / DAY / "notes.jsonl").read_text(encoding="utf-8").splitlines()]
     assert lines == [
         {"time": NOW, "kind": "choice", "text": "Blue, as in taste.md", "ticket": "M1-1"},
-        {"time": NOW, "kind": "found", "text": "The café page\nis slow", "ticket": None},
+        {"time": NOW, "kind": "found", "text": "The café page is slow", "ticket": None},
     ]
     assert "empty" in one(call("note", "untested", " ")[2])
     change(repo, state="stopped")

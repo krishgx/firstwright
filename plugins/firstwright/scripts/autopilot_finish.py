@@ -13,6 +13,7 @@ import shutil
 import time
 
 import autopilot_board
+import night_data
 import night_packages
 import night_proof
 import night_reviews
@@ -97,6 +98,7 @@ def objections(run, ticket, tree, last, now):
         yield f"the night worktree is not at the last finished commit {last[:10]}. Only `finish` commits at night. Park the ticket: that keeps the work and the other commits on a branch of their own"
     for reason in night_proof.weakened(tree, last, now, ticket["may_change"], run["checks"]):
         yield f"{reason}. Undo that, or park the ticket"
+    yield from night_data.wrong(run, tree, "Point it to a local one, or park the ticket")
     if extra := night_packages.unapproved(night_packages.added_packages(tree, last, now), run["packages"]):
         yield f"these new packages were not approved in the evening: {', '.join(extra)}. Do without them, or park the ticket"
     if hidden := new_ignored_code(run, tree):
@@ -119,9 +121,11 @@ def why_not(project, run, ticket, tree, last, now):
             yield wrong
 
 
-def finish(project, ref, message):
+def finish(project, ref, message, summary="", kind=""):
     run, ticket, tree, last, wrong = begin(project, ref)
     now = tree_now(tree)
+    if not one_line(summary):
+        wrong.append('say with `--summary "..."` in one short sentence what is better now for the people who use it, without technical words. It is what the user reads in the morning')
     if wrong := wrong + list(why_not(project, run, ticket, tree, last, now)):
         raise Refused(*wrong)
     results = run_checks(tree, run["checks"])
@@ -141,7 +145,7 @@ def finish(project, ref, message):
     # Not `git commit`: the project's commit hooks could change what was reviewed and checked.
     commit = git(tree, "commit-tree", now, "-p", last, "-m", message.strip() or f"{ref}: {one_line(ticket['title'])}")
     run = project.in_state("running")  # the user may have stopped it meanwhile
-    ended = {"state": "finished", "commit": commit, "time": time.time(), "results": results}
+    ended = {"state": "finished", "commit": commit, "time": time.time(), "results": results, **{key: value for key, value in (("summary", one_line(summary)), ("kind", kind)) if value}}
     project.store({**run, "last": commit, "tickets": [{**t, **ended} if t["ref"] == ref else t for t in run["tickets"]]})
     move(tree, run["branch"], last, commit)
     note_move(project, run, commit)

@@ -38,6 +38,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/settings.py" set SECTION.KEY VALUE --scop
   - `github` needs `/plugin install firstwright-github@firstwright` and `gh auth login`; it uses the repo's GitHub remote unless `tickets.github_repo` is set.
 - **`team.designer`** and **`team.security_reviewer`**: `on` or `off`.
 - **`safety.guard`**: `enforce` (blocks out-of-role actions) or `warn` (only reports them); scope `user` only.
+- **`autopilot.stop_at`**: when a night run of `/firstwright:autopilot`, which builds approved tickets unattended, stops: `07:00` (default), `06:00`, `08:00` or another time. The user can still choose another time each evening.
 
 Offer a starter `fleet.conf`, which sets the model and effort of each helper in presets: for all projects (Recommended), for this project only, or `Skip`.
 

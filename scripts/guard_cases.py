@@ -166,6 +166,7 @@ WAYS = [
     "x=$(CMD)",
     "echo $(ls # note\nCMD)",
     "echo `CMD`",
+    "echo \"say `CMD` now\"",
     "bash -c 'CMD'",
     "bash -lc \"CMD\"",
     "bash -c 'ls # note\nCMD'",

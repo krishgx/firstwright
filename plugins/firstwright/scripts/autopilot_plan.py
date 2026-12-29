@@ -12,14 +12,14 @@ import settings
 
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 GROUPS = {"decision": "Needs a decision", "not_tonight": "Not for tonight"}
-# What each part of the plan holds; "+" means at least one.
-PLAN = {"stop_at": "time", "checks": "texts+", "packages": "texts", "tickets": "list+", "later": "list"}
+# What each part of the plan holds; "+" means at least one, "?" that it may be missing.
+PLAN = {"stop_at": "time", "checks": "texts+", "packages": "texts", "tickets": "list+", "later": "list", "allowed_data": "texts?"}
 TICKET = {
     "ref": "text", "title": "text", "goal": "text", "proof": "texts+", "leave_alone": "texts",
     "answers": "list", "may_change": "texts", "needs": "texts",
 }
 ANSWER = {"question": "text", "answer": "text"}
-LATER = {"ref": "text", "title": "text", "group": "text", "reason": "text"}
+LATER = {"ref": "text", "title": "text", "group": "text", "reason": "text", "question": "text?"}
 
 
 class Refused(Exception):
@@ -40,10 +40,10 @@ def fields(item, shape, where, wrong):
     for key, kind in shape.items():
         value, why = item.get(key), ""
         if key not in item:
-            why = "" if kind == "time" else "is missing"
+            why = "" if kind == "time" or kind.endswith("?") else "is missing"
         elif kind == "time":
             why = "" if isinstance(value, str) and settings.TIME.fullmatch(value) else "must be a time like 07:00"
-        elif kind == "text":
+        elif kind in ("text", "text?"):
             why = "" if isinstance(value, str) and value.strip() else "must be text"
         elif not isinstance(value, list):
             why = "must be a list of texts" if kind.startswith("texts") else "must be a list"
@@ -121,6 +121,8 @@ def read_plan(file, root):
     for good, where in entries("later", LATER, "set-aside ticket"):
         if good.get("group", "decision") not in GROUPS:
             wrong.append(f"{where}: 'group' must be {' or '.join(GROUPS)}")
+        elif good.get("group") == "decision" and "question" not in good:
+            wrong.append(f"{where}: 'question' is missing. Ask what the user has to decide, as one question that they can answer without reading code")
     refs = {t["ref"]: t for t in tickets}
     wrong += [f"ticket {t['ref']} needs {need!r}, which is not a ticket of this plan" for t in tickets for need in t.get("needs", []) if need not in refs]
     order, circles = in_order(tickets)

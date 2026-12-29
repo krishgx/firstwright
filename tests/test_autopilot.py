@@ -70,6 +70,8 @@ def repo(sandbox, monkeypatch):
 @pytest.fixture
 def call(capsys):
     def run(*args):
+        if args[0] == "finish" and "--summary" not in args:  # test_autopilot_page.py has the ones without it
+            args = (*args, "--summary", f"{args[1]} is better")
         code = autopilot.main(list(args))
         out = capsys.readouterr()
         assert (code == 0) or out.err.startswith("error: ") or args[0] == "check"
@@ -360,7 +362,7 @@ def test_everything_works_from_a_linked_worktree(repo, save, call, monkeypatch):
 
 def test_show_lists_the_plan(repo, save, call):
     later = [
-        {"ref": "M1-8", "title": "Colours", "group": "decision", "reason": "Which palette?"},
+        {"ref": "M1-8", "title": "Colours", "group": "decision", "reason": "Which palette?", "question": "Which palette?"},
         {"ref": "M1-9", "title": "Login", "group": "not_tonight", "reason": "It is about logins."},
     ]
     save(plan(ticket("M1-2", needs=["M1-1"]), ticket("M1-1"), later=later, packages=["left-pad"], stop_at="06:45"))
@@ -583,7 +585,7 @@ def test_stop_works_from_another_checkout_and_deletes_nothing(ready, call, monke
     run = read(ready)
     assert (run["state"], run["stopped"], run["reason"]) == ("stopped", NOW, "enough for tonight")
     assert ended.pids == [4242] and night(ready).exists()
-    assert sorted(p.name for p in (home(ready) / DAY).iterdir()) == sorted([*files, "report.md"])
+    assert sorted(p.name for p in (home(ready) / DAY).iterdir()) == sorted([*files, "report.md", "report.html"])
     code, _, err = call("stop")
     assert code == 1 and "is stopped" in err
 
@@ -630,3 +632,35 @@ def test_the_command_line(repo, tmp_path):
     assert cli("discard").returncode == 0
     missing = cli("save", str(tmp_path / "none.json"))
     assert missing.returncode == 1 and missing.stderr.startswith("error: ") and missing.stderr.count("\n") == 1
+
+
+def test_data_on_another_computer_needs_the_user_first(repo, save, call):
+    """The checks do not run before that, because they could change it."""
+    mark = repo / "ran"
+    data = plan(checks=[f'"{sys.executable}" -c "open({str(mark)!r}, \'w\')"'])
+    (repo / ".env").write_text("DATABASE_URL=postgres://user:secret@db.example.com/x\n", encoding="utf-8")
+    git(repo, "add", ".env")
+    git(repo, "commit", "-q", "-m", "env")
+    assert save(data)[0] == 0
+    code, _, err = call("check")
+    assert code == 1 and "DATABASE_URL in .env leads to db.example.com" in err and "secret" not in err and not mark.exists()
+    assert save({**data, "allowed_data": ["DATABASE_URL in .env"]})[0] == 0
+    assert call("check")[0] == 0 and mark.exists()
+    assert "allows tonight: DATABASE_URL in .env" in call("show")[1]
+
+
+def test_the_allowed_data_is_a_list_of_names(save):
+    assert "'allowed_data' must be a list of texts" in save(plan(allowed_data="DATABASE_URL"))[2]
+
+
+def test_a_repository_inside_the_project_is_named(repo, save, call, tmp_path):
+    """Its folder is empty in the night worktree."""
+    inner = repo / "frontend"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    git(inner, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+    git(repo, "-c", "advice.addEmbeddedRepo=false", "add", "frontend")
+    git(repo, "commit", "-q", "-m", "inner")
+    assert save(plan())[0] == 0
+    code, out, _ = call("check")
+    assert code == 0 and "note: frontend is a git repository of its own and empty in the night worktree" in out
