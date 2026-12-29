@@ -74,23 +74,25 @@ def test_without_any_run_nothing_is_written(repo, stop):
 
 
 @pytest.mark.parametrize("state", ["running", "stopped", "ended"])
-def test_every_stop_removes_the_mark_of_the_user(flow, run, stop, prompt, state):
-    folder = run(state=state, tickets=BUILDING)
+def test_a_mark_from_before_the_end_goes_at_the_next_stop(flow, tree, run, stop, prompt, bash, state):
+    folder = run(tickets=BUILDING)
     prompt("hello")
-    assert (folder / "user.json").exists()
+    run(state=state, tickets=BUILDING)
     stop(session="s2")
     assert (folder / "user.json").exists()
     stop()
-    assert not (folder / "user.json").exists()
+    assert not (folder / "user.json").exists() and bash("git push")
 
 
-def test_the_limits_return_when_the_answer_to_the_user_is_done(flow, tree, run, stop, prompt, bash):
-    run(state="stopped")
-    prompt("push it")
+@pytest.mark.parametrize("state", ["stopped", "ended"])
+def test_a_user_who_wrote_after_the_run_lifts_the_limits_for_good(flow, tree, run, stop, prompt, bash, state):
+    run(state=state)
+    prompt("push it when the helper is done")
     assert not bash("git push")
-    assert stop() == ""
+    assert stop(HELPER) == ""
     prompt("<task-notification>")
-    assert "is over" in bash("git push")
+    assert not bash("git push")
+    assert stop() == "" and not bash("git push")
 
 
 # --- waiting -----------------------------------------------------------------------
@@ -132,15 +134,27 @@ def test_no_new_timer_when_the_time_is_up(flow, stop):
     assert stop(HELPER) == "over: the stop time is reached"
 
 
-def test_another_command_with_the_timer_may_run_once_without_progress(flow, stop):
+def test_another_command_with_the_timer_may_run_twice_without_progress(flow, stop):
     monitor = {"id": "m1", "type": "monitor", "status": "running"}
     assert stop(SERVER, monitor, TIMER) == ""
-    assert "park it: What blocks" in stop(SERVER, TIMER)
+    assert stop(SERVER, TIMER) == ""
     assert stop(SERVER, TIMER) == "over: three stops without any progress"
 
 
-def test_another_command_without_the_timer_is_no_reason_to_wait(flow, stop):
-    assert stop(SERVER) == "go on with M1-1"
+def test_another_command_without_the_timer_gets_the_step_and_a_hint(flow, stop):
+    said = stop(SERVER)
+    assert said.startswith("go on with M1-1") and "command of your own" in said and f"{SCRIPT} timer" in said
+    assert stop(SERVER, TIMER) == ""
+    assert stop(SERVER, TIMER).startswith("over: three stops")
+
+
+def test_files_that_finish_would_refuse_are_a_round_only_when_no_helper_works_on_them(flow, run, stop):
+    folder = run(tickets=BUILDING)
+    flow["step"] = autopilot_next.Step("park", "too many rounds", refused="tree1")
+    assert stop(HELPER).endswith("timer")
+    assert "refused" not in json.loads((folder / "run.json").read_text())["tickets"][0]
+    assert stop() == "too many rounds"
+    assert json.loads((folder / "run.json").read_text())["tickets"][0]["refused"] == ["tree1"]
 
 
 # --- the next step -----------------------------------------------------------------
@@ -204,8 +218,8 @@ def real(tree, run):
     base = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
     def write(state, ends=7200):
-        ticket = {"ref": "M1-1", "title": "t", "state": state, **({"started": time.time()} if state == "building" else {})}
-        return run(tickets=[ticket], base=base, branch=f"night/{ID}", ends=time.time() + ends, awake=None)
+        ticket = {"ref": "M1-1", "title": "t", "state": state, "needs": [], "may_change": [], **({"started": time.time()} if state == "building" else {})}
+        return run(tickets=[ticket], checks=[], base=base, branch=f"night/{ID}", ends=time.time() + ends, awake=None)
 
     return write
 

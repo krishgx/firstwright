@@ -195,14 +195,16 @@ def measure(installed):
     return [total, *(f"  warning: {note}" for note in notes)], not notes
 
 
-def night_report():
-    """The line about a night run whose report nobody has read yet, or None."""
+def night_report(payload=None):
+    """The line about a night run whose session was opened again or whose report nobody has read yet, or None."""
     import night_reviews  # small; the rest of autopilot is loaded only in a project with runs
 
     if not night_reviews.runs_exist(fwlib.project_dir()):
         return None
     import autopilot_report
 
+    if payload and payload.get("source") == "resume" and (line := autopilot_report.opened_again(fwlib.project_dir(), payload.get("session_id"))):
+        return line
     return autopilot_report.notice(fwlib.project_dir())
 
 
@@ -224,7 +226,7 @@ def main():
             warnings.append(f"firstwright: the orchestration policy was not loaded ({exc}). Run /firstwright:doctor.")
             pol = ""
 
-        for fn in (first_run.notice, first_run.old_places, night_report):
+        for fn in (first_run.notice, first_run.old_places, lambda: night_report(payload)):
             try:
                 if line := fn():
                     warnings.append(line)

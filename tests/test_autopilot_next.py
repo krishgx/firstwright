@@ -4,6 +4,7 @@
 import json
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +32,7 @@ from test_autopilot_finish import (  # noqa: F401
     begin,
     current,
     helper,
+    hide,
     one,
     proof,
     review,
@@ -64,7 +66,8 @@ def clock(monkeypatch):
     clock = Clock()
     clock.slept = []
     monkeypatch.setattr(autopilot_next.time, "time", lambda: clock.now)
-    monkeypatch.setattr(autopilot_next.time, "sleep", clock.sleep)
+    # Only for this module: Python itself sleeps while it waits for a slow process, and must not move the clock.
+    monkeypatch.setattr(autopilot_next, "time", SimpleNamespace(time=lambda: clock.now, sleep=clock.sleep))
     return clock
 
 
@@ -170,6 +173,11 @@ def test_a_good_review_of_exactly_this_state_leads_to_finish(tree, ask):
     assert "finish M1-1" not in ask().text
 
 
+def test_a_reviewer_hears_which_verdict_counts(tree, ask):
+    work(tree)
+    assert "`VERDICT: SHIP`" in ask().text and "without a condition" in ask().text
+
+
 def test_the_newest_review_counts(tree, ask):
     work(tree)
     review("DO NOT SHIP")
@@ -195,7 +203,8 @@ def test_a_failed_check_leads_to_a_fix_and_not_to_the_same_finish(repo, tree, as
     assert "fix round 1 of 2" in text and "npm test" in text and "fullstack-developer" in text
 
 
-def test_work_without_a_review_is_looked_at_first(tree, ask, proof):
+def test_work_without_a_review_is_looked_at_first(repo, tree, ask, proof):
+    change(repo, packages=["left-pad"])
     work(tree)
     text = ask().text
     assert text.index("diff") < text.index("start `firstwright:surgeon-reviewer`") and "`firstwright:security-reviewer` when" in text
@@ -352,6 +361,69 @@ def test_a_stop_during_those_checks_counts(repo, clock, ended, begin, call, monk
     assert "is stopped" in one(call("next")[2]) and ticket_of(repo, "b")["state"] == "waiting"
 
 
+def test_a_stop_while_next_begins_a_ticket_counts(repo, tree, call, monkeypatch):
+    waiting_only(repo)
+    real = autopilot_next.tree_now
+    monkeypatch.setattr(autopilot_next, "tree_now", lambda *given: change(repo, state="stopped", reason="enough") or real(*given))
+    assert "is stopped" in one(call("next")[2])
+    assert (read(repo)["state"], read(repo)["reason"], ticket_of(repo, "M1-1")["state"]) == ("stopped", "enough", "waiting")
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+@pytest.mark.parametrize(("found", "said"), [
+    ({"weakened": ["tests/test_a.py: 1 existing line changed"]}, "tests/test_a.py"),
+    ({"added": ["evil"]}, "evil"),
+])
+def test_work_that_finish_would_refuse_goes_to_a_developer_first(tree, ask, proof, found, said, reviewed):
+    work(tree)
+    if reviewed:
+        review()
+        review("PASS", "a2", SECURITY)
+    proof.update(found)
+    step = ask()
+    assert step.kind == "work" and said in step.text and "fix round 1 of 2" in step.text
+    assert "fullstack-developer" in step.text and f"{SCRIPT} park M1-1 --question" in step.text
+    assert "finish M1-1`" not in step.text and "surgeon-reviewer" not in step.text
+
+
+def test_new_code_that_git_ignores_is_not_nothing(repo, tree, ask):
+    hide(tree)
+    text = ask().text
+    assert "lib/new.py" in text and "nothing is built yet" not in text
+
+
+def test_code_that_the_checks_generated_is_no_work_on_the_next_ticket(repo, tree, call):
+    waiting_only(repo)
+    hide(tree, "lib/generated.py")
+    assert "nothing is built yet" in call("next")[1]
+    hide(tree)
+    text = call("next")[1]
+    assert "lib/new.py" in text and "generated.py" not in text
+
+
+def test_each_state_that_finish_would_refuse_is_one_fix_round(repo, tree, call, proof):
+    proof["weakened"] = ["tests/test_a.py: changed"]
+    work(tree, "one\n")
+    for _ in range(3):
+        assert "fix round 1 of 2" in call("next")[1]
+    work(tree, "two\n")
+    assert "fix round 2 of 2" in call("next")[1] and len(ticket_of(repo, "M1-1")["refused"]) == 2
+    work(tree, "three\n")
+    assert "Still open after 2 fix rounds" in call("next")[1]
+
+
+def test_a_security_no_is_not_forgotten_when_a_file_changes(tree, ask):
+    work(tree)
+    review("BLOCK", "a1", SECURITY)
+    work(tree, "fixed\n")
+    text = ask().text
+    assert "`firstwright:security-reviewer`, because" in text
+    review(agent="a2")
+    assert "finish M1-1`" not in ask().text
+    review("PASS", "a3", SECURITY)
+    assert "finish M1-1`" in ask().text
+
+
 def test_files_that_were_left_behind_are_no_work_on_the_next_ticket(repo, tree, call):
     (tree / ".gitignore").write_text("*.log\n*.tmp\n")
     (tree / "x.tmp").write_text("x")
@@ -439,7 +511,7 @@ def test_the_timer_is_for_a_running_run_and_a_real_wait(repo, tree, call):
 
 
 def test_notes_are_kept_for_the_morning(repo, tree, call):
-    assert call("note", "choice", "Blue, as in taste.md")[0] == 0
+    assert call("note", "choice", "M1-1: Blue, as in taste.md")[0] == 0  # the report names the ticket itself
     set_ticket(repo, "M1-1", state="parked")
     assert call("note", "found", " The café page\nis slow ")[0] == 0
     lines = [json.loads(line) for line in (home(repo) / DAY / "notes.jsonl").read_text(encoding="utf-8").splitlines()]

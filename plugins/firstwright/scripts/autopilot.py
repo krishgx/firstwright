@@ -6,6 +6,7 @@ Usage, from anywhere in the project:
     autopilot.py show [--json]          the plan and the check results
     autopilot.py discard                remove a planned run, unless its worktree holds work
     autopilot.py start                  start the planned run; only in its worktree, and only when night_hook.py answers
+    autopilot.py continue               go on with a running run after its session was closed; in the night worktree
     autopilot.py finish REF [--message TEXT]    commit a ticket, only with proof; in the night worktree
     autopilot.py park REF --question TEXT       set a ticket aside with its work on a branch; in the night worktree
     autopilot.py next                   begin the next ticket or end the run when it is time, and print the next step
@@ -36,7 +37,9 @@ import autopilot_report
 import conffile
 import fleet
 import fwlib
+import night_session
 import settings
+import slotlib
 import worktree_setup
 from autopilot_plan import GROUPS, Refused, one_line, read_plan, ticket_text
 from autopilot_run import (
@@ -52,7 +55,9 @@ from autopilot_run import (
     tip,
 )
 
-PLAN_AGE, SIGN_AGE = 24 * 3600, 60  # seconds
+SIGN_AGE = 60  # seconds
+AT_NIGHT = {"finish", "park", "next", "timer", "note"}  # only in a session with the night's limits
+GUARD_OFF = "the setting `guard` is not `enforce`, so helpers would only be warned. The user sets it to `enforce`, never the session"
 
 
 def save(project, file):
@@ -209,14 +214,14 @@ def next_time(clock, now):
     return next(end for end in ends if end > now)
 
 
-def take_sign(project, run, now):
+def take_sign(project, run, now, way="/firstwright:autopilot"):
     """What is wrong with the sign that the night hook left for this command, or "". A sign counts once."""
     file, session = project.sign(run), os.environ.get("CLAUDE_CODE_SESSION_ID")
     sign = fwlib._read_json(file)
     file.unlink(missing_ok=True)
     when = sign.get("time")
     if not session or sign.get("session") != session or not isinstance(when, (int, float)) or not 0 <= now - when <= SIGN_AGE:
-        return "the night hook did not answer, so nothing would guard the night. The user calls /firstwright:autopilot again in this session"
+        return f"the night hook did not answer, so nothing would guard the night. The user types `{way}` in this session"
     if (mode := sign.get("mode")) != "auto":
         return f"the session is in the permission mode {mode!r}, and the night needs auto mode. The user switches it (shift+tab), never the session"
     return ""
@@ -227,8 +232,8 @@ def why_not(project, run, now, ends):
     tree, base, checked = project.tree(run["id"]), run["base"], run["checked"]
     if not checked or checked["commit"] != base or any(result["exit"] for result in checked["results"]):
         yield "the checks have not passed on the starting commit; run `check`"
-    if now - run.get("saved", 0) > PLAN_AGE:
-        yield "the plan is more than 24 hours old; go through it with the user and save it again"
+    if next_time(run["stop_at"], run.get("saved", 0)) <= now:
+        yield f"the plan was for the night before: its stop time {run['stop_at']} has passed. Go through it with the user and save it again"
     if project.root != os.path.realpath(tree):
         yield f"this command does not run in the night worktree; enter {tree} first"
     if not own_tree(tree, run["branch"]):
@@ -241,7 +246,7 @@ def why_not(project, run, now, ends):
         yield f"the stop time {run['stop_at']} is less than 30 minutes away"
     settings.load_options(session=os.environ.get("CLAUDE_CODE_SESSION_ID"))  # only hooks get the plugin options
     if fwlib.option("guard") != "enforce":
-        yield "the setting `guard` is not `enforce`, so helpers would only be warned. The user sets it to `enforce`, never the session"
+        yield GUARD_OFF
     if wrong := take_sign(project, run, now):
         yield wrong
 
@@ -251,21 +256,53 @@ def start(project):
     ends = next_time(run["stop_at"], now)
     if reasons := list(why_not(project, run, now, ends)):
         raise Refused(*reasons)
+    ignored = autopilot_finish.ignored_code(project.tree(run["id"]))
     awake = keep_awake(int(ends - now))
     try:
-        project.store({**run, "state": "running", "session": os.environ["CLAUDE_CODE_SESSION_ID"], "started": now, "ends": ends, "awake": awake})
+        project.store({
+            **run, "state": "running", "session": os.environ["CLAUDE_CODE_SESSION_ID"], "started": now, "ends": ends, "awake": awake, "ignored": ignored,
+        })
     except BaseException:
         let_sleep(awake)
         raise
+    night_session.saw(project, run, os.environ["CLAUDE_CODE_SESSION_ID"])  # the sign showed that the hook answers
     print(f"started: the run {run['id']}, until {run['stop_at']}")
     if not awake:
         print("warning: this computer cannot be kept awake from here, so the user turns off its sleep for the night")
     elif on_battery():
         print("warning: this Mac runs on battery. Plug it in, and leave the lid open")
+    if fwlib._read_json(slotlib.claude_config_dir() / "settings.json").get("autoContinueAtUsageLimit") is False:
+        print("warning: Claude Code does not go on by itself after a usage limit. The user turns on \"Continue automatically at usage limit\" in `/config`")
     os.environ["CLAUDE_PROJECT_DIR"] = str(project.main)  # a fleet.conf that is not in git is only there
     crew = fleet.load()
     if elsewhere := [name for role, name in fleet.names().items() if fleet.outside(crew, role)]:
         print(f"warning: the fleet preset {crew.preset} gives {', '.join(elsewhere)} to another tool. At night the built-in Claude helper is used")
+    return 0
+
+
+def go_on(project):
+    """`autopilot.py continue`: the session was closed and opened again, or a new one takes over."""
+    run, now = project.in_state("running"), time.time()
+    _, _, reasons = autopilot_finish.place(project, run)
+    last, session = autopilot_report.last_sign(project, run), os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if session != run["session"] and now - last <= autopilot_report.SILENT:
+        reasons.append(
+            f"another session was at work on this run {round((now - last) / 60)} minutes ago, and two must not build at once. "
+            f"The user opens that one again (`claude --resume {run['session']}`), or waits until it has been silent for 45 minutes"
+        )
+    settings.load_options(session=session)  # only hooks get the plugin options
+    if fwlib.option("guard") != "enforce":
+        reasons.append(GUARD_OFF)
+    if wrong := take_sign(project, run, now, "/firstwright:autopilot continue"):
+        reasons.append(wrong)
+    if reasons:
+        raise Refused(*reasons)
+    let_sleep(run.get("awake"))
+    run = {**run, "session": session, "awake": keep_awake(int(run["ends"] - now)) if run["ends"] > now else None}
+    project.store(run)
+    night_session.came_back(project, run, last)
+    (project.runs / run["id"] / "stops.json").unlink(missing_ok=True)
+    print(f"continued: the run {run['id']}, until {run['stop_at']}. Helpers and the timer of the closed session are gone, so start new ones when `next` asks for them")
     return 0
 
 
@@ -308,6 +345,7 @@ def main(argv=None):
     sub.add_parser("show", help="show the newest run").add_argument("--json", action="store_true")
     sub.add_parser("discard", help="remove a planned run")
     sub.add_parser("start", help="start the planned run")
+    sub.add_parser("continue", help="go on with the running run after its session was closed")
     sub.add_parser("stop", help="stop the running one").add_argument("--reason", default="", help="why, for the report")
     sub.add_parser("report", help="the morning report of the newest night")
     sub.add_parser("next", help="what to do now")
@@ -327,6 +365,10 @@ def main(argv=None):
         project = Project()
         conffile.refuse_outside(project.main, project.runs, project.trees)
         os.environ["CLAUDE_PROJECT_DIR"] = project.root  # for the settings and worktree_setup.py
+        if args.cmd in AT_NIGHT:
+            night_session.need_limits(project)
+        if args.cmd == "continue":
+            return go_on(project)
         if args.cmd == "start":
             return start(project)
         if args.cmd == "stop":

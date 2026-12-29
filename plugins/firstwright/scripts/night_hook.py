@@ -2,9 +2,10 @@
 
 - `PreToolUse`: what the session may do while its night run is on. When the run is over, the same limits stay
   until the user writes. Without a run of this session it allows everything, and only leaves the sign that
-  `autopilot.py start` looks for.
-- `UserPromptSubmit`: leaves the mark `user.json` when the user wrote. It counts until the end of that turn.
-- `Stop`: removes the mark, and keeps the session going while its run is on (night_stop.py).
+  `autopilot.py start` looks for, and `continue` too.
+- `UserPromptSubmit`: leaves the mark `user.json` when the user wrote. It counts once the run is over: from a message
+  after the end for good, from an earlier one until the end of that turn.
+- `Stop`: removes a mark from before the end, and keeps the session going while its run is on (night_stop.py).
 
 Helpers do not come by here; guard.py limits them. Like the guard, this is a seatbelt against honest mistakes, not a sandbox.
 The rules for single shell commands are in night_commands.py.
@@ -22,6 +23,7 @@ from pathlib import Path
 import autopilot
 import fwlib
 import guard_core
+import night_session
 from night_commands import ASIDE, Night, check_line, is_inside, is_local, spell_out
 
 WAY_OUT = "the user ends the run with `/firstwright:autopilot stop`"
@@ -31,13 +33,17 @@ FREE = {
     "Read", "Glob", "Grep", "LSP", "ToolSearch", "Skill", "BashOutput", "KillShell", "TodoWrite", "WebFetch", "WebSearch", "PushNotification",
 }
 GUARDED = {"Bash": "shell", "Monitor": "shell", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "Write": "write"}
+PLANNING = {"save", "check", "discard", "start"}
 HELPER_ID = re.compile(r"a[0-9a-f]{16}")
 
 
 def script_call(argv):
     """What `autopilot.py` is asked to do in this part of a command, or ""."""
     words = guard_core._unwrap(argv)
-    words = words[1:] if words and os.path.basename(words[0]).startswith("python") else words
+    if words and os.path.basename(words[0]).startswith("python"):
+        words = words[1:]
+        while words and words[0].startswith("-"):  # such as `-u`
+            words = words[1:]
     return words[1] if len(words) > 1 and re.split(r"[\\/]", words[0])[-1] == "autopilot.py" else ""
 
 
@@ -81,7 +87,9 @@ def refusal(payload, tool, given, run, tree):
         kind, command = GUARDED[tool], spell_out(given.get("command") or "")
         if kind != "shell":
             return guarded(payload, tree, kind, path=given.get("notebook_path" if tool == "NotebookEdit" else "file_path"))
-        night = Night(run["packages"], payload.get("cwd") or "", str(tree), lambda path: guarded(payload, tree, "write", path=path))
+        if any(script_call(argv) in PLANNING for argv, _ in guard_core._split_shell(command)):
+            return "planning or starting a night needs the user, so `autopilot.py` does not do that now"
+        night = Night(run["packages"], payload.get("cwd") or "", str(tree), lambda path: guarded(payload, tree, "write", path=path), tuple(run.get("checks", ())))
         return guarded(payload, tree, kind, command=command) or check_line(command, night)
     if tool.startswith("mcp__") and "playwright" in tool.split("__")[1].lower():
         url = given.get("url") or ""
@@ -94,17 +102,17 @@ def refusal(payload, tool, given, run, tree):
 
 
 def find_run(payload):
-    """The project and its newest run, or None for both; and whether the run was started by this session."""
+    """The project and its newest run that was started, or None for both; and whether this session started it."""
     folder = os.environ.get("CLAUDE_PROJECT_DIR") or payload["cwd"]
     if not fwlib.git_root(Path(folder) / "_"):
         return None, None, False
     project = autopilot.Project(folder)
-    run = project.latest()
-    return project, run, bool(run) and run["state"] != "planned" and run["session"] == payload["session_id"]
+    run = project.latest(started=True)  # a new plan does not lift the limits
+    return project, run, bool(run) and run["session"] == payload["session_id"]
 
 
 def user_mark(project, run):
-    """The file that is there while the session answers the user."""
+    """The file that is there when the user wrote."""
     return project.runs / run["id"] / "user.json"
 
 
@@ -115,25 +123,38 @@ def judge(payload):
     if is_stop(command):
         return ""  # also when nothing else works
     project, run, own = find_run(payload)
-    if own:
-        over = run["state"] != "running"
-        if over and user_mark(project, run).exists():
-            return ""
+    over = own and run["state"] != "running"
+    if own and not over:
+        night_session.saw(project, run, payload["session_id"])
+    calls = {script_call(argv) for argv, _ in guard_core._split_shell(command)} if project else set()
+    if run and run["state"] == "running" and "continue" in calls:
+        leave_sign(project, run, payload)
+    if own and not (over and user_mark(project, run).exists()):
         reason = refusal(payload, tool, given, run, project.tree(run["id"]))
         return f"the run {run['id']} is over, but its limits stay: {LIFT}. {reason}" if over and reason else reason
-    if run and run["state"] == "planned" and any(script_call(argv) == "start" for argv, _ in guard_core._split_shell(command)):
-        fwlib.write_atomic(project.sign(run), json.dumps({"session": payload["session_id"], "mode": payload.get("permission_mode"), "time": time.time()}))
+    if "start" in calls:
+        plan = project.latest()
+        if plan and plan["state"] == "planned":
+            leave_sign(project, plan, payload)
     return ""
+
+
+def leave_sign(project, run, payload):
+    """Show `autopilot.py start` and `continue` that this hook answers, and in which permission mode."""
+    fwlib.write_atomic(project.sign(run), json.dumps({"session": payload["session_id"], "mode": payload.get("permission_mode"), "time": time.time()}))
 
 
 def note_user(payload):
     """Leave the mark when the user wrote, and not when a helper, a command or a timer woke the session."""
+    project, run, own = find_run(payload)
+    if own and run["state"] == "running":
+        night_session.saw(project, run, payload["session_id"])
     if payload["prompt"].lstrip().startswith(NOT_THE_USER):
         return
-    project, run, own = find_run(payload)
     if own:
-        fwlib.write_atomic(user_mark(project, run), json.dumps({"time": time.time()}))
-        if run["state"] != "running":  # the report stands right above
+        over = run["state"] != "running"
+        fwlib.write_atomic(user_mark(project, run), json.dumps({"time": time.time(), "over": over}))
+        if over:  # the report stands right above
             fwlib.write_atomic(project.report_read(run), "")
 
 
@@ -156,12 +177,18 @@ def keep_going(payload):
     project, run, own = find_run(payload)
     if not own:
         return ""
-    user_mark(project, run).unlink(missing_ok=True)
+    mark = user_mark(project, run)
+    if not fwlib._read_json(mark).get("over"):
+        mark.unlink(missing_ok=True)
     if run["state"] != "running":
         return ""
+    night_session.saw(project, run, payload["session_id"])
     import night_stop  # only here, so a mistake in it cannot stop the check of the tools
 
-    return night_stop.next_step(project, run, running(payload.get("background_tasks") or ()))
+    step = night_stop.next_step(project, run, running(payload.get("background_tasks") or ()))
+    if not step:
+        night_session.saw(project, run, payload["session_id"], open_turn=False)
+    return step
 
 
 def main(stream=None):

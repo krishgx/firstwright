@@ -181,12 +181,54 @@ def test_a_message_without_a_run_writes_nothing(repo, prompt):
     assert not (repo / ".firstwright").exists()
 
 
-def test_only_the_newest_run_counts(tree, run, bash):
+@pytest.fixture
+def newer(repo):
+    """Writes a second, newer run and returns its folder."""
+
+    def write(**changes):
+        folder = repo / ".firstwright" / "autopilot" / f"{ID}-2"
+        folder.mkdir(exist_ok=True)
+        (folder / "run.json").write_text(json.dumps({"id": folder.name, "packages": [], **changes}))
+        return folder
+
+    return write
+
+
+def test_a_new_plan_lifts_no_limits(tree, run, newer, bash, prompt):
+    folder = run(state="ended")
+    planned = newer(state="planned")
+    assert "is over" in bash("git push") and "is over" in bash(f"{SCRIPT} start")
+    assert not (planned / "sign.json").exists()
+    prompt("plan the next night")
+    assert (folder / "user.json").exists() and not (planned / "user.json").exists()
+    assert not bash("git push") and not bash(f"{SCRIPT} start") and (planned / "sign.json").exists()
+
+
+def test_a_newer_run_of_the_session_brings_the_limits_back(tree, run, newer, bash, prompt):
     run(state="ended")
-    newer = tree.parents[2] / ".firstwright" / "autopilot" / f"{ID}-2"
-    newer.mkdir()
-    (newer / "run.json").write_text(json.dumps({"id": newer.name, "state": "planned"}))
-    assert not bash("git push")
+    prompt("good morning")
+    newer(state="running", session="s1")
+    assert bash("git push")
+
+
+@pytest.mark.parametrize("state", ["running", "ended"])
+@pytest.mark.parametrize("command", ["save plan.json", "check", "discard", "start"])
+def test_a_limited_session_plans_nothing(tree, run, bash, prompt, state, command):
+    run(state=state)
+    assert "needs the user" in bash(f"{SCRIPT} {command}") and "needs the user" in bash(f"git status && {SCRIPT} {command}")
+    assert "needs the user" in bash(f"{SCRIPT.replace('python3', 'python3 -u -B')} {command}")
+    assert not bash(f"{SCRIPT} show") and not bash(f"{SCRIPT} report")
+    if state == "ended":
+        prompt("plan again")
+        assert not bash(f"{SCRIPT} {command}")
+
+
+def test_the_checks_of_the_run_reach_the_command_rules(tree, run, bash, monkeypatch):
+    seen = []
+    monkeypatch.setattr(night_hook, "check_line", lambda command, night: seen.append(night.checks) or "")
+    run(checks=["npm test"])
+    bash("npm test")
+    assert [list(checks) for checks in seen] == [["npm test"]]
 
 
 def test_a_missing_night_worktree_locks_nobody_out_after_the_run(repo, run, ask, prompt):

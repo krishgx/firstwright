@@ -108,6 +108,7 @@ def test_a_full_night(repo, tree, call, clock):
     call("note", "choice", "Blue,\nas in taste.md")
     call("note", "untested", "The mail itself")
     assert call("finish", "a")[0] == 0
+    clock.now += 1  # else the reviews of a would count for the next ticket
     call("next")
     work(tree, "half\n")
     call("park", "b", "--question", "Blue\nor red?")
@@ -154,7 +155,7 @@ Started 28 December, 22:00. Ended 29 December, 05:40. Reason: all tickets are fi
 The finished work is on the branch `{BRANCH}`. The night pushed and merged nothing.
 """
     assert (folder(repo) / "report.md").read_text(encoding="utf-8") == expected
-    assert code == 0 and out.endswith(f"\n\n{expected}\n") and "Tell the user this report" in out and "end the turn" in out
+    assert code == 0 and out.endswith(f"\n\n{expected}\n") and "Tell the user this report" in out and "`TaskStop`" in out and "end the turn" in out
     assert not (folder(repo) / READ).exists()
     before = read(repo)
     assert call("report") == (0, expected + "\n", "")
@@ -169,6 +170,11 @@ def test_a_part_without_content_is_missing(repo, tree, clock):
     assert [line for line in report.splitlines() if line.startswith("## ")] == ["## Not finished", "## How the night ended"]
     assert part(report, "Not finished") == "- Not started: a (Title of a), b (Title of b), c (Title of c), d (Title of d)."
     assert "Stopped 28 December, 22:01." in report and "Reason" not in report and f"no new work on the branch `{BRANCH}`" in report
+
+
+def test_a_sentence_gets_one_end():
+    for text, said in (("Blue", "Blue."), ("Blue?", "Blue?"), ("Blue? (It is built.)", "Blue? (It is built.)"), ("Blue (or red)", "Blue (or red).")):
+        assert autopilot_report.sentence(text) == said
 
 
 def test_finished_work_without_a_note_says_so(repo, tree, call):
@@ -233,7 +239,10 @@ def test_a_run_past_its_end_broke_off(repo, tree):
     change(repo, ends=NOW + 60)
     seen(repo, NOW + 50)
     assert "still on" in text(repo, NOW + 59)
-    assert "broken off" in text(repo, NOW + 60)
+    for now in (NOW + 60, NOW + 50 + 30 * 60):
+        said = text(repo, now)
+        assert "The night is just ending. " in said and "It is just ending" in said and "broken off" not in said and "still on" not in said
+    assert "broken off" in text(repo, NOW + 51 + 30 * 60)
 
 
 def test_every_sign_of_life_counts(repo, tree, clock):
@@ -283,6 +292,27 @@ def test_a_branch_that_the_user_moved_stays(repo, tree, call, monkeypatch):
     git(repo, "worktree", "remove", "--force", str(tree))
     git(repo, "branch", "-D", BRANCH)
     assert "is gone" in call("report")[1]
+
+
+def test_a_commit_that_the_user_took_back_stays_back(repo, tree, call):
+    finish_a(tree, call)
+    call("stop")
+    git(tree, "reset", "-q", "--soft", "HEAD~1")  # the files stay as they are, to commit them in another way
+    before = git(repo, "rev-parse", BRANCH)
+    call("report")
+    assert git(repo, "rev-parse", BRANCH) == before
+
+
+def test_a_completed_move_is_done_once(repo, tree, call, die):
+    work(tree)
+    review()
+    die(call, "a")
+    change(repo, state="stopped", stopped=NOW)
+    call("report")
+    assert git(repo, "rev-parse", BRANCH) == read(repo)["last"] == read(repo)["moved"]
+    git(tree, "reset", "-q", "--soft", "HEAD~1")
+    call("report")
+    assert git(repo, "rev-parse", BRANCH) == read(repo)["base"]
 
 
 def test_ended_after_three_stops_with_open_work(repo, tree):

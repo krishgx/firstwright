@@ -2,7 +2,7 @@
 name: autopilot
 description: "For Claude Code only: plan a night of work with the user, start it after one yes, and build the approved tickets alone until the morning. It sorts the open tickets, asks every open decision at once, and proves that the project's checks pass where the night will happen. Runs only when the user calls /firstwright:autopilot."
 disable-model-invocation: true
-argument-hint: "[plan | report | stop]"
+argument-hint: "[plan | continue | report | stop]"
 hooks:
   PreToolUse:
     - hooks:
@@ -25,9 +25,10 @@ hooks:
 
 - Without an argument: all steps below.
 - `plan`: steps 1 to 5, then end.
+- `continue`: go on with a night whose session was closed. Only "Continue a night" below, and then step 8.
 - `report`: only step 9.
 - `stop`: run the command below, then go on with step 9.
-- Anything else: name these four in one line, and end.
+- Anything else: name these five in one line, and end.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" stop --reason "the user asked for it"
@@ -46,6 +47,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/settings.py" show --data-dir "${CLAUDE_PL
 - **`none`**: run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker_none.py" ready`, then the same with `backlog`, from the project folder.
 - **Any other tracker**: load the skill `firstwright-<tracker>:tracker` and list the ready frontier and the backlog the way it says.
   If it cannot be loaded, tell the user in one line that the add-on is missing and use `none`.
+
+Both lists leave out open tickets that still wait for another one.
+Look at the other tickets of the same milestones too (`show REF`, or the ticket files with `none`): one that waits only for candidates of tonight is a candidate itself.
 
 Then read the open handoff notes in the main checkout's `.firstwright/handoffs/branches/`, and the code that each candidate touches.
 Done when you have a list of candidates, and for each one the files it touches and the command that would prove it.
@@ -184,7 +188,23 @@ A question that comes up at night:
 
 Also note what the morning report needs: `note untested "..."` for what no check covered, and `note found "..."` for other useful work, which you do not build.
 
-The limits of the night stay on after the run, until the user writes again.
+A usage limit only makes a pause: Claude Code goes on by itself when it resets, and the script does not count that time for the ticket.
+The limits of the night stay on after the run, until the user writes in this session.
+
+### Continue a night
+
+Closing the session switches off the limits of the night and ends its helpers and the timer, also when the user opens it again.
+Calling this command brings the limits back.
+
+1. Read `worktree.path` from `autopilot.py show --json`, and enter that folder with `EnterWorktree` and its `path`, unless you are in it.
+2. Run this there, as a command of its own:
+
+   ```bash
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.py" continue
+   ```
+
+If it refuses, give the user every reason and end.
+If it continues, go on with step 8 in the same turn; no helper of before is still at work.
 
 ## 9. The morning
 

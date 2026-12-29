@@ -35,6 +35,7 @@ import autopilot
 import autopilot_finish
 import autopilot_run
 import night_reviews
+import night_session
 
 BRANCH = f"night/{DAY}"
 SURGEON, SECURITY = "firstwright:surgeon-reviewer", "firstwright:security-reviewer"
@@ -44,7 +45,7 @@ SURGEON, SECURITY = "firstwright:surgeon-reviewer", "firstwright:security-review
 def proof(monkeypatch):
     """What the comparison of tests and packages finds; nothing unless a test says so."""
     found = {"weakened": [], "added": []}
-    monkeypatch.setattr(autopilot_finish.night_proof, "weakened", lambda folder, old, new, may_change: found["weakened"])
+    monkeypatch.setattr(autopilot_finish.night_proof, "weakened", lambda folder, old, new, may_change, checks: found["weakened"])
     monkeypatch.setattr(autopilot_finish.night_packages, "added_packages", lambda folder, old, new: found["added"])
     monkeypatch.setattr(autopilot_finish.night_packages, "unapproved", lambda names, approved: [n for n in names if n not in approved])
     return found
@@ -483,22 +484,15 @@ def test_park_removes_nothing_while_something_still_writes(repo, tree, call, mon
 
 @pytest.mark.parametrize("cleaned", [True, False])
 def test_a_park_that_died_can_be_repeated(repo, tree, call, monkeypatch, cleaned):
-    real = autopilot_finish.git
-
-    def die(folder, *args, **more):
-        if args[0] == "add":
-            raise KeyboardInterrupt
-        return real(folder, *args, **more)
-
-    def die_later(*_):
+    def die(*_):
         raise KeyboardInterrupt
 
     work(tree)
     with monkeypatch.context() as broken:
         if cleaned:
-            broken.setattr(autopilot_run.Project, "store", die_later)
+            broken.setattr(autopilot_run.Project, "store", die)
         else:
-            broken.setattr(autopilot_finish, "git", die)
+            broken.setattr(autopilot_finish, "keep_ignored", die)
         with pytest.raises(KeyboardInterrupt):
             call("park", "M1-1", "--question", "Why?")
     assert (tree / "new.txt").exists() != cleaned
@@ -525,6 +519,88 @@ def test_park_works_only_in_the_night_worktree(tree, call, spoil, said):
     assert (tree / "new.txt").exists()
 
 
+def hide(tree, name="lib/new.py", text="x = 1\n"):
+    """A new file under an ignore rule of the project."""
+    exclude = tree.parents[2] / ".git" / "info" / "exclude"
+    exclude.write_text("lib/\nnode_modules/\n")
+    (tree / name).parent.mkdir(parents=True, exist_ok=True)
+    (tree / name).write_text(text)
+
+
+def test_finish_refuses_new_code_that_git_ignores(repo, tree, call):
+    hide(tree, "lib/old.py")
+    change(repo, ignored=["lib/old.py"])
+    hide(tree, "node_modules/a/index.js")
+    hide(tree, "lib/notes.txt")
+    work(tree)
+    review()
+    hide(tree)
+    said = one(call("finish", "M1-1")[2])
+    assert "lib/new.py" in said and ".gitignore" in said and "ename" in said
+    for other in ("old.py", "index.js", "notes.txt"):
+        assert other not in said
+    (tree / "lib" / "new.py").unlink()
+    assert call("finish", "M1-1")[0] == 0
+
+
+def test_only_ignored_code_is_not_called_no_changes_alone(tree, call):
+    hide(tree)
+    assert "lib/new.py" in call("finish", "M1-1")[2]
+
+
+@pytest.mark.parametrize("more", [True, False])
+def test_park_keeps_new_code_that_git_ignores_out_of_git(repo, tree, call, more):
+    """It can be a secret, such as local settings, so it never gets into a commit."""
+    hide(tree, "lib/old.py")
+    change(repo, ignored=["lib/old.py"])
+    hide(tree, "lib/a/[new].py")
+    if more:
+        work(tree)
+    code, out, _ = call("park", "M1-1", "--question", "Why?")
+    parked = ticket_of(repo, "M1-1")
+    kept = repo / ".firstwright" / "autopilot" / read(repo)["id"] / "ignored" / "M1-1"
+    assert code == 0 and parked["kept"] == ["lib/a/[new].py"] and str(kept) in out
+    assert (kept / "lib" / "a" / "[new].py").read_text() == "x = 1\n" and not (kept / "lib" / "old.py").exists()
+    assert bool(parked["branch"]) == more and "lib/" not in str(files(tree, parked["branch"]) if more else "")
+    assert not (tree / "lib" / "a" / "[new].py").exists() and (tree / "lib" / "old.py").exists()  # else the next ticket could not finish
+
+
+def test_a_virtual_environment_is_no_code_of_the_ticket(tree, call):
+    hide(tree, "lib/env/pyvenv.cfg")
+    for name in ("lib/env/bin/tool.py", "lib/deps/a.ex", "lib/x/site-packages/a.py"):
+        hide(tree, name)
+    work(tree)
+    review()
+    assert call("finish", "M1-1")[0] == 0
+
+
+def test_a_security_no_counts_until_a_yes_for_these_files(tree, call):
+    work(tree)
+    review("BLOCK", "a1", SECURITY)
+    work(tree, "fixed\n")
+    review(agent="a2")
+    assert SECURITY in one(call("finish", "M1-1")[2])
+    review("PASS", "a3", SECURITY)
+    assert call("finish", "M1-1")[0] == 0
+
+
+def test_the_refusal_about_tests_says_what_to_do_and_gets_the_checks(repo, tree, call, monkeypatch):
+    seen = []
+    monkeypatch.setattr(autopilot_finish.night_proof, "weakened", lambda *given: seen.append(given[4]) or ["tests/test_a.py: changed"])
+    work(tree)
+    review()
+    assert "Undo that, or park the ticket" in one(call("finish", "M1-1")[2])
+    assert seen == [read(repo)["checks"]]
+
+
+def test_a_stop_while_park_works_stays(repo, tree, call, monkeypatch):
+    real = autopilot_finish.save_work
+    monkeypatch.setattr(autopilot_finish, "save_work", lambda *given: change(repo, state="stopped", reason="enough") or real(*given))
+    work(tree)
+    assert call("park", "M1-1", "--question", "Why?")[0] == 0
+    assert (read(repo)["state"], read(repo)["reason"], ticket_of(repo, "M1-1")["state"]) == ("stopped", "enough", "parked")
+
+
 def test_park_needs_a_question(tree, call):
     assert "question is empty" in one(call("park", "M1-1", "--question", " ")[2])
 
@@ -543,6 +619,8 @@ def test_the_command_line_with_the_real_comparison(repo, save, call, monkeypatch
     current(repo, "M1-1")
     tree = night(repo)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    night_session.saw(autopilot_run.Project(repo), read(repo), "s1")  # as the night hook does
 
     def cli(*args):
         return subprocess.run([sys.executable, str(SCRIPTS_DIR / "autopilot.py"), *args], cwd=tree, capture_output=True, text=True, encoding="utf-8", check=False)

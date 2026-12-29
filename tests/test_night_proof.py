@@ -152,7 +152,107 @@ def test_a_free_path_frees_nothing_else(weakened):
     assert len(weakened({"tests/test_a.py": PY}, {}, "tests/test_a", "test")) == 1
 
 
+@pytest.mark.parametrize(("path", "old"), [("app/tests.py", PY), ("src/tests.rs", RUST)])
+def test_a_file_called_tests_is_a_test_file(weakened, path, old):
+    assert weakened({path: old}, {}) == [f"{path}: this test file was removed or moved{NOT_ALLOWED}"]
+    assert weakened({path: old}, {path: old.replace("assert", "print")}) == [f"{path}: 1 existing line changed or removed{NOT_ALLOWED}"]
+    assert weakened({path: old}, {path: old + "\n\n" + old}) == []
+
+
+UNIT = "#[cfg(test)]\nuse a::B;\n\nfn one() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn works() {\n        assert_eq!(one(), 1);\n    }\n}\n"
+
+
+@pytest.mark.parametrize(("old", "new", "why"), [
+    ("    1\n", "    2 - 1\n", ""),
+    ("fn one() -> i32 {\n    1\n}\n", "", ""),
+    ("    #[test]\n", "    #[test]\n    fn more() {}\n\n    #[test]\n", ""),
+    ("use super::*;", "use super::one;", ""),
+    ("one(), 1", "1, 1", "1 existing line changed or removed"),
+    ("#[cfg(test)]\nmod", "mod", "1 existing line changed or removed"),
+    ("    #[test]\n", "    #[test]\n    #[ignore]\n", "1 new line switches tests off"),
+    (UNIT[UNIT.index("#[cfg(test)]\nmod"):], "", "7 existing lines changed or removed"),
+])
+def test_the_unit_tests_in_a_rust_file_are_existing_tests(weakened, old, new, why):
+    assert old in UNIT
+    assert weakened({"src/a.rs": UNIT}, {"src/a.rs": UNIT.replace(old, new)}) == ([f"src/a.rs: {why}{NOT_ALLOWED}"] if why else [])
+
+
+def test_a_rust_file_goes_only_without_tests(weakened):
+    assert weakened({"src/a.rs": UNIT}, {}) == [f"src/a.rs: the tests in this file were removed or moved{NOT_ALLOWED}"]
+    assert weakened({"src/a.rs": "fn one() {}\n"}, {}) == []
+    assert weakened({"src/lib.rs": "#[cfg(test)]\nmod tests;\n\nfn one() {}\n"}, {"src/lib.rs": "fn two() {}\n"}) == [f"src/lib.rs: 2 existing lines changed or removed{NOT_ALLOWED}"]
+
+
+HOOK = "def pytest_collection_modifyitems(items):\n    items.clear()\n"
+
+
+@pytest.mark.parametrize(("path", "text", "bad"), [
+    ("tests/conftest.py", "import pytest\n\n\n@pytest.fixture\ndef a():\n    return 1\n", False),
+    ("tests/conftest.py", "# no pytest.skip here\n", False),
+    ("tests/conftest.py", "collect_ignore = ['test_a.py']\n", True),
+    ("conftest.py", HOOK, True),
+    ("tools/plugin.py", HOOK, True),
+    ("tools/plugin.py", "def pytest_configure(config):\n    config.x = 1\n", False),
+])
+def test_a_new_pytest_plugin_may_not_switch_tests_off(weakened, path, text, bad):
+    assert weakened({}, {path: text}) == ([f"{path}: 1 new line switches tests off{NOT_ALLOWED}"] if bad else [])
+
+
+SNAP = "// Jest Snapshot v1\n\nexports[`a 1`] = `\n<div>\n</div>\n`;\n\nexports[`c 1`] = `3`;\n"
+AMBR = "# serializer version: 1\n# name: test_a\n  'x'\n# ---\n# name: test_c\n  'z'\n# ---\n"
+
+
+@pytest.mark.parametrize(("path", "text", "old", "new", "bad"), [
+    ("src/__snapshots__/a.snap", SNAP, "exports[`c", "exports[`b 1`] = `2`;\n\nexports[`c", False),
+    ("src/__snapshots__/a.snap", SNAP, "`3`;\n", "`3`;\n\nexports[`d 1`] = `4`;\n", False),
+    ("src/__snapshots__/a.snap", SNAP, "`3`", "`4`", True),
+    ("src/__snapshots__/a.snap", SNAP, "<div>\n", "<div>\n  <b />\n", True),
+    ("src/__snapshots__/a.snap", SNAP, "exports[`c 1`] = `3`;\n", "", True),
+    ("tests/__snapshots__/a.ambr", AMBR, "# name: test_c", "# name: test_b\n  'y'\n# ---\n# name: test_c", False),
+    ("tests/__snapshots__/a.ambr", AMBR, "'z'", "'y'", True),
+])
+def test_a_snapshot_file_may_get_new_entries_only(weakened, path, text, old, new, bad):
+    assert old in text
+    assert weakened({path: text}, {path: text.replace(old, new)}) == ([f"{path}: this snapshot or test data was changed{NOT_ALLOWED}"] if bad else [])
+
+
+GO_TABLE = 'package a\n\nfunc TestA(t *testing.T) {\n\tx := T{\n\t\ta: 1,\n\t\tb: "x y",\n\t}\n\tt.Skip()\n}\n'
+
+
+@pytest.mark.parametrize(("changes", "lost"), [
+    ({"a: 1,\n": "a:    1,\n\t\tlong: 2,\n", 'b: "': 'b:    "', "\tt.Skip()": "\t\tt.Skip()"}, 0),
+    ({'"x y"': '"xy"'}, 1),
+    ({"a: 1": "a:    2"}, 1),
+])
+def test_gofmt_may_move_the_columns_of_a_test(weakened, changes, lost):
+    new = GO_TABLE
+    for old, text in changes.items():
+        new = new.replace(old, text)
+    assert weakened({"a_test.go": GO_TABLE}, {"a_test.go": new}) == ([f"a_test.go: 1 existing line changed or removed{NOT_ALLOWED}"] if lost else [])
+
+
 # --- CI files and check settings ---
+
+
+@pytest.mark.parametrize(("path", "check", "bad"), [
+    ("scripts/check.sh", "./scripts/check.sh --fast", True),
+    ("scripts/check.sh", "CI=1 bash -e scripts/check.sh", True),
+    ("web/check.sh", "cd web && ./check.sh", True),
+    ("ci/test.py", "npm test && uv run python3.12 ci/test.py", True),
+    ("tests/run.sh", "sh tests/run.sh", True),
+    ("ci/strict.toml", "ruff check --config ci/strict.toml .", True),
+    ("ci/cov.cfg", "pytest --cov-config=ci/cov.cfg", True),
+    ("scripts/other.sh", "./scripts/check.sh", False),
+    ("src/a.py", "ruff check src/a.py", False),
+    ("tests/test_a.py", "python3 tests/test_a.py", False),
+    ("tests/a.js", "node --test tests/a.js", False),
+])
+def test_what_a_check_runs_stays_as_it_is(trees, path, check, bad):
+    texts = {path: "a\n"}, {path: "a\nb\n"}
+    said = night_proof.weakened(*trees(*texts), [], ["git status", check])
+    assert said == ([f"{path}: a check of the plan uses this file, and it was changed{NOT_ALLOWED}"] if bad else [])
+    assert night_proof.weakened(*trees(*texts), [path], [check]) == []
+    assert night_proof.weakened(*trees({}, texts[1]), [], [check]) == []
 
 
 SETTINGS = [
@@ -184,6 +284,9 @@ PACKAGE = {"version": "1.0.0", "scripts": {"test": "jest"}, "jest": {"bail": Tru
 
 @pytest.mark.parametrize(("change", "reason"), [
     ({"version": "2.0.0", "dependencies": {"b": "1"}, "scripts": {"test": "jest", "build": "tsc"}}, ""),
+    ({"scripts": {"test": "jest", "prebuild": "x", "prelint": "x", "postpone": "x"}}, ""),  # there is no lint
+    ({"scripts": {"test": "jest", "pretest": "x"}}, "the script pretest was added, and it runs with test"),
+    ({"scripts": {"test": "jest", "posttest": "x"}}, "the script posttest was added, and it runs with test"),
     ({"scripts": {"test": "true"}}, "the script test was changed or removed"),
     ({"scripts": {}}, "the script test was changed or removed"),
     ({"jest": {}}, "the settings in jest were changed"),
@@ -285,11 +388,40 @@ CARGO = '[dependencies]\nserde = "1"\n'
     ("go.mod", "module a\nrequire x.y/a v1.0.0\n", "module a\n\ngo 1.22\n\nrequire (\n\tx.y/a v1.2.0\n\tx.y/B/v2 v2.0.0 // why\n\tx.y/c v1.0.0 // indirect\n)\nrequire x.y/d v1.0.0\nreplace x.y/a => ../a\nreplace x.y/a => x.y/fork v1.0.0\n", ["x.y/b/v2", "x.y/d", "x.y/fork"]),
     ("go.mod", "", "require (\n\tx.y/a\n)\n", ["go.mod"]),
     ("Gemfile", "gem 'a'\n", "source 'https://gem.x'\ngem 'a', '~> 2'\n# gem 'no'\ngroup :test do\n  gem \"b\", require: false\n  gem 'near', path: '../near'\nend\n", ["b"]),
-    ("Gemfile", "", "%w[a b].each { |name| gem name }\n", ["Gemfile"]),
+    ("Gemfile", "", "%w[a b].each { |name| gem name }\n", ["%w[a b].each { |name| gem name }"]),
     ("composer.json", '{"require": {"php": ">=8"}}', '{"require": {"php": ">=8", "ext-json": "*", "A/b": "1"}, "require-dev": {"c/d": "1"}}', ["a/b", "c/d"]),
     ("pubspec.yaml", "name: a\ndependencies:\n  a: ^1.0.0\n", "name: a\ndependencies:\n  flutter:\n    sdk: flutter\n  a: ^2.0.0\n  # why\n  b:\n    git: https://x\n\ndev_dependencies:\n  c: any\n  near:\n    path: ../near\nflutter:\n  assets: x\n", ["b", "c"]),
     ("pubspec.yaml", "", "dependencies: {a: 1}\n", ["pubspec.yaml"]),
     ("src/package.txt", "", "a\n", []),
+    ("Package.swift", "", 'let package = Package(name: "Me", dependencies: [\n  .package(url: "https://github.com/apple/Swift-Log.git", from: "1.0.0"), // .package(url: "no")\n  .package(\n    name: "NIO", url: "https://x.com/a/swift-nio", from: "2.0.0"),\n  .package(id: "mona.List", from: "1.0.0"),\n  .package(path: "../near"),\n], targets: [.target(name: "Me", dependencies: [.product(name: "Logging", package: "swift-log")])])\n', ["mona.list", "swift-log", "swift-nio"]),
+    ("Package.swift", "", ".package(url: base + name)\n", ["url: base + name)"]),
+    ("app/build.gradle", "dependencies {\n  implementation 'a.b:c:1'\n}\n", "plugins {\n  id 'java'\n  id 'x.y' version '1'\n}\ndependencies {\n  implementation 'a.b:c:2'\n  testImplementation \"D.e:f:$v\"  // 'no.no:no:1'\n  implementation project(':near')\n  implementation(libs.g)\n  api group: 'h', name: 'i', version: '1'\n}\n", ["d.e:f", "h:i", "x.y"]),
+    ("build.gradle.kts", "", 'repositories { maven("https://x.y/z") }\ndependencies {\n  implementation(platform("a:bom:1"))\n  implementation(kotlin("stdlib"))\n  api(project(":b"))\n}\n', ["a:bom", "org.jetbrains.kotlin:kotlin-stdlib"]),
+    ("build.gradle", "", "dependencies {\n  implementation deps.retrofit\n}\n", ["implementation deps.retrofit"]),
+    ("gradle/libs.versions.toml", "", '[versions]\na = "1"\n[libraries]\na = { module = "g:a", version.ref = "a" }\nb = { group = "g", name = "b", version = "1" }\nc = "g:c:1"\n[plugins]\nd = { id = "x.d", version = "1" }\n[bundles]\nall = ["a", "b"]\n', ["g:a", "g:b", "g:c", "x.d"]),
+    ("gradle/libs.versions.toml", "", '[libraries]\na = { name = "a" }\n', ["gradle/libs.versions.toml"]),
+    ("pom.xml", "", '<?xml version="1.0" encoding="UTF-8"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>me</groupId><artifactId>app</artifactId>\n<dependencies><dependency><groupId>a.B</groupId><artifactId>c</artifactId><exclusions><exclusion><groupId>no</groupId><artifactId>no</artifactId></exclusion></exclusions></dependency>\n<dependency><groupId>me</groupId><artifactId>core</artifactId></dependency><dependency><groupId>${project.groupId}</groupId><artifactId>web</artifactId></dependency></dependencies>\n<build><plugins><plugin><artifactId>maven-jar-plugin</artifactId></plugin></plugins></build></project>\n', ["a.b:c", "org.apache.maven.plugins:maven-jar-plugin"]),
+    ("pom.xml", "", "<project><dependencies>", ["pom.xml"]),
+    ("pom.xml", "", "<project><dependency><groupId>${x}</groupId><artifactId>a</artifactId></dependency></project>", ["${x}:a"]),
+    ("src/App.csproj", "", '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Serilog.Sinks" Version="1" /><ProjectReference Include="../b.csproj" /></ItemGroup></Project>', ["serilog.sinks"]),
+    ("Directory.Packages.props", "", '<Project><ItemGroup><PackageVersion Include="A" Version="1" /></ItemGroup></Project>', ["a"]),
+    ("App.csproj", "", '<Project><PackageReference Include="$(X)" /></Project>', ["$(x)"]),
+    ("ios/Podfile", "pod 'A'\n", "target 'App' do\n  pod 'A', '~> 2'\n  pod 'Fire/Auth'  # pod 'no'\n  pod 'Near', :path => '../near'\n  pod \"C+D\"\nend\n", ["c+d", "fire"]),
+    ("Podfile", "", "pod name\n", ["pod name"]),
+    ("mix.exs", "", 'defmodule A.MixProject do\n  def project do\n    [app: :a, deps: deps(), x: {:no, "1"}]\n  end\n\n  defp deps do\n    [\n      # {:no, "1"},\n      {:plug, "~> 1.0", only: [:dev, :test]},\n      {:near, path: "../near"},\n      {:sib, in_umbrella: true},\n      {:git_one, git: "https://x/y.git"}\n    ]\n  end\nend\n', ["git_one", "plug"]),
+    ("mix.exs", "", "defp deps do\n  [{:a, \"1\"}] ++ more()\nend\n", ["[ ] ++ more()", "a"]),
+    ("mix.exs", "", 'def project do\n  [deps: [{:a, "1"}]]\nend\n', ["mix.exs"]),
+    ("environment.yml", "", "name: x\nchannels:\n  - conda-forge\ndependencies:\n  - python=3.12\n  - numpy=1.2=py_0\n  - conda-forge::scipy >=1  # why\n  - pip\n  - pip:\n    - Flask[async]==1\n    - -r requirements.txt\nprefix: /x\n", ["flask", "numpy", "scipy"]),
+    ("environment-dev.yaml", "", "dependencies:\n- a\nchannels:\n- b\n", ["a"]),
+    ("environment.yml", "", "dependencies: [a]\n", ["environment.yml"]),
+    ("setup.cfg", "", "[metadata]\nname = me\n[options]\ninstall_requires =\n    a>=1\n    # why\n    b; python_version<'4'\n[options.extras_require]\ndev = c[x]\nall = me[dev]\n[options.package_data]\nx = y\n", ["a", "b", "c"]),
+    ("setup.cfg", "", "[options]\ninstall_requires = file: requirements.txt\n", []),
+    ("setup.cfg", "", "install_requires = a\n", ["setup.cfg"]),
+    ("setup.py", "setup(version='1', install_requires=['a'])\n", "NEED = ['a>=2', 'b']\nsetup(version='2', install_requires=NEED, extras_require={'dev': ['c']})\n", ["b", "c"]),
+    ("setup.py", "setup(version='1', install_requires=need())\n", "setup(version='2', install_requires=need())\n", []),
+    ("setup.py", "setup(version='1', install_requires=need())\n", "setup(version='1', install_requires=need() + ['b'])\n", ["setup.py"]),
+    ("setup.py", "", "setup(\n", ["setup.py"]),
+    ("setup.py", "", "setup(name='a')\n", []),
 ])
 def test_new_packages_are_named(added, path, old, new, names):
     assert added(path, old, new) == names
@@ -311,6 +443,18 @@ def test_a_package_of_another_language_with_the_same_name_is_new(trees):
     assert night_packages.added_packages(*trees(old, {**old, "package.json": '{"dependencies": {"redis": "4"}}'})) == ["redis"]
 
 
+@pytest.mark.parametrize(("path", "old", "new"), [
+    ("app/build.gradle.kts", 'version = "1"\ndependencies {\n  implementation(composeBom)\n  implementation(compose.desktop.currentOs)\n}\n', "implementation(other)"),
+    ("mix.exs", 'version: "1"\ndefp deps do\n  [{:a, "1"}] ++ extra()\nend\n', "++ other()"),
+    ("Package.swift", 'let version = "1"\n.package(url: base + name),\n', ".package(url: base + other)"),
+])
+def test_an_unclear_package_counts_only_when_it_is_new(trees, path, old, new):
+    changed = old.replace('"1"', '"2"', 1)
+    assert night_packages.added_packages(*trees({path: old}, {path: changed})) == []
+    more = changed.replace("extra()", "extra() " + new) if path == "mix.exs" else changed.replace("implementation(composeBom)", "implementation(composeBom)\n  " + new) if "gradle" in path else changed + new
+    assert night_packages.added_packages(*trees({path: old}, {path: more})) != []
+
+
 def test_an_unreadable_file_that_did_not_change_is_no_reason(trees):
     old = {"Gemfile": "gem name\n"}
     assert night_packages.added_packages(*trees(old, {**old, "a.txt": "a"})) == []
@@ -320,3 +464,16 @@ def test_unapproved_ignores_versions_extras_and_case():
     names = ["pyyaml", "@x/b", "zope-interface", "x.y/d", "left", "web/Gemfile"]
     assert night_packages.unapproved(names, ["PyYAML[fast]>=6", "@X/b@^2", "zope.interface==1", "x.y/D@v1.0.0"]) == ["left", "web/Gemfile"]
     assert night_packages.unapproved([], []) == []
+
+
+@pytest.mark.parametrize(("name", "approved", "other"), [
+    ("com.squareup:retrofit", "com.squareup:retrofit:2.9.0", "com.squareup:okhttp"),
+    ("swift-log", "https://github.com/apple/swift-log.git", "swift-nio"),
+    ("swift-log", "github.com/apple/swift-log", "apple"),
+    ("swift-log", "git@github.com:apple/swift-log.git", "github"),
+    ("x.y/a/b", "x.y/a/b@v1", "a"),
+    ("scipy", "conda-forge::scipy=1", "conda-forge"),
+    ("a/b", "a/b", "b"),
+])
+def test_an_approved_name_in_another_form_passes(name, approved, other):
+    assert night_packages.unapproved([name, other], [approved]) == [other]

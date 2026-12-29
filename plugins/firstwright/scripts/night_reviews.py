@@ -86,7 +86,7 @@ def read(file, since):
 
 
 def objection(role, reviews, tree, needed=True):
-    """Why the reviews of this role do not let this state of the code pass, or ""."""
+    """Why the reviews of this role do not let this state of the code pass, or "". Once the role looked at the ticket, it is needed."""
     name, good = f"firstwright:{role}", GOOD[role]
     own = [review for review in reviews if review["role"] == role]
     here = [review for review in own if review["start"] == review["end"] == tree]
@@ -97,8 +97,8 @@ def objection(role, reviews, tree, needed=True):
         if not said:
             return f"the last review by {name} has no line that starts with `VERDICT:`. Start a new review"
         return f"{name} says {said!r}, and only {good!r} counts. Fix what it found, then start a new review"
-    if not needed:
-        return ""
     if own:
         return f"the code changed during or after the last review by {name}, so nobody reviewed it as it is now. Start a new review and change nothing until `finish`"
+    if not needed:
+        return ""
     return f"there is no review of this ticket by {name}. Start one, and change nothing until `finish`"

@@ -11,11 +11,13 @@ from pathlib import Path
 import autopilot_board
 import fwlib
 import night_reviews
-from autopilot_finish import move, tree_of
+import night_session
+from autopilot_finish import move, note_move, tree_of
 from autopilot_plan import Refused, one_line
 from autopilot_run import Project, git, own_tree, tip, tree_now
 
 SILENT = 45 * 60  # seconds without a sign of life; a waiting night leaves one every 20 minutes
+ENDING = 30 * 60  # the same after the stop time: a healthy run still sets its ticket aside then
 WEEK = 7 * 24 * 3600
 STOP = "`/firstwright:autopilot stop`"
 
@@ -25,9 +27,9 @@ STOP = "`/firstwright:autopilot stop`"
 
 def last_sign(project, run):
     """When the run was last seen at work."""
-    times = [run.get("started") or 0]
+    times = [run.get("started") or 0, fwlib._read_json(night_session.file_of(project, run)).get("time") or 0]
     for file in (project.runs / run["id"]).iterdir():
-        if not file.name.startswith((".", "report")):  # reading the report is no work
+        if not file.name.startswith((".", "report", "session", "sign")):  # reading the report or opening the session again is no work
             times.append(file.stat().st_mtime)
     for ticket in run.get("tickets", ()):
         times += [ticket.get("started") or 0, ticket.get("time") or 0]
@@ -39,7 +41,11 @@ def broke_off(project, run, now):
     if run["state"] != "running":
         return None
     last = last_sign(project, run)
-    return last if now >= run.get("ends", now + 1) or now - last > SILENT else None
+    return last if now - last > (ENDING if past_end(run, now) else SILENT) else None
+
+
+def past_end(run, now):
+    return now >= run.get("ends", now + 1)
 
 
 def numbers(run, on=False):
@@ -66,7 +72,7 @@ def name(ticket):
 
 def sentence(text):
     text = one_line(text)
-    return text if text.endswith((".", "?", "!")) else f"{text}."
+    return text if text.rstrip(")\"'`").endswith((".", "?", "!")) else f"{text}."
 
 
 def plural(number, word):
@@ -101,12 +107,14 @@ def finished(project, ticket, reviews):
     return f"- {name(ticket)} {sentence(ticket['goal'])}\n  {shown}Commit {commit[:10]}{size(project, commit)}."
 
 
-def answers(tickets):
-    lines = []
+def answers(project, run):
+    tickets, lines = run["tickets"], []
     for ticket in tickets:
         if ticket["state"] == "parked" and "waits_for" not in ticket:
             branch = ticket.get("branch")
             lines.append(f"- {name(ticket)} {sentence(ticket['question'])} " + (f"Its work so far is on the branch `{branch}`." if branch else "There is no work yet."))
+            if kept := ticket.get("kept"):
+                lines.append(f"  Files that git ignores are not on the branch, but kept in the folder `{(project.runs / run['id'] / 'ignored' / ticket['ref']).as_posix()}`: {', '.join(kept)}.")
             if after := [t["ref"] for t in tickets if t.get("waits_for") == ticket["ref"]]:
                 lines.append(f"- Waiting for {ticket['ref']}: {', '.join(after)}.")
     return lines
@@ -136,8 +144,10 @@ def ending(run, broke, now):
     start = f"Started {clock(run['started'])}. " if run.get("started") else ""
     if broke:
         limit = "" if now >= run["ends"] else ", or it waits for a usage limit to end"
-        return f"{start}It seems to have broken off{limit}: it was last seen at work on {clock(broke)}. {STOP} closes it."
+        return f"{start}It seems to have broken off{limit}: it was last seen at work on {clock(broke)}. {STOP} closes it{'' if past_end(run, now) else f', and {night_session.GO_ON} goes on with it'}."
     if run["state"] == "running":
+        if past_end(run, now):
+            return f"{start}It is just ending: its stop time was {clock(run['ends'])}."
         return f"{start}It is still on, until {clock(run['ends'])}."
     when = run.get(run["state"])  # `ended` or `stopped`
     end = run["state"].capitalize() + (f" {clock(when)}." if when else ".")
@@ -174,7 +184,7 @@ def text(project, run, now):
     parts = {
         "Finished": done,
         "Decided for you": noted["choice"],
-        "Waits for your answer": answers(tickets),
+        "Waits for your answer": answers(project, run),
         "Not finished": unfinished(project, run, on),
         "Not tested": noted["untested"] or (["Nothing was noted."] if done else []),
         "Other work noticed": noted["found"],
@@ -182,7 +192,7 @@ def text(project, run, now):
     }
     day = time.strptime(run["id"][:10], "%Y-%m-%d")
     number = f", run {run['id'][11:]}" if run["id"][11:] else ""
-    first = "The night is still on. " if on else "The night seems to have broken off. " if broke else ""
+    first = f"The night is {'just ending' if past_end(run, now) else 'still on'}. " if on else "The night seems to have broken off. " if broke else ""
     return "\n\n".join([
         f"# Night of {day.tm_mday} {time.strftime('%B %Y', day)}{number}",
         f"{first}{numbers(run, on)}.",
@@ -198,13 +208,17 @@ def complete(project, run):
     """Move the night branch to the last finished commit when `finish` died right before that."""
     tree, branch, last = project.tree(run["id"]), run["branch"], run.get("last")
     head = tip(project.main, f"refs/heads/{branch}")
-    if not last or not head or head != tip(project.main, f"{last}^"):
+    if not last or run.get("moved") == last or not head or head != tip(project.main, f"{last}^"):
         return
     if own_tree(tree, branch):
-        if tree_now(tree) == tree_of(tree, last):  # else the user took the commit back
-            move(tree, branch, head, last)
-    elif not any(name == branch and Path(path, ".git").exists() for path, name in fwlib.worktrees(project.main)):
+        if tree_now(tree) != tree_of(tree, last):  # someone worked on since then
+            return
+        move(tree, branch, head, last)
+    elif any(name == branch and Path(path, ".git").exists() for path, name in fwlib.worktrees(project.main)):
+        return
+    else:
         git(project.main, "update-ref", f"refs/heads/{branch}", last, head)
+    note_move(project, run, last)
 
 
 def file_of(project, run):
@@ -251,6 +265,19 @@ def report(project):
     if run["state"] != "running" or broke_off(project, run, now):  # else nobody would hear how the night ended
         fwlib.write_atomic(project.report_read(run), "")
     return 0
+
+
+def opened_again(folder, session):
+    """The line when the session of a running night was closed and opened again, or None. Its limits are gone then."""
+    project = Project(folder)
+    run = project.latest(started=True)
+    if not run or run["state"] != "running" or run["session"] != session:
+        return None
+    night_session.closed(project, run)
+    return (
+        f"firstwright: the autopilot run {run['id']} of this session is still on, but closing the session switched off its limits and its helpers. "
+        f"Type {night_session.GO_ON} to go on with it, or {STOP} to end it. Until then, do no work on it."
+    )
 
 
 def notice(folder):

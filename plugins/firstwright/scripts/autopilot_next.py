@@ -16,8 +16,9 @@ import autopilot_report
 import fwlib
 import night_packages
 import night_reviews
+import night_session
 import settings
-from autopilot_finish import place, tree_of
+from autopilot_finish import ignored_code, objections, place, tree_of
 from autopilot_plan import Refused, one_line
 from autopilot_run import SHORTEST, current, let_sleep, run_checks, tree_now
 
@@ -31,6 +32,7 @@ class Step(NamedTuple):
     kind: str  # "begin": a new ticket can start; "work": go on with the current one; "park": set it aside; "over": the run ends
     text: str  # the exact next step for the session, complete on its own: also right after the conversation was summarized
     reason: str = ""  # for "over": why the run ends, for the user
+    refused: str = ""  # the state of the files, when `finish` would refuse it whatever a review says
 
 
 def command(words):
@@ -51,20 +53,32 @@ def brief(project, run, ticket):
 # --- the next step -----------------------------------------------------------------
 
 
-def bad_rounds(ticket, reviews):
-    """How many states of the code failed: a reviewer said no, or `finish` found a failing check."""
-    refused = {review["end"] for review in reviews if review["verdict"] and review["verdict"] != night_reviews.GOOD[review["role"]]}
-    return len(refused) + len(ticket.get("failed", ()))
+def bad_rounds(ticket, reviews, refused):
+    """How many states of the code failed: a reviewer said no, `finish` would refuse them anyway, or it found a failing check."""
+    states = {review["end"] for review in reviews if review["verdict"] and review["verdict"] != night_reviews.GOOD[review["role"]]}
+    return len(states.union(ticket.get("refused", ()), [refused] if refused else [])) + len(ticket.get("failed", ()))
 
 
-def why_park(run, ticket, rounds, limit, now):
-    """The question for the user when this ticket may not go on, or ""."""
+def keep_refused(project, run, step):
+    """Remember the state that this step sends back, so it stays a fix round."""
+    now, ref = project.again(run), (current(run) or {}).get("ref")
+    ticket = current(now)
+    if step.refused and now["state"] == "running" and ticket and ticket["ref"] == ref and step.refused not in ticket.get("refused", ()):
+        more = {"refused": [*ticket.get("refused", ()), step.refused]}
+        project.store({**now, "tickets": [{**t, **more} if t["ref"] == ref else t for t in now["tickets"]]})
+
+
+def time_is_up(project, run, ticket):
+    """When this ticket has had its two hours of work. Waiting for a usage limit is no work."""
+    return ticket["started"] + LONGEST + night_session.paused(project, run, ticket["ref"])
+
+
+def out_of_time(project, run, ticket, now):
+    """The question for the user when the time of this ticket is up, or ""."""
     if now >= run["ends"]:
         return "Not finished before the stop time. Go on with it?"
-    if now >= ticket["started"] + LONGEST:
+    if now >= time_is_up(project, run, ticket):
         return "Not finished in two hours. Go on with it, split it, or leave it out?"
-    if rounds > limit:
-        return f"Still open after {limit} fix rounds: WHAT IS OPEN. How should it go on?"
     return ""
 
 
@@ -77,24 +91,36 @@ def decide(project, run, now):
         if run["ends"] - now < SHORTEST:
             return over("less than 30 minutes were left before the stop time, so no new ticket started")
         return Step("begin", f"Autopilot: the next ticket can start. Run {command('next')} in the night worktree {project.tree(run['id'])}, and do what it says.")
+    if question := out_of_time(project, run, ticket, now):
+        return Step("park", park_text(run, question))
     with project.main_settings():
         limit = int(next(used.value for used in settings.effective("workflow") if used.setting.key == "max_fix_rounds"))
+    tree = project.tree(run["id"])
+    state = tree_now(tree)
+    reasons = list(objections(run, ticket, tree, run.get("last") or run["base"], state))
+    refused = state if reasons else ""
     reviews = night_reviews.read(project.reviews(run), ticket["started"])
-    rounds = bad_rounds(ticket, reviews)
-    if question := why_park(run, ticket, rounds, limit, now):
-        return Step("park", park_text(run, question))
-    return Step("work", f"Autopilot, ticket {ticket['ref']} ({one_line(ticket['title'])}), in {project.tree(run['id'])}: " + work(project, run, ticket, reviews, f"fix round {rounds} of {limit}"))
+    rounds = bad_rounds(ticket, reviews, refused)
+    if rounds > limit:
+        return Step("park", park_text(run, f"Still open after {limit} fix rounds: WHAT IS OPEN. How should it go on?"), refused=refused)
+    todo = work(project, run, ticket, state, reasons, reviews, f"fix round {rounds} of {limit}")
+    return Step("work", f"Autopilot, ticket {ticket['ref']} ({one_line(ticket['title'])}), in {tree}: {todo}", refused=refused)
 
 
 def over(reason):
     return Step("over", f"Autopilot: the run ends, because {reason}. Run {command('next')}, and tell the user what it says.", reason)
 
 
-def work(project, run, ticket, reviews, fix_round):
-    """The next step for the current ticket, from the state of its files."""
+def work(project, run, ticket, state, reasons, reviews, fix_round):
+    """The next step for the current ticket, from the state of its files and the reasons why `finish` would refuse them."""
     ref, tree, last = ticket["ref"], project.tree(run["id"]), run.get("last") or run["base"]
-    state = tree_now(tree)
     busy = f"If a helper of this ticket is still at work, start no other one: see that the timer runs ({command('timer')} with `run_in_background`), and end the turn. Otherwise "
+    if reasons:
+        return (
+            f"{fix_round}, because `finish` would refuse these files whatever a reviewer says: {'; '.join(map(one_line, reasons))}. "
+            f"{busy}start a fresh `firstwright:fullstack-developer` with these reasons word for word and {brief(project, run, ticket)}. It commits nothing. {waiting()}. "
+            f"Start no review before this is solved. If the ticket cannot do without it, set the ticket aside instead: {command(f'park {ref} --question')} with one question."
+        )
     if state in (tree_of(tree, last), ticket.get("from")):
         return (
             f"nothing is built yet. {busy}start a fresh `firstwright:fullstack-developer` with {brief(project, run, ticket)} as its brief. It commits nothing. {waiting()}. "
@@ -113,12 +139,16 @@ def work(project, run, ticket, reviews, fix_round):
             f"It commits nothing. {waiting()}. {again}. If it finds the cause outside the files and changes nothing, run {command(f'finish {ref}')} again."
         )
     added = night_packages.added_packages(tree, last, state)
-    if said.get(SURGEON) and (said.get(SECURITY) or (not added and SECURITY not in said)):
+    looked = any(review["role"] == SECURITY for review in reviews)
+    if said.get(SURGEON) and (said.get(SECURITY) or not (added or looked)):
         return f"the review of exactly these files is good. If something about it is not covered by any check, keep that for the morning with {command('note untested')}. Change no file, and run {command(f'finish {ref}')} with `--message` in the project's commit style. It runs all checks, so give it a timeout of 10 minutes or run it in the background."
-    security = f"the change adds {one_line(', '.join(added))}" if added else "the change touches logins, permissions, payments, secrets, webhooks or packages"
+    security = "the change touches logins, permissions, payments, secrets, webhooks or packages"
+    if added or looked:
+        security = f"the change adds {one_line(', '.join(added))}" if added else "it already reviewed this ticket, and only a `PASS` for exactly these files counts"
     return (
         f"there is work that no reviewer has approved as it is now. {busy}read the last helper's report and the diff (`git diff {last[:10]}` and `git status`), and compare them with {brief(project, run, ticket)}. "
-        f"Complete: start `firstwright:{SURGEON}` with that file and the diff's range{', and also' if added else '; also'} `firstwright:{SECURITY}`{', because' if added else ' when'} {security}. "
+        f"Complete: start `firstwright:{SURGEON}` with that file and the diff's range{', and also' if added or looked else '; also'} `firstwright:{SECURITY}`{', because' if added or looked else ' when'} {security}. "
+        f"Tell a reviewer that `finish` runs all checks itself, and that only a plain last line `VERDICT: SHIP` (`VERDICT: PASS` for security) counts, without a condition. "
         f"From then until `finish`, change nothing: a review counts only for exactly these files. Not complete: start a `firstwright:fullstack-developer` for the rest. {waiting()}."
     )
 
@@ -148,7 +178,7 @@ def end(project, run, reason):
         project.store(run)
         let_sleep(run.get("awake"))
     report, wrong = autopilot_report.close(project, run)
-    over = f"Autopilot: the run {run['id']} is over. "
+    over = f"Autopilot: the run {run['id']} is over. First end the timer and every helper that still runs with `TaskStop`, so nothing wakes you for nothing. "
     if wrong:
         over += f"Something about its report failed: {'; '.join(wrong)}. `/firstwright:autopilot report` tries again. "
     if not report:
@@ -175,10 +205,13 @@ def next_step(project):
         ref, now = next(t["ref"] for t in run["tickets"] if t["state"] == "waiting"), time.time()
         # `from`: a parked ticket can leave files that git ignored only because of it. They are not work on this one.
         begun = {"state": "building", "started": now, "from": tree_now(tree)}
-        run = {**run, "tickets": [{**t, **begun} if t["ref"] == ref else t for t in run["tickets"]]}
+        ignored = ignored_code(tree)  # what the checks generated since the start is no work either
+        run = project.in_state("running")  # the user may have stopped it meanwhile
+        run = {**run, "ignored": ignored, "tickets": [{**t, **begun} if t["ref"] == ref else t for t in run["tickets"]]}
         project.store(run)
         autopilot_board.tell(project, ref, "in_progress")
         step = decide(project, run, now)
+    keep_refused(project, run, step)
     print(end(project, run, step.reason) if step.kind == "over" else step.text)
     return 0
 
@@ -204,7 +237,7 @@ def timer(project, minutes):
         raise Refused("the timer needs at least one minute")
     run, start = project.in_state("running"), time.time()
     ticket, before = current(run) or {}, files_now(project, run)
-    ref, limit = ticket.get("ref"), min(run["ends"], ticket["started"] + LONGEST if ticket else run["ends"])
+    ref, limit = ticket.get("ref"), min(run["ends"], time_is_up(project, run, ticket) if ticket else run["ends"])
     until = min(start + minutes * 60, limit)
     while (now := time.time()) < until:
         time.sleep(min(POLL, until - now))
@@ -238,9 +271,11 @@ def timer(project, minutes):
 def note(project, kind, text):
     """`autopilot.py note`: keep something for the morning report."""
     run = project.in_state("running")
-    if not text.strip():
+    ref = (current(run) or {}).get("ref")
+    text = text.strip().removeprefix(f"{ref}:").strip()  # the report puts the ticket in front
+    if not text:
         raise Refused("the note is empty")
-    line = {"time": time.time(), "kind": kind, "text": text.strip(), "ticket": (current(run) or {}).get("ref")}
+    line = {"time": time.time(), "kind": kind, "text": text, "ticket": ref}
     with open(project.runs / run["id"] / "notes.jsonl", "a", encoding="utf-8") as file:
         file.write(json.dumps(line) + "\n")
     print(f"noted for the morning: {one_line(text)}")

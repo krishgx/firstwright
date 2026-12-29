@@ -1,13 +1,15 @@
 """How a ticket ends at night: committed with proof (`finish`), or set aside with its work on a branch (`park`).
 
 `run["last"]` is the last finished commit. It is stored before the branch moves there, so a process that dies in
-between leaves enough to complete the move.
+between leaves enough to complete the move. `run["moved"]` is that commit once the move is done: a branch that is
+back at the parent later was moved by the user.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shutil
 import time
 
 import autopilot_board
@@ -18,6 +20,28 @@ from autopilot_plan import Refused, one_line
 from autopilot_run import current, git, own_tree, run_checks, tip, tree_now
 
 ENDED = ("finished", "parked")
+CODE = {*night_proof.LANGUAGES, *night_proof.OTHER_CODE}  # file extensions
+DEPENDENCIES = {"vendor", "Pods", "bower_components", "site-packages", "deps", "_build"}  # more folders than merge_worktree.py knows
+
+
+def ignored_code(tree):
+    """The untracked code files that git ignores, outside the folders of builds, dependencies and tools."""
+    import merge_worktree  # only here: it switches off Python's bytecode cache
+
+    paths, found = git(tree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0"), []
+    environments = tuple(path[: -len("pyvenv.cfg")] for path in paths if path.endswith("/pyvenv.cfg"))
+    for path in paths:
+        folders = path.split("/")[:-1]
+        usual = merge_worktree.ignored_allowed(path) or any(name.startswith(".") or name in DEPENDENCIES for name in folders)
+        if os.path.splitext(path)[1][1:].lower() in CODE and not usual and not (environments and path.startswith(environments)):
+            found.append(path)
+    return found
+
+
+def new_ignored_code(run, tree):
+    """The code files of `ignored_code` that were not there when the run or this ticket began."""
+    before = set(run.get("ignored", ()))
+    return [path for path in ignored_code(tree) if path not in before]
 
 
 def tree_of(folder, commit):
@@ -30,6 +54,10 @@ def move(tree, branch, old, new):
     git(tree, "update-ref", f"refs/heads/{branch}", new, old)
 
 
+def note_move(project, run, commit):
+    project.store({**project.again(run), "moved": commit})
+
+
 def place(project, run):
     """(the night worktree, the last finished commit, [what is wrong with the place]). Completes a `finish` that was cut off."""
     tree, last, wrong = project.tree(run["id"]), run.get("last") or run["base"], []
@@ -37,8 +65,9 @@ def place(project, run):
         wrong.append(f"this command does not run in the night worktree; enter {tree} first")
     if not own_tree(tree, run["branch"]):
         wrong.append(f"{tree} is not on the branch {run['branch']}, and only the user can switch it back")
-    elif last != run["base"] and tip(tree, "HEAD") == tip(tree, f"{last}^"):
+    elif last not in (run["base"], run.get("moved")) and tip(tree, "HEAD") == tip(tree, f"{last}^"):
         move(tree, run["branch"], tip(tree, "HEAD"), last)
+        note_move(project, run, last)
         print(f"completed: an earlier `finish` was cut off, and {run['branch']} is now at its commit {last[:10]}")
     return tree, last, wrong
 
@@ -58,21 +87,32 @@ def begin(project, ref):
     return run, ticket, tree, last, wrong
 
 
-def why_not(project, run, ticket, tree, last, now):
-    """Every reason why this state of the code is not a finished ticket, except for the checks."""
+def objections(run, ticket, tree, last, now):
+    """Every reason why this state of the code can never pass, whatever a review or a check says."""
     states = {t["ref"]: t["state"] for t in run["tickets"]}
     for needed in ticket["needs"]:
         if states[needed] != "finished":
             yield f"{ticket['ref']} needs {needed}, which is {states[needed]} and not finished"
     if tip(tree, "HEAD") != last:
         yield f"the night worktree is not at the last finished commit {last[:10]}. Only `finish` commits at night. Park the ticket: that keeps the work and the other commits on a branch of their own"
+    for reason in night_proof.weakened(tree, last, now, ticket["may_change"], run["checks"]):
+        yield f"{reason}. Undo that, or park the ticket"
+    if extra := night_packages.unapproved(night_packages.added_packages(tree, last, now), run["packages"]):
+        yield f"these new packages were not approved in the evening: {', '.join(extra)}. Do without them, or park the ticket"
+    if hidden := new_ignored_code(run, tree):
+        yield (
+            f"git ignores these new code files, so neither the review nor the commit would have them: {', '.join(hidden)}. "
+            "Move or rename the code that belongs to the ticket, or change `.gitignore` for exactly that code. Delete what a command only generated. Local settings and secrets never go into a commit"
+        )
+
+
+def why_not(project, run, ticket, tree, last, now):
+    """Every reason why this state of the code is not a finished ticket, except for the checks."""
+    yield from objections(run, ticket, tree, last, now)
     if now == tree_of(tree, last):
         yield "there are no changes, so there is nothing to finish"
         return
-    yield from night_proof.weakened(tree, last, now, ticket["may_change"])
     added = night_packages.added_packages(tree, last, now)
-    if extra := night_packages.unapproved(added, run["packages"]):
-        yield f"these new packages were not approved in the evening: {', '.join(extra)}. Do without them, or park the ticket"
     reviews = night_reviews.read(project.reviews(run), ticket["started"])
     for role, needed in (("surgeon-reviewer", True), ("security-reviewer", bool(added))):
         if wrong := night_reviews.objection(role, reviews, now, needed):
@@ -104,6 +144,7 @@ def finish(project, ref, message):
     ended = {"state": "finished", "commit": commit, "time": time.time(), "results": results}
     project.store({**run, "last": commit, "tickets": [{**t, **ended} if t["ref"] == ref else t for t in run["tickets"]]})
     move(tree, run["branch"], last, commit)
+    note_move(project, run, commit)
     print(f"finished: {ref}, commit {commit[:10]} on {run['branch']}")
     autopilot_board.tell(project, ref, "in_review", f"Autopilot: finished as commit {commit[:10]} on {run['branch']}. All checks passed, and the review is good.")
     return 0
@@ -130,6 +171,16 @@ def save_work(tree, run, ticket, question, now, last):
     return name
 
 
+def keep_ignored(project, run, ref, tree):
+    """Move new code that git ignores to the run's folder: it is in the way of the next ticket, and can hold secrets. (the folder, [its files])"""
+    folder = project.runs / run["id"] / "ignored" / ref
+    for path in new_ignored_code(run, tree):
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tree / path, folder / path)
+        (tree / path).unlink()
+    return folder, sorted(file.relative_to(folder).as_posix() for file in folder.rglob("*") if file.is_file())  # also of a `park` that died
+
+
 def dependents(tickets, ref):
     """The open tickets that need this one, directly or through others."""
     found = {ref}
@@ -150,15 +201,18 @@ def park(project, ref, question):
     branch = save_work(tree, run, ticket, question, now, last)
     if tree_now(tree) != now:
         raise Refused("files changed while the work was saved, so nothing was removed. End the helper or command that still writes there, then park again")
+    folder, kept = keep_ignored(project, run, ref, tree)
     git(tree, "add", "-A")  # git removes only files that it knows
     git(tree, "read-tree", "--reset", "-u", last)
     git(tree, "update-ref", f"refs/heads/{run['branch']}", last)
-    run = project.latest()
-    ended = {ref: {"state": "parked", "question": question, "time": time.time(), "branch": branch}}
+    run = project.again(run)  # the user may have stopped it meanwhile
+    ended = {ref: {"state": "parked", "question": question, "time": time.time(), "branch": branch, **({"kept": kept} if kept else {})}}
     for other in dependents(run["tickets"], ref):
         ended[other] = {"state": "parked", "waits_for": ref, "time": ended[ref]["time"]}
     project.store({**run, "tickets": [{**t, **ended.get(t["ref"], {})} for t in run["tickets"]]})
     print(f"parked: {ref}. " + (f"Its work is on {branch}" if branch else "It had no changes, so there is no branch"))
+    if kept:
+        print(f"note: git ignores {', '.join(kept)}, so they are not on a branch. They are kept in {folder}")
     for other in (t for t in run["order"] if t in ended and t != ref):
         print(f"parked too: {other}, because it waits for {ref}")
     if left := git(tree, "status", "--porcelain", "--untracked-files=normal"):

@@ -15,6 +15,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import autopilot
 import autopilot_run
+import night_session
 
 DAY = "2026-12-28"
 PASS = f'"{sys.executable}" -c "print(1)"'
@@ -53,6 +54,7 @@ def sealed(monkeypatch, sandbox):
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(PLUGIN_ROOT))
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(sandbox.home))  # the current folder decides, not this
     monkeypatch.setattr(autopilot_run, "today", lambda: DAY)
+    monkeypatch.setattr(night_session, "need_limits", lambda project: None)  # no hook runs here; test_night_session.py has the real one
 
 
 @pytest.fixture
@@ -471,11 +473,21 @@ def test_the_stop_time_may_be_later_today(ready, call):
     assert call("start")[0] == 0 and read(ready)["ends"] == NOW + 1800
 
 
+def test_start_keeps_the_code_that_git_already_ignores(repo, save, call, ready, monkeypatch):
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.write_text(exclude.read_text() + "\nlib/\nnode_modules/\n")
+    for name in ("lib/made.py", "lib/data.bin", "node_modules/a/index.js", "lib/.tool/x.js"):
+        (night(repo) / name).parent.mkdir(parents=True, exist_ok=True)
+        (night(repo) / name).write_text("x")
+    assert call("start")[0] == 0 and read(repo)["ignored"] == ["lib/made.py"]
+
+
 WRONG = {
     "no checks": (lambda repo: change(repo, checked=None), "checks have not passed"),
     "failed check": (lambda repo: change(repo, checked={"commit": read(repo)["base"], "results": [{"command": "x", "exit": 1, "seconds": 1.0}]}), "checks have not passed"),
     "checked elsewhere": (lambda repo: change(repo, checked={**read(repo)["checked"], "commit": "0" * 40}), "checks have not passed"),
-    "old plan": (lambda repo: change(repo, saved=NOW - 24 * 3600 - 1), "24 hours"),
+    "old plan": (lambda repo: change(repo, saved=NOW - 24 * 3600 - 1), "night before"),
+    "a late yes": (lambda repo: change(repo, saved=NOW - 3600, stop_at="21:30"), "21:30 has passed"),
     "another folder": (os.chdir, "night worktree"),
     "another commit": (lambda repo: commit(night(repo), "more.txt"), "is not at the commit"),
     "another branch": (lambda repo: git(night(repo), "switch", "-q", "-c", "other"), "is not on the branch"),

@@ -122,6 +122,10 @@ class Project:
                 raise Refused(f"{file} cannot be read; repair it, or set it aside with `stop`")
         return max((run for _, run in found if not started or run["state"] != "planned"), key=lambda run: (run["id"][:10], int(run["id"][11:] or 1)), default=None)
 
+    def again(self, run):
+        """This run as it is stored now."""
+        return fwlib._read_json(self.runs / run["id"] / "run.json") or run
+
     def in_state(self, state):
         """The newest run, which must be in this state."""
         run = self.latest()
