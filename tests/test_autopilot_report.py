@@ -104,6 +104,23 @@ def finish_a(tree, call):
     assert call("finish", "a")[0] == 0
 
 
+@pytest.mark.parametrize("tried", [True, False])
+def test_the_report_says_whether_the_tester_tried_everything(repo, clock, begin, board, call, tried):
+    tree = begin(ticket("a", needs_tester=tried), ticket("b"), tester="yes")
+    change(repo, started=NOW)
+    work(tree)
+    review()
+    if tried:
+        review("PASS", "t1", "firstwright:test-automator")
+    assert call("finish", "a")[0] == 0
+    call("next")
+    call("park", "b", "--question", "Why?")
+    assert "No tester tried" not in text(repo)  # still on
+    change(repo, state="ended", ended=clock.now)
+    assert ("No tester tried the whole night together" in text(repo)) is not tried
+    assert ("tried by the tester" in text(repo)) is tried
+
+
 # --- a whole night -----------------------------------------------------------------
 
 

@@ -10,14 +10,14 @@
     "SubagentStart": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/subagent_start.py\"", "timeout": 10}
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/subagent_start.py\"", "timeout": 45}
         ]
       }
     ],
     "SubagentStop": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/subagent_stop.py\"", "timeout": 10}
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/subagent_stop.py\"", "timeout": 60}
         ]
       }
     ],
@@ -26,6 +26,12 @@
         "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
         "hooks": [
           {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.py\"", "timeout": 10}
+        ]
+      },
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit",
+        "hooks": [
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/gate_hook.py\"", "timeout": 20}
         ]
       },
       {

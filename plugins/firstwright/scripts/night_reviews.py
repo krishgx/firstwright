@@ -1,4 +1,4 @@
-"""What the reviewers said at night: the plugin's helper hooks record it, `autopilot.py finish` reads it.
+"""What the reviewers and the tester said at night: the plugin's helper hooks record it, `autopilot.py finish` reads it.
 
 `reviews.jsonl` in the run's folder gets one line when a reviewer starts and one each time it stops, with the
 exact state of the night worktree at that moment. So the session cannot claim a review that did not happen.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import fwlib
 
-GOOD = {"surgeon-reviewer": "SHIP", "security-reviewer": "PASS"}  # the only verdict of each that lets a ticket pass
+GOOD = {"surgeon-reviewer": "SHIP", "security-reviewer": "PASS", "test-automator": "PASS"}  # the only verdict of each that lets a ticket pass
 
 
 def verdict(report):
@@ -69,6 +69,21 @@ def record(payload, event):
             file.write(json.dumps(line) + "\n")
     except Exception:  # noqa: BLE001, S110 - a helper hook never fails because of the night
         pass
+
+
+def found_something(review):
+    """Whether a reviewer sent the ticket back. A tester that could not test, because a tool is missing, found nothing."""
+    return bool(review["verdict"]) and review["verdict"] != GOOD[review["role"]] and not blocked(review)
+
+
+def blocked(review):
+    return review["role"] == "test-automator" and review["verdict"].startswith("BLOCKED")
+
+
+def cannot_test(reviews, tree):
+    """Whether the newest tester of this state was blocked, and no tester of it found something."""
+    here = [r for r in reviews if r["role"] == "test-automator" and r["start"] == r["end"] == tree]
+    return bool(here) and blocked(here[-1]) and not any(map(found_something, here))
 
 
 def lines(file):

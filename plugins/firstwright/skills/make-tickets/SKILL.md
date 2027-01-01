@@ -59,6 +59,7 @@ Break the work into **tracer bullet** tickets.
 - A completed slice is demoable or verifiable on its own.
 - Each slice is sized to fit in a single fresh context window.
 - Any prefactoring is done first.
+- A web project without saved browser tests: the first milestone with screens gets a slice that sets them up.
 
 </vertical-slice-rules>
 
@@ -199,7 +200,8 @@ While the work runs, keep the tracker current through the contract:
   Once the merge is confirmed, move the tickets it finished to `done` and report it; do not ask again.
   A ticket with work left, such as a deployment, stays open: say what is left.
 - Without a merge, such as a local commit or a pull request left open, ask before you move tickets to `done`.
-- Move the milestone ticket to `done` when all its slices are `done`.
+- Move the milestone ticket to `done` when all its slices are `done` and the tester passed the final code.
+- Right before a milestone's branch is merged, run `test_gate.py check REF`: after the merge, a late fix can look like the work of others.
 - Add a note at real milestones only, like a decision, a blocker or a finished part.
 - Link the pull request when one is opened.
 

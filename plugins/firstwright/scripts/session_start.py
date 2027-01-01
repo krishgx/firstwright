@@ -11,6 +11,7 @@ import fwlib
 import policy
 import settings
 import slotlib
+import testing
 
 PROJECT_MEMORY_CAP = fwlib.PROJECT_MEMORY_CAP
 TASTE_CAP = fwlib.TASTE_CAP
@@ -174,7 +175,7 @@ def _sections(pol, payload, state, installed, news=()):
     sections = [
         Section("the policy", pol),
         Section("the fleet preset", fleet.summary([key for key, _ in policy.active_roles()])),
-        Section("the workflow defaults", _collect_workflow_config()),
+        Section("the workflow defaults", "\n".join(filter(None, [_collect_workflow_config(), testing.for_session(settings.test_settings())]))),
         Section("project.md", facts, _pointer(facts, fwlib.PROJECT_MEMORY_FILE, [project], "It holds lasting facts about this project.")),
         Section("the session pointers", _collect_pointers(payload, state)),
         Section("handoff.md", *fwlib.collect_handoff("# Handoff", HANDOFF_CAP)),

@@ -14,6 +14,7 @@ PORTABLE_SKILLS = (
     "research",
     "retro",
     "test-first",
+    "test-run",
     "wayfinder",
 )
 

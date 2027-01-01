@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -38,7 +39,7 @@ import night_reviews
 import night_session
 
 BRANCH = f"night/{DAY}"
-SURGEON, SECURITY = "firstwright:surgeon-reviewer", "firstwright:security-reviewer"
+SURGEON, SECURITY, TESTER = "firstwright:surgeon-reviewer", "firstwright:security-reviewer", "firstwright:test-automator"
 
 
 @pytest.fixture
@@ -61,7 +62,10 @@ def current(repo, ref):
 def begin(repo, save, call, monkeypatch, proof):
     """Starts a night with these tickets, goes into its worktree and begins the first ticket."""
 
-    def run(*tickets, **changes):
+    def run(*tickets, tester="no", **changes):
+        conf = Path.home() / ".config" / "firstwright" / "firstwright.conf"  # most tests here are about other reasons
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text(f"[workflow]\nrequire_tester = {tester}\n")
         (repo / ".gitignore").write_text("*.log\n")
         (repo / "old.txt").write_text("old\n")
         git(repo, "add", ".")
@@ -275,6 +279,48 @@ def test_finish_is_refused_with_the_reason(repo, begin, call, proof, name):
     code, out, err = call("finish", "M1-1")
     assert code == 1 and said in one(err) and "running:" not in out
     assert read(repo) == before and git(repo, "for-each-ref") == tips
+
+
+def test_the_last_ticket_and_a_marked_one_need_the_tester(repo, begin, call):
+    tree = begin(ticket("a"), ticket("b", needs_tester=True), ticket("c"), tester="yes")
+    for ref, needed in (("a", False), ("b", True), ("c", True)):
+        current(repo, ref)
+        work(tree, ref)
+        review()
+        if needed:
+            assert f"no review of this ticket by {TESTER}" in one(call("finish", ref)[2])
+            review("FAIL", "t1", TESTER)
+            assert "'FAIL'" in one(call("finish", ref)[2])
+            review("PASS", "t2", TESTER)
+        assert call("finish", ref)[0] == 0, ref
+
+
+@pytest.mark.parametrize(("marked", "done"), [(False, 0), (True, 1)])
+def test_a_tester_that_cannot_test_holds_up_only_a_marked_ticket(begin, call, marked, done):
+    tree = begin(ticket("a", needs_tester=marked), tester="yes")
+    work(tree)
+    review()
+    review("BLOCKED (no browser)", "t1", TESTER)
+    assert call("finish", "a")[0] == done
+
+
+@pytest.mark.parametrize("order", [("FAIL", "BLOCKED (no browser)"), ("BLOCKED (no browser)", "FAIL")])
+def test_a_blocked_tester_never_hides_what_another_found(begin, call, order):
+    tree = begin(ticket("a"), tester="yes")
+    work(tree)
+    review()
+    for number, says in enumerate(order):
+        review(says, f"t{number}", TESTER)
+    assert TESTER in one(call("finish", "a")[2])
+
+
+def test_a_tester_that_saw_other_files_does_not_count(begin, call):
+    tree = begin(ticket("a"), tester="yes")
+    work(tree)
+    review("PASS", "t1", TESTER)
+    work(tree, "later\n")
+    review()
+    assert f"changed during or after the last review by {TESTER}" in one(call("finish", "a")[2])
 
 
 def test_a_package_needs_approval_and_a_security_review(begin, call, proof):
@@ -634,6 +680,7 @@ def test_the_command_line_with_the_real_comparison(repo, save, call, monkeypatch
     current(repo, "M1-2")
     work(tree)
     review(agent="a2")
+    review("PASS", "t1", TESTER)
     done = cli("finish", "M1-2", "--summary", "It is better")
     assert done.returncode == 0, done.stderr
     assert git(tree, "status", "--porcelain") == "" and git(tree, "log", "-1", "--format=%s") == "M1-2: Title of M1-2"

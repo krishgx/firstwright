@@ -45,7 +45,7 @@ SLOWEST = 7  # seconds; Claude Code gives a hook 10, and lets the tool run when 
 
 
 @contextmanager
-def deadline():
+def deadline(seconds=None):
     """Raise when a check takes too long, so that it refuses. Windows has no such signal."""
 
     def late(*_):
@@ -55,7 +55,7 @@ def deadline():
         yield
         return
     before = signal.signal(signal.SIGALRM, late)
-    signal.alarm(SLOWEST)
+    signal.alarm(seconds or SLOWEST)
     try:
         yield
     finally:

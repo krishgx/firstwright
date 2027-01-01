@@ -17,6 +17,7 @@ import night_data
 import night_packages
 import night_proof
 import night_reviews
+import settings
 from autopilot_plan import Refused, one_line
 from autopilot_run import current, git, own_tree, run_checks, tip, tree_now
 
@@ -108,6 +109,13 @@ def objections(run, ticket, tree, last, now):
         )
 
 
+def tester_needed(project, run, ticket):
+    """Whether the tester must pass this ticket: the plan says so, or it is the last one, when everything of the night is there."""
+    with project.main_settings():
+        wanted = next(used.value for used in settings.effective("workflow") if used.setting.key == "require_tester")
+    return wanted and (ticket.get("needs_tester", False) or all(t["state"] in ENDED for t in run["tickets"] if t["ref"] != ticket["ref"]))
+
+
 def why_not(project, run, ticket, tree, last, now):
     """Every reason why this state of the code is not a finished ticket, except for the checks."""
     yield from objections(run, ticket, tree, last, now)
@@ -116,7 +124,9 @@ def why_not(project, run, ticket, tree, last, now):
         return
     added = night_packages.added_packages(tree, last, now)
     reviews = night_reviews.read(project.reviews(run), ticket["started"])
-    for role, needed in (("surgeon-reviewer", True), ("security-reviewer", bool(added))):
+    for role, needed in (("surgeon-reviewer", True), ("security-reviewer", bool(added)), ("test-automator", tester_needed(project, run, ticket))):
+        if role == "test-automator" and not ticket.get("needs_tester") and night_reviews.cannot_test(reviews, now):
+            continue  # nobody can test it here, and the morning report says so
         if wrong := night_reviews.objection(role, reviews, now, needed):
             yield wrong
 

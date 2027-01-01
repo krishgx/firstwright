@@ -54,6 +54,7 @@
       },
       "design_docs": {"folders": [], "files": []},
       "slots": [
+        {"name": "testing", "default": "firstwright:test-run", "extras": []},
         {"name": "browser-testing", "default": "builtin", "extras": []}
       ]
     },

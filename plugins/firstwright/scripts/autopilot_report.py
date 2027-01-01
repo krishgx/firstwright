@@ -12,6 +12,7 @@ import autopilot_board
 import fwlib
 import night_reviews
 import night_session
+import settings
 from autopilot_finish import move, note_move, tree_of
 from autopilot_plan import Refused, one_line
 from autopilot_run import Project, git, own_tree, tip, tree_now
@@ -101,8 +102,10 @@ def finished(project, ticket, reviews):
     proof = []
     if passed := [f"`{one_line(result['command'])}`" for result in ticket.get("results", ()) if not result["exit"]]:
         proof.append(f"passed {', '.join(passed)}")
-    if good:
+    if good - {"test-automator"}:
         proof.append("reviewed" + (", also by the security reviewer" if "security-reviewer" in good else ""))
+    if "test-automator" in good:
+        proof.append("tried by the tester")
     shown = f"Proof: {'; '.join(proof)}. " if proof else ""
     return f"- {name(ticket)} {sentence(ticket['goal'])}\n  {shown}Commit {commit[:10]}{size(project, commit)}."
 
@@ -168,7 +171,18 @@ def result(project, run, broke):
         said = f"The last finished commit {last[:10]} is not on the branch `{branch}`." + (f" {STOP} puts it there if the night was cut off." if broke else "")
     else:
         said = f"The finished work is on the branch `{branch}`."
-    return f"{said} The night pushed and merged nothing."
+    return f"{said} The night pushed and merged nothing.{untested(project, run)}"
+
+
+def untested(project, run):
+    """A sentence when no tester passed everything together, which happens when the last ticket was set aside."""
+    with project.main_settings():
+        wanted = next(used.value for used in settings.effective("workflow") if used.setting.key == "require_tester")
+    if not run.get("last") or not wanted or run["state"] == "running":
+        return ""
+    files = git(project.main, "rev-parse", f"{run['last']}^{{tree}}", check=False)
+    passed = any(r["role"] == "test-automator" and r["start"] == r["end"] == files and r["verdict"] == "PASS" for r in night_reviews.read(project.reviews(run), 0))
+    return "" if passed else " No tester tried the whole night together, so do that before you merge."
 
 
 def text(project, run, now):

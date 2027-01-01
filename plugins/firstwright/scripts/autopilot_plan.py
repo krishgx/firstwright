@@ -16,7 +16,7 @@ GROUPS = {"decision": "Needs a decision", "not_tonight": "Not for tonight"}
 PLAN = {"stop_at": "time", "checks": "texts+", "packages": "texts", "tickets": "list+", "later": "list", "allowed_data": "texts?"}
 TICKET = {
     "ref": "text", "title": "text", "goal": "text", "proof": "texts+", "leave_alone": "texts",
-    "answers": "list", "may_change": "texts", "needs": "texts",
+    "answers": "list", "may_change": "texts", "needs": "texts", "needs_tester": "flag?",
 }
 ANSWER = {"question": "text", "answer": "text"}
 LATER = {"ref": "text", "title": "text", "group": "text", "reason": "text", "question": "text?"}
@@ -43,6 +43,8 @@ def fields(item, shape, where, wrong):
             why = "" if kind == "time" or kind.endswith("?") else "is missing"
         elif kind == "time":
             why = "" if isinstance(value, str) and settings.TIME.fullmatch(value) else "must be a time like 07:00"
+        elif kind == "flag?":
+            why = "" if isinstance(value, bool) else "must be true or false"
         elif kind in ("text", "text?"):
             why = "" if isinstance(value, str) and value.strip() else "must be text"
         elif not isinstance(value, list):

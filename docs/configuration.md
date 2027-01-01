@@ -31,6 +31,13 @@ setup_command = npm ci
 [workflow]
 max_fix_rounds = 2
 offer_retro = yes
+require_tester = yes
+
+[testing]
+max_test_processes = auto
+max_browser_processes = auto
+unit_framework = auto
+browser_framework = auto
 
 [autopilot]
 stop_at = 07:00
@@ -44,6 +51,7 @@ suggest_clear_at = 75
 [skills]
 test_first = firstwright:test-first
 motion = builtin
+testing = firstwright:test-run
 browser_testing = builtin
 design = impeccable:impeccable
 ```
@@ -61,6 +69,11 @@ design = impeccable:impeccable
 | | `setup_command` | not set | One command to run in each new worktree, such as `npm ci`. |
 | `[workflow]` | `max_fix_rounds` | `2` | How many times review and test findings are fixed and checked again before the rest is reported to you: `1` to `5`. |
 | | `offer_retro` | `yes` | `no` stops the offer of a `retro` after a milestone. You can still ask for one. |
+| | `require_tester` | `yes` | A milestone moves to review or done only after the tester passed exactly this code. See [No milestone without a test](#no-milestone-without-a-test). |
+| `[testing]` | `max_test_processes` | `auto` | The most test processes that one test run may use: `1` to `99`, or `auto`. See [Tests](#tests). |
+| | `max_browser_processes` | `auto` | The same for browser tests, which need more memory. |
+| | `unit_framework` | `auto` | What helpers suggest for a project without unit tests: `vitest`, `jest` or `pytest`. |
+| | `browser_framework` | `auto` | What helpers suggest for a web project without browser tests: `playwright`, `cypress`, `webdriverio` or `selenium`. |
 | `[autopilot]` | `stop_at` | `07:00` | When a night run of [autopilot](autopilot.md) stops, unless you choose another time that evening: `00:00` to `23:59`. |
 | | `open_report` | `yes` | Opens the morning page in your browser when a night is over; `no` only names the file. |
 | `[reminders]` | `context` | `on` | Suggests `/compact` or `/clear` when your main session fills up. See [Context reminder](#context-reminder). |
@@ -68,7 +81,8 @@ design = impeccable:impeccable
 | | `suggest_clear_at` | `75` | From this percentage on, the reminder suggests `/clear`. It must be above `suggest_compact_at`. |
 | `[skills]` | `test_first` | `firstwright:test-first` | The skill the developer loads to build test-first. See [Skill slots](#skill-slots). |
 | | `motion` | `builtin` | The skill the developer loads for motion. |
-| | `browser_testing` | `builtin` | The skill the tester loads for browser checks. |
+| | `testing` | `firstwright:test-run` | The skill the tester loads for every check. |
+| | `browser_testing` | `builtin` | The skill the tester loads for browser checks; `builtin` is the browser part of `test-run`. |
 | | `design` | `impeccable:impeccable` | The skill the designer loads. |
 
 ### Get the file
@@ -270,6 +284,7 @@ List git-ignored files that a new worktree needs, such as `.env`, in a `.worktre
 |---|---|---|---|
 | `.firstwright/policy.md` | 4,000 characters, both policy files together | Rules that add to firstwright's policy or override it | Claude Code |
 | `.firstwright/project.md` | 2,000 characters | Lasting facts about the product, its architecture and its invariants | Claude Code, Codex, Antigravity |
+| `.firstwright/testing.md` | 1,500 characters | [Test facts](#test-facts) | Claude Code: the developer and the tester |
 | `.firstwright/taste.md` | 1,500 characters; in Claude Code, both taste files together | Settled preferences | Claude Code, Codex, Antigravity |
 | `.firstwright/roles/<role>.md` | None of its own | Guidance for one role, such as `roles/test-automator.md` | Claude Code, Codex, Antigravity |
 
@@ -296,6 +311,7 @@ A slot is a place where a role loads a skill that you can swap.
 |---|---|---|
 | `fullstack-developer` | `test-first` | `firstwright:test-first` |
 | `fullstack-developer` | `motion` | Built-in guidance |
+| `test-automator` | `testing` | `firstwright:test-run` |
 | `test-automator` | `browser-testing` | Built-in guidance |
 | `ui-designer` | `design` | `impeccable:impeccable` if you have it, else built-in guidance |
 
@@ -303,6 +319,80 @@ Change a slot under `[skills]` in `firstwright.conf`, with `/firstwright:skills`
 `builtin` means the role's built-in guidance.
 More names after the first one, with commas between them, are extra skills for the same slot, such as `design = impeccable:impeccable, my-brand`.
 Your own extra skills are never copied into a project's file.
+
+## Tests
+
+Claude Code only, and also for the [helpers in Codex or Antigravity](#helpers-in-codex-or-antigravity) that it starts.
+
+**How many processes.**
+Too many test processes can freeze a small computer and cause time-outs that look like real failures.
+`auto` fits the computer, and leaves room for your editor, the agents and a dev server:
+
+| Setting | `auto` is the smaller of | With 4 cores, 8 GB | With 10 cores, 24 GB |
+|---|---|---|---|
+| `max_test_processes` | the CPU cores minus 2, and half the memory in GB | 2 | 8 |
+| `max_browser_processes` | a third of the CPU cores, and a quarter of the memory in GB | 1 | 3 |
+
+It is never less than 1, and 2 when the cores or the memory cannot be read.
+In a Linux container, the container's own share counts.
+`auto` for browser tests is never above `max_test_processes`.
+`settings.py show` and `/firstwright:doctor` print the numbers for your computer.
+
+The developer and the tester get the limit when they start, and put it in their test commands:
+
+| Runner | How it gets the limit |
+|---|---|
+| Vitest, Jest | `--maxWorkers=8` |
+| pytest | `-n 8`, only when the project has pytest-xdist |
+| Playwright | `--workers=3` |
+| WebdriverIO | A temporary config file with a lower `maxInstances`, because it has no option for it; your own config stays as it is |
+| Selenium | The option of the runner that starts the tests |
+| Cypress | Always one process |
+
+The limit counts for each test run, and the main session divides it when several helpers test at the same time.
+It is an instruction to the helpers, not a lock: a script of your project can still start more.
+
+**One full run at a time.**
+Helpers start a full test suite through `full_run.py`, and so do the checks of an [autopilot](autopilot.md) night.
+Only one such run goes on at a time on your computer, across all projects, worktrees and sessions.
+The next one waits and says what it is waiting for.
+A run that crashed or was killed never blocks the next one.
+Runs of single test files start at once, and so does a full suite that you start yourself.
+
+The same command remembers in `~/.cache/firstwright/` how long the last full runs took, so that the tester notices when your suite gets slower.
+
+**Which framework.**
+A project that has tests keeps its framework.
+Your choice counts only for a project that has none yet and whose language it fits, so `pytest` changes nothing for a TypeScript project.
+Helpers ask before they install a test framework.
+When your choice and the project differ, the helper tells you and adds no second framework.
+
+### How the tester works
+
+The tester loads the skill `firstwright:test-run` in every project.
+It plans from the acceptance checks, runs everything within the limit, tries the result like a real user, and reports PASS, FAIL or BLOCKED with proof.
+Detail files for browser, database, command-line, slow and flaky tests open only when they are needed.
+To use another skill, change `testing` under `[skills]`.
+
+### Test facts
+
+`.firstwright/testing.md` tells the tester what it cannot know: the test commands, the services to start, what a test must never do in this project, and where test data comes from.
+When it is missing, the tester proposes one in its report, and `/firstwright:setup` can draft it.
+A worktree without this file uses the one of the main checkout.
+
+### No milestone without a test
+
+When your main session moves a milestone to review or done, firstwright looks for the tester's PASS on exactly this code.
+Without one, or when the code changed afterwards, the move is refused with the reason.
+Single tickets and small changes are not held up.
+
+- You can always say that it should go on without the tester. The session then notes that on the ticket.
+- Only the single word PASS counts. A tester that adds a condition is asked to repeat its verdict.
+- After a merge the result still counts, as long as the merge holds exactly the files that were tested. A file that was tested but never committed is named.
+- At night, autopilot needs the tester for the last ticket and for each ticket that the plan marks.
+- `require_tester = no` switches it off.
+
+It catches a forgotten tester, not someone who wants around it: when you move the milestone on the board yourself, nothing asks.
 
 ## Context reminder
 

@@ -58,6 +58,7 @@ It refuses unless:
 
 - it ran your checks itself and all of them passed;
 - the reviewer approved exactly these files;
+- for the last ticket, and for each one that the plan marks, the tester passed exactly these files (`require_tester = no` under `[workflow]` switches this off);
 - no existing test or check setting was changed, apart from those you allowed for the ticket;
 - no package was added that you did not approve.
 

@@ -43,6 +43,11 @@ It needs a connection and a Python with HTTPS support, and it refuses to run in 
 Bump `version` in a plugin's `plugin.json` for every change that users should get.
 Claude Code updates a plugin only when its version changes.
 
+## Commands by name
+
+Claude Code puts `plugins/firstwright/bin/` on the path of its sessions.
+A script that the policy or an agent names without a folder, such as `check_port.py`, needs a file there; copy one of the others.
+
 ## Folders
 
 | Folder | Holds |

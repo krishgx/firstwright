@@ -68,6 +68,10 @@ PORTABLE_EDITS = {
             "",
         ),
         ("   With an add-on tracker: its create dry run, as its tracker skill says.\n", ""),
+        (
+            "- Right before a milestone's branch is merged, run `test_gate.py check REF`: after the merge, a late fix can look like the work of others.\n",
+            "",
+        ),
         ("   With an add-on tracker: its create operation, as its tracker skill says.\n", ""),
         (
             "(with `none`, the milestone file it printed; with an add-on, where it says it stored them)",

@@ -260,7 +260,7 @@ SETTINGS = [
     ".travis.yml", "bitbucket-pipelines.yml", ".buildkite/pipeline.yml",
     "pytest.ini", "tox.ini", ".coveragerc", "web/ruff.toml", ".flake8", ".pylintrc", "mypy.ini", "pyrightconfig.json", ".eslintrc", "eslint.config.mjs",
     ".prettierrc.json", ".stylelintrc", "biome.json", "tsconfig.json", "app/tsconfig.build.json", "jest.config.js", "vitest.config.ts", "cypress.config.ts",
-    "karma.conf.js", "playwright.config.ts", ".golangci.yml", "rustfmt.toml", "clippy.toml", ".rubocop.yml", ".swiftlint.yml", ".pre-commit-config.yaml",
+    "karma.conf.js", "wdio.conf.ts", "wdio.local.conf.js", "playwright.config.ts", ".golangci.yml", "rustfmt.toml", "clippy.toml", ".rubocop.yml", ".swiftlint.yml", ".pre-commit-config.yaml",
     ".husky/pre-commit", "lefthook.yml",
 ]
 CI = (".github", ".gitlab", ".circleci", "azure", "Jenkins", ".travis", "bitbucket", ".buildkite")

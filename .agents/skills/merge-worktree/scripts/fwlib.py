@@ -20,6 +20,8 @@ cache = functools.cache
 PLUGIN_PREFIX = "firstwright:"
 CONFIG_FILE = "config.json"
 PROJECT_MEMORY_FILE = "project.md"
+TEST_FACTS_FILE = "testing.md"
+TEST_FACTS_CAP = 1_500
 PROJECT_MEMORY_CAP = 2_000
 TASTE_FILE = "taste.md"
 TASTE_CAP = 1_500
@@ -236,6 +238,16 @@ def collect_project_memory(project_dir_override=None, *, truncate=False):
             f"firstwright: project.md ({len(body):,} chars) exceeds the {PROJECT_MEMORY_CAP:,}-char cap and was skipped."
         ]
     return f"# firstwright project memory (`.firstwright/project.md`)\n\n{body}", []
+
+
+def collect_test_facts():
+    """Return (context_text, warnings) for `.firstwright/testing.md`. A worktree without one uses that of the main checkout."""
+    trees = worktrees(project_dir())
+    places = [project_folder(), *(Path(path) / ".firstwright" for path, _ in trees[:1])]
+    body = next(filter(None, (_read_text(folder / TEST_FACTS_FILE) for folder in places)), "")
+    if len(body) > TEST_FACTS_CAP:
+        return "", [f"firstwright: testing.md ({len(body):,} chars) exceeds the {TEST_FACTS_CAP:,}-char cap and was skipped."]
+    return (f"# Test facts of this project (`.firstwright/testing.md`)\n\n{body}" if body else ""), []
 
 
 def collect_taste(project_dir_override=None):
