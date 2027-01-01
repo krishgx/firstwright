@@ -45,8 +45,9 @@ Claude Code updates a plugin only when its version changes.
 
 ## Commands by name
 
-Claude Code puts `plugins/firstwright/bin/` on the path of its sessions.
+At session start, `plugins/firstwright/scripts/named/` goes on the path of the session's shell.
 A script that the policy or an agent names without a folder, such as `check_port.py`, needs a file there; copy one of the others.
+A `bin/` folder would do the same without a hook, but claude.ai refuses plugins that have one.
 
 ## Folders
 

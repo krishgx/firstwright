@@ -175,7 +175,7 @@ def test_the_helper_is_told_the_real_path(run_script):
 @pytest.mark.skipif(os.name == "nt", reason="no shebang lines")
 @pytest.mark.parametrize("name", ["check_port.py", "full_run.py", "test_gate.py", "tracker_none.py", "worktree_setup.py"])
 def test_a_script_that_the_policy_names_is_found_by_its_bare_name(name, tmp_path):
-    env = {**os.environ, "PATH": f"{PLUGIN_ROOT / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    env = {**os.environ, "PATH": f"{SCRIPTS_DIR / 'named'}{os.pathsep}{os.environ['PATH']}"}
     plain = subprocess.run([PY, str(SCRIPTS_DIR / name), "--wrong"], capture_output=True, text=True, cwd=tmp_path, check=False)
     short = subprocess.run([name, "--wrong"], capture_output=True, text=True, cwd=tmp_path, env=env, check=False)
     assert (short.returncode, short.stderr) == (plain.returncode, plain.stderr) and plain.returncode == 2
@@ -185,3 +185,15 @@ def test_the_guard_also_looks_behind_the_bare_name(tmp_path):
     for command, allowed in (("full_run.py npm test", True), ("full_run.py --wait=3 git push", False)):
         event = guard_core.NormalizedEvent(tool_kind="shell", role="test-automator", is_subagent=True, command=command, cwd=str(tmp_path), host="claude")
         assert guard_core.decide(event).allowed is allowed
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no shell")
+def test_session_start_puts_them_on_the_path_once_and_last(run_script, tmp_path):
+    file = tmp_path / "with space" / "env.sh"
+    file.parent.mkdir()
+    file.write_text("export A=1\n")
+    for source in ("startup", "compact"):
+        run_script("session_start.py", {"hook_event_name": "SessionStart", "session_id": "s", "source": source}, env={"CLAUDE_ENV_FILE": str(file)})
+    assert file.read_text().startswith("export A=1\n") and file.read_text().count("export PATH=") == 1
+    shown = subprocess.run(["/bin/sh", "-c", f'. "{file}"; command -v test_gate.py; echo "$PATH"'], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=True).stdout.splitlines()
+    assert shown[0] == str(SCRIPTS_DIR.resolve() / "named" / "test_gate.py") and shown[1].startswith("/usr/bin:/bin:")
