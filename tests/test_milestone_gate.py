@@ -379,7 +379,7 @@ def test_two_testers_that_stop_together_both_count(repo):
     stops = [subprocess.Popen([sys.executable, "-c", code, json.dumps({"agent_id": a, "agent_type": TESTER, "cwd": str(repo), "last_assistant_message": "VERDICT: PASS"})],
                               cwd=repo, env={**os.environ, "PYTHONPATH": str(SCRIPTS_DIR)}) for a in ("t1", "t2", "t3", "t4")]
     assert [stop.wait(timeout=60) for stop in stops] == [0] * 4
-    data = json.loads((repo / ".firstwright" / "test-results.json").read_text())
+    data = json.loads(test_gate._file(repo).read_text())
     assert len(data["results"]) == 4 and data["started"] == {}
 
 
@@ -477,3 +477,11 @@ def test_other_commands_never_load_the_gate(run_script, monkeypatch):
         monkeypatch.setattr(sys, "stdin", type("In", (), {"buffer": type("B", (), {"read": staticmethod(lambda raw=raw: raw)})}))
         assert gate_hook.main() == 0
     assert run_script("gate_hook.py", stdin="move done {broken").code == 0
+
+
+def test_the_project_gets_no_file(repo, sandbox):
+    before = sorted(path for path in repo.rglob("*") if ".git/" not in path.as_posix())
+    tested()
+    assert test_gate.main(["check", "M1"]) == 0
+    assert sorted(path for path in repo.rglob("*") if ".git/" not in path.as_posix()) == before
+    assert test_gate._file(repo).is_relative_to(sandbox.home) and not test_gate._file(repo).is_relative_to(repo)

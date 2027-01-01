@@ -7,7 +7,8 @@ Usage:
 The helper hooks call `record`: one line for each tester that stops, with the state of the files at that moment.
 Through gate_hook.py it refuses to move a milestone to in_review or done without such a result. `require_tester = no` under [workflow] switches it off.
 
-Results live in the main checkout's `.firstwright/test-results.json`. That folder does not count as code.
+Results live in the user's cache folder, one file for each project, so that no check of the project trips over them.
+The project's `.firstwright/` does not count as code.
 """
 
 from __future__ import annotations
@@ -19,9 +20,11 @@ import os
 import re
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import conffile
+import full_run
 import fwlib
 import guard_core
 import night_hook
@@ -30,7 +33,6 @@ import settings
 import tracker_sync
 
 TESTER = "test-automator"
-FILE = "test-results.json"
 KEPT = 20
 CLOSING = ("in_review", "done")
 HOUR = 3600
@@ -43,8 +45,12 @@ def wanted():
 
 
 def _file(folder):
+    """Where the results of this project are. Its worktrees share them."""
     main = night_reviews.main_of(folder)
-    return main and Path(main, ".firstwright", FILE)
+    if not main:
+        return None
+    path = os.path.realpath(main)
+    return full_run.folder() / "test-results" / f"{os.path.basename(path)}-{zlib.crc32(os.fsencode(path)):08x}.json"
 
 
 def _load(file):

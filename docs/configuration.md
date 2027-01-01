@@ -392,6 +392,7 @@ Single tickets and small changes are not held up.
 - At night, autopilot needs the tester for the last ticket and for each ticket that the plan marks.
 - `require_tester = no` switches it off.
 
+The results are kept in `~/.cache/firstwright/`, not in your project.
 It catches a forgotten tester, not someone who wants around it: when you move the milestone on the board yourself, nothing asks.
 
 ## Context reminder
