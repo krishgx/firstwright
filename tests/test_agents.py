@@ -129,12 +129,11 @@ def test_designer_has_builtin_guidance_and_no_hardcoded_impeccable():
         assert f"**{item}**" in body or f"{item}:" in body, f"designer checklist lacks {item}"
 
 
-def test_tester_prefers_playwright_test_and_reports_missing_tooling():
+def test_tester_follows_its_skill_and_reports_missing_tooling():
     _, _, body = load("test-automator")
-    assert body.index("Playwright Test") < body.index("Playwright MCP")
-    assert "only a fallback" in body
-    assert "one MCP tester at a time" in body
-    assert "missing tooling" in body and "npm init playwright@latest" in body
+    assert "`testing` slot (default `firstwright:test-run`)" in body and "follow it step by step" in body
+    assert "only a fallback" in body and "one MCP tester at a time" in body
+    assert "missing tooling" in body and "npm init playwright@latest" in body and "never install it" in body
     assert "playwright.config.ts" in body
     assert "check_port.py" in body
 

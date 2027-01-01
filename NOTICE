@@ -7,3 +7,8 @@ This project includes material adapted from third-party work:
 - Workflow skills (such as test-first, grill and handoff) are adapted from
   Matt Pocock's skills, used under the MIT License.
   Copyright (c) Matt Pocock.
+
+- The test-run skill takes ideas, in our own words, from these MIT-licensed works:
+  obra/superpowers (no claim of success without fresh proof),
+  currents-dev/playwright-best-practices-skill (a small index with detail files)
+  and affaan-m/ECC browser-qa ("inconclusive" is never a pass).

@@ -91,7 +91,7 @@ def merge(project, run):
 
 def rounds(ticket, reviews):
     """How often a finished ticket was sent back."""
-    bad = {r["end"] for r in reviews if ticket["started"] <= r["time"] <= ticket["time"] and r["verdict"] and r["verdict"] != night_reviews.GOOD[r["role"]]}
+    bad = {r["end"] for r in reviews if ticket["started"] <= r["time"] <= ticket["time"] and night_reviews.found_something(r)}
     return len(bad.union(ticket.get("refused", ()))) + len(ticket.get("failed", ()))
 
 

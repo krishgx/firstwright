@@ -546,6 +546,10 @@ def test_an_empty_value_unsets_also_the_older_copy(put, call):
     (("reminders.suggest_compact_at", "60%"), "whole number from 1 to 99"),
     (("workflow.max_fix_rounds", "0"), "use 1 or 2 or 3 or 4 or 5"),
     (("workflow.max_fix_rounds", "6"), "use 1 or 2 or 3 or 4 or 5"),
+    (("testing.max_test_processes", "0"), "use auto or a whole number from 1 to 99"),
+    (("testing.max_browser_processes", "50%"), "use auto or a whole number from 1 to 99"),
+    (("testing.unit_framework", "mocha"), "use auto or vitest or jest or pytest"),
+    (("testing.browser_framework", "playwrite"), "use auto or playwright or cypress or webdriverio or selenium"),
     (("autopilot.stop_at", "7:00"), "use a time from 00:00 to 23:59"),
     (("autopilot.stop_at", "24:00"), "use a time from 00:00 to 23:59"),
     (("autopilot.stop_at", "07:60"), "use a time from 00:00 to 23:59"),
@@ -643,7 +647,7 @@ def test_the_session_hears_about_the_workflow_only_when_it_differs_from_the_poli
 def test_the_workflow_lines_replace_what_the_policy_says():
     core = (fwlib.plugin_root() / "policy" / "core.md").read_text()
     default = {s.key: s.default for s in settings.table() if s.section == "workflow"}
-    assert default == {"max_fix_rounds": "2", "offer_retro": "yes"}
+    assert default == {"max_fix_rounds": "2", "offer_retro": "yes", "require_tester": "yes"}
     assert f"Max {default['max_fix_rounds']} rounds, then report leftovers with evidence." in core
     assert "offer `retro` (yes only)" in core
 

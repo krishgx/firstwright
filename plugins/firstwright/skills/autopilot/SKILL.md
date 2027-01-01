@@ -91,7 +91,7 @@ Write the plan as JSON to the session scratchpad or the system temp folder:
   "allowed_data": [],
   "tickets": [{
     "ref": "M1-2", "title": "...", "goal": "...", "proof": ["what shows that it works"], "leave_alone": [],
-    "answers": [{"question": "...", "answer": "..."}], "may_change": [], "needs": ["M1-1"]
+    "answers": [{"question": "...", "answer": "..."}], "may_change": [], "needs": ["M1-1"], "needs_tester": false
   }],
   "later": [{"ref": "M1-3", "title": "...", "group": "decision", "reason": "...", "question": "..."}]
 }
@@ -104,6 +104,8 @@ Write the plan as JSON to the session scratchpad or the system temp folder:
   Leave it empty until `check` has named one and the user has answered.
 - `may_change` names the existing tests, CI files and check settings that the ticket has to change, relative to the project.
   Adding new tests to an existing file needs no entry; changing or removing a test that is there does.
+- `needs_tester` is `true` for a ticket that changes a screen or a main path, and for the last ticket of a milestone: then it also needs the tester's PASS.
+  The last ticket of the night always does, unless `require_tester` is off.
 - `needs` names tickets of this plan only.
   A ticket that waits for unfinished work outside the plan goes to `later`.
 - `group` is `decision` or `not_tonight`.
@@ -182,6 +184,7 @@ A hook gives you the same step when you end your turn too early.
 
 - **Review**: check the helper's diff yourself first, and look at screenshots of every view it changed, narrow and wide.
   From the start of a review until `finish`, change nothing: the review counts only for exactly the reviewed files.
+  The same goes for the tester, when `next` asks for one.
 - **Finish**: `autopilot.py finish REF --message "..." --summary "..." --as fix|new|care`, with the message in the project's commit style.
   The summary is the ticket's line on the morning page: what is better for the people who use it, such as "Strangers no longer see who is in a project".
   It runs all checks, so give it a timeout of 10 minutes, or run it in the background when they take longer.

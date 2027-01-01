@@ -26,6 +26,7 @@ import conffile
 import fleet
 import fwlib
 import slotlib
+import testing
 
 FILE = "firstwright.conf"
 OPTION = "option"
@@ -43,7 +44,7 @@ PROJECT_HEAD = f"""# firstwright settings for this project. They win over your o
 class Setting(NamedTuple):
     section: str
     key: str
-    kind: str  # switch, choice, text, number (a percentage), time or skill
+    kind: str  # switch, choice, text, number (a percentage), count (or auto), time or skill
     choices: tuple  # for a switch: its words for on and off
     default: str  # as it is written in the file
     old: tuple  # the older place: (OPTION, name), or a JSON file and the keys in it; () without one
@@ -81,6 +82,11 @@ def table():
         Setting("worktrees", "setup_command", "text", (), "", (config, "worktree_setup"), "One command to run in each new worktree, like: npm ci"),
         Setting("workflow", "max_fix_rounds", "choice", tuple("12345"), "2", (), "How many times findings are fixed and checked again before the rest is reported to you: 1 to 5."),
         Setting("workflow", "offer_retro", "switch", yes_no, "yes", (), "Offer a retro after a milestone that you approved: yes or no."),
+        Setting("workflow", "require_tester", "switch", yes_no, "yes", (), "A milestone moves to review or done only after the tester passed exactly this code: yes or no."),
+        Setting("testing", "max_test_processes", "count", (), testing.AUTO, (), "The most test processes that one test run may use: 1 to 99, or auto, which fits the CPU and memory."),
+        Setting("testing", "max_browser_processes", "count", (), testing.AUTO, (), "The same for browser tests, which need more memory: 1 to 99, or auto."),
+        Setting("testing", "unit_framework", "choice", (testing.AUTO, "vitest", "jest", "pytest"), testing.AUTO, (), "For a project without unit tests: vitest, jest, pytest, or auto (the helper suggests one)."),
+        Setting("testing", "browser_framework", "choice", (testing.AUTO, "playwright", "cypress", "webdriverio", "selenium"), testing.AUTO, (), "For a project without browser tests: playwright, cypress, webdriverio, selenium, or auto."),
         Setting("autopilot", "stop_at", "time", (), "07:00", (), "When a night run stops, unless you choose another time that evening: 00:00 to 23:59."),
         Setting("autopilot", "open_report", "switch", yes_no, "yes", (), "Open the morning page in your browser when a night is over: yes or no."),
         Setting("reminders", "context", "switch", on_off, "on", (), "Suggest /compact or /clear when the main session fills up: on or off."),
@@ -133,6 +139,12 @@ def _parse(setting, text):
         if re.fullmatch(r"[1-9][0-9]?", text):
             return int(text), ""
         return None, f"'{setting.key}' cannot be '{text[:40]}' (use a whole number from 1 to 99)"
+    elif setting.kind == "count":
+        if text.lower() == testing.AUTO:
+            return testing.AUTO, ""
+        if re.fullmatch(r"[1-9][0-9]?", text):
+            return int(text), ""
+        return None, f"'{setting.key}' cannot be '{text[:40]}' (use auto or a whole number from 1 to 99)"
     elif setting.kind == "time":
         if TIME.fullmatch(text):
             return text, ""
@@ -278,12 +290,24 @@ def effective(section=""):
     return rows
 
 
+def test_settings():
+    """{key: value} of [testing]."""
+    return {row.setting.key: row.value for row in effective("testing")}
+
+
 def lines():
-    """One line per setting, for people."""
-    return [
-        f"  {s.key}: {text} ({place}{f', line {line}' if line else ''})" if (text := text_of(s, value)) else f"  {s.key}: (not set)"
-        for s, value, place, line in effective()
-    ]
+    """One line per setting, for people. `auto` also shows the number that it means here."""
+    rows = effective()
+    values = {row.setting.key: row.value for row in rows}
+    limits = testing.limits(values["max_test_processes"], values["max_browser_processes"])
+    meant = dict(zip(("max_test_processes", "max_browser_processes"), limits))
+    done = []
+    for s, value, place, line in rows:
+        text = text_of(s, value)
+        if s.key in meant and value == testing.AUTO:
+            text += f", which is {meant[s.key]} here: {testing.computer()}"
+        done.append(f"  {s.key}: {text} ({place}{f', line {line}' if line else ''})" if text else f"  {s.key}: (not set)")
+    return done
 
 
 # --- saved plugin options --------------------------------------------------------

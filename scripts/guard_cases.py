@@ -105,7 +105,7 @@ RULES = [
     "python3 adapters/remove_old_install.py antigravity --remove", "python3 -m adapters.codex.setup remove",
     "python3 -c \"import setup; setup.main(['remove'])\"",
     # behind the other wrappers
-    *(f"{wrapper} git push" for wrapper in ("time", "nice", "nohup", "command", "builtin", "exec", "npx", "pnpx", "bunx")),
+    *(f"{wrapper} git push" for wrapper in ("time", "nice", "nohup", "command", "builtin", "exec", "npx", "pnpx", "bunx", "full_run.py", "full_run.py --wait=3", "python3 /p/scripts/full_run.py", "python3 /p/scripts/full_run.py --wait=3")),
 ]
 
 # CMD stands for the blocked command.

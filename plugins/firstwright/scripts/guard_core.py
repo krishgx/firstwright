@@ -16,7 +16,7 @@ from dataclasses import dataclass
 import fwlib
 
 TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress|playwright|__snapshots__|__mocks__|fixtures|testdata|test-utils|[A-Za-z0-9_]+Tests|[A-Za-z0-9_]+UITests)(/|$)")
-TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_test\.(py|go|rb|exs?)$)|(Tests?\.(swift|kt|java|cs)$)|(^conftest\.py$)|(^(playwright|vitest|jest|cypress|karma)\.config\.[cm]?[jt]s$)|(^(jest|vitest)\.setup\.[cm]?[jt]s$)|(^pytest\.ini$)|(\.log$)")
+TEST_FILE = re.compile(r"(\.(test|spec|e2e)\.[A-Za-z0-9]+$)|(^test_.*\.py$)|(_test\.(py|go|rb|exs?)$)|(Tests?\.(swift|kt|java|cs)$)|(^conftest\.py$)|(^(playwright|vitest|jest|cypress|karma)\.config\.[cm]?[jt]s$)|(^wdio\.[\w.-]*conf\.[cm]?[jt]s$)|(^(jest|vitest)\.setup\.[cm]?[jt]s$)|(^pytest\.ini$)|(\.log$)")
 _ENV_ASSIGN, _CMD_SUB, _BACKTICKS = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$"), re.compile(r"\$\(([^()]+)\)"), re.compile(r"(?<!\\)`([^`]*)`")
 # Codex's `setup.py remove` as one line: by path, as a module, or imported in `python3 -c` code. Not worktree_setup.py.
 _SETUP_REMOVE = re.compile(r"(^|[\\/\n])setup\.py\n(.*\n)?remove(\n|$)|(^|\n)-m\n([^\n]*\.)?setup\n(.*\n)?remove(\n|$)|(^|\n)-c\n.*\b(import|from)\b[^\n;]*\bsetup\b.*remove", re.DOTALL)
@@ -28,7 +28,7 @@ _SAVED_TEXT = re.compile(r"^((?:[^\n|()`]*[;&][ \t]*)?(?:\w+=[^\s|;&()`]*[ \t]+)
 # What can run that text: a shell by name (not a folder that ends in "sh"), eval, chmod. And `source x`: group 1 is a name the guard can read.
 _RUNS_TEXT, _SOURCED = re.compile(r"((?<![\w./~-])|bin/)(ba|z|da|k|mk|c|tc|a|ya|rba|fi|pw|s|r|mo)?sh(?![\w./-])|\b(eval|chmod)\b|\$\{?SHELL"), re.compile(r"""(?:^|[\s;&|(])(?:source|\\?\.)[ \t]+(?![ \t])(?:(?!["']?/dev/)["']?(?:[\w.~${}-]*/)*([\w.-]+)["']?(?=[\s;&|)]|$))?""")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}  # a command follows
-WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx"}
+WRAPPERS = {"env", "time", "nice", "nohup", "command", "builtin", "exec", "sudo", "npx", "pnpx", "bunx", "full_run.py"}
 _PUNCT, _OP_RE = set(";&|><()\n`"), re.compile(r"&>>|&&|\|\||&>|>>|>\||>&|<&|<>|[;&|><()\n`]")
 SEPS, REDIRS = {";", "&", "&&", "||", "|", "\n", "(", ")", "`"}, {">", ">>", ">|", "&>", "&>>", "<>"}
 GIT_DENY = {"commit", "push", "pull", "fetch", "merge", "rebase", "reset", "checkout", "switch", "restore", "clean", "cherry-pick", "revert", "init", "clone", "am", "apply", "bisect", "gc", "prune", "filter-branch", "update-ref", "symbolic-ref", "replace"}
@@ -229,7 +229,7 @@ def _unwrap(argv):
             while i < len(argv) and (argv[i].startswith("-") or (base != "timeout" and _ENV_ASSIGN.match(argv[i]))):
                 i += 2 if base == "env" and argv[i] in ("-u", "-C", "-S") and i + 1 < len(argv) else 1
             i += 1 if base == "timeout" else 0
-        elif base in {"uv", "poetry", "pipenv", "bundle"} and i + 1 < len(argv) and argv[i + 1] in ("run", "exec"):
+        elif i + 1 < len(argv) and ((base in {"uv", "poetry", "pipenv", "bundle"} and argv[i + 1] in ("run", "exec")) or (base.startswith("python") and os.path.basename(argv[i + 1]) == "full_run.py")):
             i += 2
             while i < len(argv) and argv[i].startswith("-"):
                 i += 1

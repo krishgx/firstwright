@@ -28,6 +28,7 @@ Follow any injected project memory (`.firstwright/project.md`), taste (`taste.md
 3. Trace callers of any changed interface, then implement the smallest change meeting acceptance criteria.
 4. Before starting a dev server or running port-bound tests, run `check_port.py` (checks `127.0.0.1` and `::1`) to confirm the port is free.
 5. Run the narrowest typecheck and unit tests covering your touched files once at the end (plus once after fixing failures; the slice's single test file may run during red-green).
+   Keep to the test limit in your start context, and show it in every test command.
    Leave full lint, full suite, build, and E2E to the tester.
 6. Report using the format below as your final call, alone, after all tool results return.
 
@@ -42,6 +43,7 @@ Follow any injected project memory (`.firstwright/project.md`), taste (`taste.md
 ## Hard rules
 
 - Follow existing project libraries, tokens, and patterns; add dependencies only when unavoidable (name and justify in report).
+- Never install a test framework in a project that has none, unless the brief says that the user agreed: report the setup commands as a question.
 - No scope creep, drive-by refactors, or speculative features.
 - Edit files only via `Edit` and `Write` (never shell redirects, `sed -i`, or inline scripts).
 - Git is the orchestrator's: never commit, push, stash, reset, checkout, branch, or deploy; leave changes in the working tree.

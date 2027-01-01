@@ -574,3 +574,32 @@ def test_the_real_file_board_of_the_main_checkout_moves(repo, tree, call):
     os.environ["CLAUDE_PROJECT_DIR"] = str(repo)
     shown = tracker_sync._show(SCRIPTS_DIR / "tracker_none.py", "M1-1")
     assert shown["status"] == "todo" and "Blue or red?" in shown["notes"][-1]
+
+
+def test_the_last_ticket_asks_for_the_tester_together_with_the_review(repo, clock, ended, begin):
+    tree = begin(ticket("M1-1"), tester="yes")
+
+    def step():
+        return autopilot_next.decide(autopilot_run.Project(repo), read(repo), clock.now).text
+
+    work(tree)
+    both = step()
+    assert "start `firstwright:surgeon-reviewer`" in both and "At the same time start `firstwright:test-automator`" in both
+    review()
+    only = step()
+    assert "no tester passed them" in only and "surgeon-reviewer" not in only
+    review("PASS", "t1", "firstwright:test-automator")
+    assert "the review of exactly these files is good" in step() and "finish M1-1" in step()
+    review("FAIL", "t2", "firstwright:test-automator")
+    assert "fix round 1" in step() and "`firstwright:test-automator` found something" in step()
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_tester_that_cannot_test_starts_no_fix_round(repo, clock, ended, begin, marked):
+    tree = begin(ticket("M1-1", needs_tester=marked), tester="yes")
+    work(tree)
+    review()
+    review("BLOCKED (no browser)", "t1", "firstwright:test-automator")
+    step = autopilot_next.decide(autopilot_run.Project(repo), read(repo), clock.now).text
+    assert "fix round" not in step and "fullstack-developer" not in step
+    assert ("park M1-1" in step) is marked and ("finish M1-1" in step) is not marked

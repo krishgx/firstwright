@@ -34,6 +34,7 @@ import outside
 import portable
 import settings
 import slots
+import test_gate
 import tracker_sync
 
 MINUTES = 45
@@ -87,7 +88,7 @@ def _use_project():
 def _check_notes(role):
     """The project's notes go to another provider, so a link must not bring in a file from outside the project."""
     folder, root = fwlib.project_folder(), os.path.realpath(fwlib.project_dir())
-    for name in (fwlib.PROJECT_MEMORY_FILE, "taste.md", f"roles/{role}.md"):
+    for name in (fwlib.PROJECT_MEMORY_FILE, fwlib.TEST_FACTS_FILE, "taste.md", f"roles/{role}.md"):
         if os.path.commonpath([root, os.path.realpath(folder / name)]) != root:
             raise Stop(3, f"{folder / name} is a link that leads out of the project.")
 
@@ -235,6 +236,7 @@ def _work(job, stopped):
             "prompt": job.brief, "cwd": str(job.folder),
         }
         tracker_sync.on_subagent_start(ticket)
+        test_gate.record(ticket, "start")
         report = ""
         try:
             code, said, errors = _run(command, stdin, job, private, stopped)
@@ -246,7 +248,9 @@ def _work(job, stopped):
                 raise Stop(1, f"{tool} gave no report.", errors)
             return report, tokens
         finally:
-            tracker_sync.on_subagent_stop({**ticket, "last_assistant_message": report or "STATUS: failed"})
+            ended = {**ticket, "last_assistant_message": report or "STATUS: failed"}
+            test_gate.record(ended, "stop")
+            tracker_sync.on_subagent_stop(ended)
     finally:
         with contextlib.suppress(OSError):
             folder.cleanup()

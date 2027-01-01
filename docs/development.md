@@ -43,6 +43,12 @@ It needs a connection and a Python with HTTPS support, and it refuses to run in 
 Bump `version` in a plugin's `plugin.json` for every change that users should get.
 Claude Code updates a plugin only when its version changes.
 
+## Commands by name
+
+At session start, `plugins/firstwright/scripts/named/` goes on the path of the session's shell.
+A script that the policy or an agent names without a folder, such as `check_port.py`, needs a file there; copy one of the others.
+A `bin/` folder would do the same without a hook, but claude.ai refuses plugins that have one.
+
 ## Folders
 
 | Folder | Holds |

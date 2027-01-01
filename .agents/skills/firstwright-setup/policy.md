@@ -16,7 +16,7 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 - Security reviewer: auth, sessions, tokens, permissions, payments, secrets, crypto, deps; state threat model.
 - Briefs: 1 ticket, ~30 tool calls, <=6 files, <=5 acceptance items (<=3 fixes); split large diffs/fixes.
 - Self-contained briefs for every role: context/why + spec/ADR/glossary pointers, read-first references, goal/acceptance/non-goals, ownership/constraints, seams, role-appropriate checks. No agent when one command answers.
-- Project memory: permanent product context, architecture, hard invariants, key doc pointers in `.firstwright/project.md` (<=2,000 chars) and preferences in `.firstwright/taste.md` (<=1,500 chars); read both at session start, and give each subagent what it needs from them.
+- Project memory: product context, architecture, invariants, doc pointers in `.firstwright/project.md` (<=2,000 chars), preferences in `.firstwright/taste.md` (<=1,500 chars); read both at session start, and give each subagent what it needs from them.
 
 ### Plan, worktrees, and ports
 - Grill open decisions (`grill-docs` in repo, `grill` outside); keep grill, spec, tickets in one session.
@@ -29,7 +29,7 @@ Idea -> Grill -> Spec -> Tickets -> Build -> Review & Test -> Fix -> Report -> A
 ### Build, review, and fixes
 - Frontier order (blockers `in_review`/`done`), fresh dev per brief (`test-first`). On partial/cap stops, read report and split leftovers.
 - Owners: dev runs narrowest checks; tester runs build/lint/suite/browser; reviewer probes suspicions only. Verify diff stat and output yourself.
-- Review and test once per milestone in parallel on combined diff + spec + milestone context.
+- Review and test once per milestone in parallel on combined diff + spec.
 - Fix loop: merged findings to fresh dev (reuse if <=25 calls). Re-run failed checks only; re-review fix diff only (inline <=30 lines). Max 2 rounds, then report leftovers with evidence.
 
 ## Hard limits

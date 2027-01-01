@@ -1,6 +1,6 @@
 ---
 name: setup
-description: "For Claude Code only: walk the user through firstwright's setup using structured choices: Python 3.9+, settings in firstwright.conf (tracker, optional roles, guard, worktrees), moving older settings there, fleet presets in fleet.conf, .worktreeinclude for .env files, Claude Code cleanupPeriodDays and context settings, skill slots, and doctor verification. Use when the user runs /firstwright:setup, has just installed or updated the firstwright plugin in Claude Code, or asks how to configure it there. In any other tool, use firstwright-setup instead."
+description: "For Claude Code only: walk the user through firstwright's setup using structured choices: Python 3.9+, settings in firstwright.conf (tracker, optional roles, guard, worktrees, tests), moving older settings there, fleet presets in fleet.conf, .worktreeinclude for .env files, Claude Code cleanupPeriodDays and context settings, skill slots, and doctor verification. Use when the user runs /firstwright:setup, has just installed or updated the firstwright plugin in Claude Code, or asks how to configure it there. In any other tool, use firstwright-setup instead."
 ---
 
 # firstwright setup
@@ -39,6 +39,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/settings.py" set SECTION.KEY VALUE --scop
 - **`team.designer`** and **`team.security_reviewer`**: `on` or `off`.
 - **`safety.guard`**: `enforce` (blocks out-of-role actions) or `warn` (only reports them); scope `user` only.
 - **`autopilot.stop_at`**: when a night run of `/firstwright:autopilot`, which builds approved tickets unattended, stops: `07:00` (default), `06:00`, `08:00` or another time. The user can still choose another time each evening.
+- **`testing.max_test_processes`** and **`testing.max_browser_processes`**: how many test processes one test run may use.
+  `show` prints the CPU cores, the memory and the numbers that `auto` means on this computer; tell the user these, then offer `auto` (Recommended) or a fixed number.
+- **`testing.unit_framework`** (`vitest`, `jest`, `pytest`) and **`testing.browser_framework`** (`playwright`, `cypress`, `webdriverio`, `selenium`): what helpers suggest for a project that has no such tests yet; `auto` (Recommended) lets the helper suggest one.
+  A project that has tests keeps its own framework either way.
 
 Offer a starter `fleet.conf`, which sets the model and effort of each helper in presets: for all projects (Recommended), for this project only, or `Skip`.
 
@@ -63,7 +67,8 @@ Also mention marketplace auto-update under `/plugin` -> Marketplaces -> firstwri
 3. **`.worktreeinclude`**: if the repo root has `.env`, `.env.local`, or similar git-ignored env files and no `.worktreeinclude`, offer to create one that lists them, so `worktree_setup.py` copies them into new worktrees.
 4. **`worktrees.setup_command`** (scope `project`): inspect lockfiles/manifests (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock*`, `uv.lock`, `pyproject.toml`) and offer a command that installs dependencies in each new worktree (for example `pnpm install --frozen-lockfile --offline`, `uv sync --frozen`, or `Skip`). Quote it as one value.
 5. **Project memory (`.firstwright/project.md`, <= 2,000 chars)**: if it is missing, offer to scan the repo's README, manifests, and key docs and draft a concise one (product & target users, architecture/apps, hard project invariants, and pointers to glossary/ADRs/policy docs) that auto-loads into both the orchestrator and every subagent. Save only after user approval.
-6. **`[workflow]`**: do not ask; mention once that `workflow.max_fix_rounds` (default 2) and `workflow.offer_retro` (default yes) can be changed here too.
+6. **Test facts (`.firstwright/testing.md`, <= 1,500 chars)**: if it is missing and the project has tests, offer to draft it from the manifest, CI files and instructions, with the sections that the `firstwright:test-run` skill names: commands, services, what a test must never do here, where test data comes from, known slow or flaky tests. It loads for the developer and the tester. No passwords or keys. Save only after user approval.
+7. **`[workflow]`**: do not ask; mention once that `workflow.max_fix_rounds` (default 2), `workflow.offer_retro` (default yes) and `workflow.require_tester` (default yes: a milestone closes only after the tester passed its final code) can be changed here too.
 
 ## 4. Claude Code cleanup and context hygiene
 
@@ -75,7 +80,7 @@ Use `AskUserQuestion` to guide three optional Claude Code native settings (provi
 
 ## 5. Skill slots
 
-Point the user to `/firstwright:skills` (or `/firstwright` if `firstwright-panel` is installed) to view and clip skills onto agent slots (`test-first` slot, `motion` slot, `browser-testing` slot, `design` slot).
+Point the user to `/firstwright:skills` (or `/firstwright` if `firstwright-panel` is installed) to view and clip skills onto agent slots (`test-first` slot, `motion` slot, `testing` slot, `browser-testing` slot, `design` slot).
 
 ## 6. Verify with doctor
 

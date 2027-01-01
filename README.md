@@ -224,9 +224,9 @@ In Claude Code, [`fleet.conf`](#2-fleet-presets-and-mixed-providers-fleetconf) c
 | Hook | Script | What it does |
 |---|---|---|
 | `SessionStart` | `session_start.py` | Loads policy, fleet preset, workflow defaults, `project.md`, `taste.md`, `policy.md`, branch `handoff.md`, active tickets/worktrees, and post-compact recovery pointers within a **9,500-char budget** (overflow turns into read-first pointers; `policy.md` gets priority). |
-| `PreToolUse` | `guard.py`, `agent_model.py` | Enforces the fail-closed role guard on shell/edit tools and applies `fleet.conf` model and effort overrides (including `session` tracking `/model`) to `Agent` calls. |
+| `PreToolUse` | `guard.py`, `agent_model.py`, `gate_hook.py` | Refuses to close a milestone that the tester has not passed. Enforces the fail-closed role guard on shell/edit tools and applies `fleet.conf` model and effort overrides (including `session` tracking `/model`) to `Agent` calls. |
 | `PermissionRequest` | `night_ask.py` | Only while an autopilot night runs in this session: refuses what would wait for you, so that the night goes on. Otherwise it does nothing. |
-| `SubagentStart` | `subagent_start.py` | Injects the role's skill slots, `project.md`, `taste.md`, and `roles/<role>.md`, and runs live tracker sync (`in_progress`). |
+| `SubagentStart` | `subagent_start.py` | Injects the role's skill slots, test limit and `testing.md` (developer and tester), `project.md`, `taste.md`, and `roles/<role>.md`, and runs live tracker sync (`in_progress`). |
 | `SubagentStop` | `subagent_stop.py` | Syncs tracker verdicts/status and checks real token usage to suggest `/compact` (`60%` mid-milestone) or `/clear` (`75%` or clean boundary). |
 
 ### What the guard enforces
@@ -265,7 +265,7 @@ Edit readable files directly, run CLI helpers (`settings.py`, `fleet.py`, `skill
 
 ```text
 ~/.config/firstwright/          # User scope: all projects ($XDG_CONFIG_HOME)
-├── firstwright.conf            # Settings (team, safety, tickets, worktrees, skills)
+├── firstwright.conf            # Settings (team, safety, tickets, worktrees, testing, skills)
 ├── fleet.conf                  # Team presets (provider, model, effort per role)
 ├── policy.md                   # Personal policy overrides
 ├── taste.md                    # Personal preferences
@@ -278,6 +278,7 @@ Edit readable files directly, run CLI helpers (`settings.py`, `fleet.py`, `skill
     ├── fleet.conf              # Project preset choice or Claude-only presets
     ├── project.md              # Product, architecture, invariants (<= 2,000 chars)
     ├── taste.md                # Project preferences (<= 1,500 chars)
+    ├── testing.md              # Test commands, services, and what a test must never do (<= 1,500 chars)
     ├── policy.md               # Project policy rules (<= 4,000 chars combined)
     ├── roles/<role>.md         # Project guidance for one role
     ├── tickets/                # Markdown milestone tickets (when tracker = none)
@@ -313,6 +314,13 @@ setup_command = npm ci         # run in every new worktree
 [workflow]
 max_fix_rounds = 2             # 1 to 5
 offer_retro = yes              # yes | no
+require_tester = yes           # a milestone closes only after the tester passed it
+
+[testing]
+max_test_processes = auto      # auto fits your CPU and memory, or 1 to 99
+max_browser_processes = auto   # the same for browser tests
+unit_framework = auto          # auto | vitest | jest | pytest (new setups only)
+browser_framework = auto       # auto | playwright | cypress | webdriverio | selenium
 
 [autopilot]
 stop_at = 07:00                # when a night run stops
@@ -326,6 +334,7 @@ suggest_clear_at = 75
 [skills]
 test_first = firstwright:test-first
 motion = builtin
+testing = firstwright:test-run
 browser_testing = builtin
 design = impeccable:impeccable # comma-separated extras allowed
 ```
@@ -397,6 +406,7 @@ Claude Code only. Swap or stack skills onto roles without touching agent files:
 |---|---|---|
 | `fullstack-developer` | `test-first` | `firstwright:test-first` |
 | `fullstack-developer` | `motion` | `builtin` |
+| `test-automator` | `testing` | `firstwright:test-run` |
 | `test-automator` | `browser-testing` | `builtin` |
 | `ui-designer` | `design` | `impeccable:impeccable` (falls back to `builtin`) |
 
@@ -428,6 +438,7 @@ Called automatically at the right stage, or directly via `/firstwright:<name>` i
 | Skill | Scope | What it does |
 |---|---|---|
 | `test-first` | All tools | Red, green, refactor loop at the agreed test seams |
+| `test-run` | All tools | How the tester checks a change: plan, run within limits, use it like a real user, report with proof |
 | `merge-worktree` | All tools | Dry-run overlap preflight, 3-way merge into active checkout, verification + rollback, cleanup |
 | `retro` | All tools | Post-milestone retro (rule-of-two, 3-item cap): backs up files, updates `taste.md`, drafts upstream issues |
 | `autopilot` | Claude Code | Plans a night of tickets with you, builds them unattended, and reports in the morning |
@@ -490,7 +501,7 @@ Usually, once roles join. One real 3-ticket run (build, review, test) took ~10 m
 No. See the [zero-trust repo boundaries](#file-layout-and-precedence): `guard` and cross-provider fleet lines are read from `~/.config/firstwright/` only, `fleet.ask = yes` cannot be disabled by a repo, and symlinked notes outside the repo are rejected.
 
 **What works in Codex and Antigravity vs Claude Code?**
-Codex (after approving hooks) and Antigravity get **Full** support: all five `fw-*` roles, the same fail-closed guard, all twelve workflow skills, live Markdown tracker sync, and auto-loaded `project.md`, `taste.md`, and `roles/<role>.md`. `firstwright.conf`, `fleet.conf`, skill slots, autopilot, and add-ons are Claude Code only.
+Codex (after approving hooks) and Antigravity get **Full** support: all five `fw-*` roles, the same fail-closed guard, all thirteen workflow skills, live Markdown tracker sync, and auto-loaded `project.md`, `taste.md`, and `roles/<role>.md`. `firstwright.conf`, `fleet.conf`, skill slots, autopilot, and add-ons are Claude Code only.
 
 **Will the guard interfere with my own custom agents?**
 No. It inspects firstwright's five roles only.

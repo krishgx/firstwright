@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
+import shlex
+from pathlib import Path
 from typing import NamedTuple
 
 import addenda
@@ -11,6 +15,7 @@ import fwlib
 import policy
 import settings
 import slotlib
+import testing
 
 PROJECT_MEMORY_CAP = fwlib.PROJECT_MEMORY_CAP
 TASTE_CAP = fwlib.TASTE_CAP
@@ -174,7 +179,7 @@ def _sections(pol, payload, state, installed, news=()):
     sections = [
         Section("the policy", pol),
         Section("the fleet preset", fleet.summary([key for key, _ in policy.active_roles()])),
-        Section("the workflow defaults", _collect_workflow_config()),
+        Section("the workflow defaults", "\n".join(filter(None, [_collect_workflow_config(), testing.for_session(settings.test_settings())]))),
         Section("project.md", facts, _pointer(facts, fwlib.PROJECT_MEMORY_FILE, [project], "It holds lasting facts about this project.")),
         Section("the session pointers", _collect_pointers(payload, state)),
         Section("handoff.md", *fwlib.collect_handoff("# Handoff", HANDOFF_CAP)),
@@ -208,9 +213,21 @@ def night_report(payload=None):
     return autopilot_report.notice(fwlib.project_dir())
 
 
+def name_scripts():
+    """Let the session's shell find the scripts that the policy names, such as check_port.py. The folder comes last, so it hides nothing."""
+    file, folder = os.environ.get("CLAUDE_ENV_FILE"), Path(__file__).resolve().parent / "named"
+    if file and os.name != "nt":
+        line = f"export PATH=\"$PATH\":{shlex.quote(str(folder))}\n"
+        if line not in fwlib._read_text(file) + "\n":
+            with open(file, "a", encoding="utf-8") as env:
+                env.write(line)
+
+
 def main():
     try:
         payload = fwlib.read_input() or {}
+        with contextlib.suppress(OSError):
+            name_scripts()
         installed = slotlib.at_session_start(payload)
         state = _update_state(payload)
         warnings = []

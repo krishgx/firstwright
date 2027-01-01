@@ -16,6 +16,7 @@ from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 
+import full_run
 import fwlib
 from autopilot_plan import Refused, one_line
 
@@ -52,7 +53,7 @@ def current(run):
     return next((ticket for ticket in run["tickets"] if ticket["state"] == "building"), None)
 
 
-def tree_now(folder):
+def tree_now(folder, without=""):
     """The git tree id of the files as they are now, with new ones that git does not ignore. The index stays as it is."""
     if not (Path(folder) / ".git").exists():  # else git would take the checkout around it
         raise Refused(f"the night worktree {folder} is missing")
@@ -63,6 +64,8 @@ def tree_now(folder):
             shutil.copy2(index, copy)  # with its time, by which git knows which files it must read again
         env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
         git(folder, "add", "-A", env=env)
+        if without:
+            git(folder, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", without, env=env)
         return git(folder, "write-tree", env=env)
 
 
@@ -154,7 +157,12 @@ def result_line(result):
 
 def run_checks(tree, commands):
     """Run every check in the worktree, print how it went, and return the results."""
-    results, env = [], {**os.environ, "CLAUDE_PROJECT_DIR": str(tree)}
+    with full_run.turn("the checks of an autopilot night", minutes=5):  # after that it goes on anyway: a night must not stand still
+        return _run_checks(tree, commands)
+
+
+def _run_checks(tree, commands):
+    results, env = [], {**os.environ, "CLAUDE_PROJECT_DIR": str(tree), full_run.INSIDE: "1"}
     for command in commands:
         print(f"running: {one_line(command)}", flush=True)
         start = time.monotonic()

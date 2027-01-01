@@ -40,7 +40,7 @@ ADVISORY_TRACKER_LINE = (
 _NO_SCRIPTS = (
     (
         ("Bootstrap created worktrees with `worktree_setup.py` (copies `.worktreeinclude` and runs"
-        " configured `worktree_setup`)."),
+        " `worktree_setup`)."),
         ("In a new worktree, first copy in the files that `.worktreeinclude` lists, then run the"
         " `worktree_setup` command from the config, if set."),
     ),
@@ -53,7 +53,7 @@ _NO_SCRIPTS = (
 _NO_HOOKS = (
     ("guard enforces role limits.", "keep each one within its limits in the table below."),
     (
-        "both auto-load into orchestrator and subagents.",
+        "both auto-load.",
         "read both at session start, and give each subagent what it needs from them.",
     ),
 )

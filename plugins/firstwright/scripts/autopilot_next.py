@@ -18,14 +18,14 @@ import night_packages
 import night_reviews
 import night_session
 import settings
-from autopilot_finish import ignored_code, objections, place, tree_of
+from autopilot_finish import ignored_code, objections, place, tester_needed, tree_of
 from autopilot_plan import Refused, one_line
 from autopilot_run import SHORTEST, current, let_sleep, run_checks, tree_now
 
 LONGEST = 2 * 3600  # seconds for one ticket
 POLL = 20  # seconds between two looks of the timer
 ASLEEP = 60  # seconds more than that: the computer slept
-SURGEON, SECURITY = "surgeon-reviewer", "security-reviewer"
+SURGEON, SECURITY, TESTER = "surgeon-reviewer", "security-reviewer", "test-automator"
 BROKEN = "the project's own checks fail on the last finished commit"
 
 
@@ -56,7 +56,7 @@ def brief(project, run, ticket):
 
 def bad_rounds(ticket, reviews, refused):
     """How many states of the code failed: a reviewer said no, `finish` would refuse them anyway, or it found a failing check."""
-    states = {review["end"] for review in reviews if review["verdict"] and review["verdict"] != night_reviews.GOOD[review["role"]]}
+    states = {review["end"] for review in reviews if night_reviews.found_something(review)}
     return len(states.union(ticket.get("refused", ()), [refused] if refused else [])) + len(ticket.get("failed", ()))
 
 
@@ -129,7 +129,7 @@ def work(project, run, ticket, state, reasons, reviews, fix_round):
         )
     said = {review["role"]: review["verdict"] for review in reviews if review["start"] == review["end"] == state}  # the newest of each role
     again = "Then a new review follows, because the old one counts only for the old files"
-    if no := [f"`firstwright:{role}`" for role, verdict in said.items() if verdict and verdict != night_reviews.GOOD[role]]:
+    if no := [f"`firstwright:{role}`" for role, verdict in said.items() if night_reviews.found_something({"role": role, "verdict": verdict})]:
         return (
             f"{fix_round}, because {' and '.join(no)} found something. {busy}start a fresh `firstwright:fullstack-developer` with the findings word for word and {brief(project, run, ticket)}. "
             f"It commits nothing. {waiting()}. {again}. If it shows that a finding is wrong and changes nothing, start a new review with that proof."
@@ -141,6 +141,16 @@ def work(project, run, ticket, state, reasons, reviews, fix_round):
         )
     added = night_packages.added_packages(tree, last, state)
     looked = any(review["role"] == SECURITY for review in reviews)
+    stuck = night_reviews.blocked({"role": TESTER, "verdict": said.get(TESTER) or ""})
+    if stuck and (ticket.get("needs_tester") or not night_reviews.cannot_test(reviews, state)):
+        return f"the tester could not test this ticket, and the plan or an earlier finding says that it must. Set it aside: {command(f'park {ref} --question')} with one question about what the tester missed, such as whether that tool may be installed."
+    tested = said.get(TESTER) or not (tester_needed(project, run, ticket) or any(review["role"] == TESTER for review in reviews))
+    tester = (
+        f"`firstwright:{TESTER}` with {brief(project, run, ticket)}, for everything since `{run['base'][:10]}`. It changes no file, also no test: it reports a missing test as a finding. "
+        "Only a plain last line `VERDICT: PASS` counts, without a condition"
+    )
+    if said.get(SURGEON) and (said.get(SECURITY) or not (added or looked)) and not tested:
+        return f"the review of exactly these files is good, but no tester passed them. {busy}start {tester}. Change nothing until `finish`. {waiting()}."
     if said.get(SURGEON) and (said.get(SECURITY) or not (added or looked)):
         return f"the review of exactly these files is good. If something about it is not covered by any check, keep that for the morning with {command('note untested')}. Change no file, and run {command(f'finish {ref}')} with `--message` in the project's commit style, `--summary` with one short sentence for the user about what is better now, without technical words, and `--as fix`, `new` or `care`. It runs all checks, so give it a timeout of 10 minutes or run it in the background."
     security = "the change touches logins, permissions, payments, secrets, webhooks or packages"
@@ -152,6 +162,7 @@ def work(project, run, ticket, state, reasons, reviews, fix_round):
         f"what looks off, such as uneven alignment, cut text or an outdated message, is not complete. Keep the best one for the morning page: {command('picture FILE --caption')} with a few words. Without a browser, keep that with {command('note untested')}. "
         f"Complete: start `firstwright:{SURGEON}` with that file and the diff's range{', and also' if added or looked else '; also'} `firstwright:{SECURITY}`{', because' if added or looked else ' when'} {security}. "
         f"Tell a reviewer that `finish` runs all checks itself, and that only a plain last line `VERDICT: SHIP` (`VERDICT: PASS` for security) counts, without a condition. "
+        f"{'' if tested else f'At the same time start {tester}. '}"
         f"From then until `finish`, change nothing: a review counts only for exactly these files. Not complete: start a `firstwright:fullstack-developer` for the rest. {waiting()}."
     )
 

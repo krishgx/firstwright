@@ -22,7 +22,7 @@ CI = re.compile(r"(\.github/(workflows|actions)|\.circleci|\.buildkite|\.gitlab/
 SETTING = re.compile(
     r"(.*/)?(\.husky/.*|\.?(pytest|mypy|tox)\.ini|tox\.toml|\.coveragerc|\.?ruff\.toml|\.flake8|\.?pylintrc(\.toml)?|pyrightconfig\.json"
     r"|\.(eslint|prettier|stylelint)(rc[\w.-]*|ignore)|\.(mocha|nyc|c8|lintstaged)rc[\w.-]*|(eslint|prettier|stylelint|jest|vitest|cypress|playwright|playwright-ct|ava|lint-staged)\.config\.\w+"
-    r"|\.?biome\.jsonc?|[tj]sconfig[\w.-]*\.json|vitest\.workspace\.\w+|cypress\.json|karma\.conf\.\w+|\.golangci\.\w+|\.?(rustfmt|clippy)\.toml"
+    r"|\.?biome\.jsonc?|[tj]sconfig[\w.-]*\.json|vitest\.workspace\.\w+|cypress\.json|karma\.conf\.\w+|wdio\.[\w.-]*conf\.\w+|\.golangci\.\w+|\.?(rustfmt|clippy)\.toml"
     r"|\.rubocop[\w.-]*\.yml|\.swiftlint\.ya?ml|\.pre-commit-config\.ya?ml|\.?lefthook(-local)?\.\w+)"
 )
 PACKAGE_KEYS = ("jest", "eslintConfig", "prettier", "stylelint", "mocha", "ava", "c8", "nyc", "lint-staged", "husky", "vitest")

@@ -11,6 +11,7 @@ import agent_model
 import fwlib
 import night_reviews
 import settings
+import test_gate
 import tracker_sync
 
 # "claude-opus-4-6", "claude-haiku-4-5-20251001": family, major, minor. A date is not a minor version.
@@ -126,6 +127,7 @@ def main():
         if not isinstance(payload, dict):
             return 0
         night_reviews.record(payload, "stop")
+        test_gate.record(payload, "stop", seconds=40)
         tracker_sync.on_subagent_stop(payload)
         hint = context_hint(payload)
         if hint:
